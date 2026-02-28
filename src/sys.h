@@ -57,8 +57,8 @@ typedef CRITICAL_SECTION sys_mutex_t;
 #include <pthread.h>
 typedef pthread_mutex_t sys_mutex_t;
 #else
-#include <SDL.h>
-typedef SDL_mutex *sys_mutex_t;
+#include <SDL3/SDL.h>
+typedef SDL_Mutex *sys_mutex_t;
 #endif
 
 qbool Sys_MutexInit(sys_mutex_t *mutex);

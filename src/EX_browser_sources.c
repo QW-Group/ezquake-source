@@ -657,7 +657,7 @@ void SB_Sources_Update(qbool full)
 {
 	source_full_update = full;
 	Update_Multiple_Sources(sources, sourcesn);
-    if (SDL_AtomicGet(&rebuild_servers_list))
+    if (SDL_GetAtomicInt(&rebuild_servers_list))
         Rebuild_Servers_List();
 }
 
@@ -939,7 +939,7 @@ void Reload_Sources(void)
 	SB_ServerList_Unlock();
 }
 
-SDL_atomic_t rebuild_servers_list;
+SDL_AtomicInt rebuild_servers_list;
 static unsigned int serverlist_generation;
 static server_data *collected_servers[MAX_SERVERS];
 static int collected_servers_count = -1;
@@ -948,7 +948,7 @@ void SB_ServerList_Invalidate(void)
 {
 	serverlist_generation++;
 	collected_servers_count = -1;
-	SDL_AtomicSet(&rebuild_servers_list, 1);
+	SDL_SetAtomicInt(&rebuild_servers_list, 1);
 }
 
 unsigned int SB_ServerList_Generation(void)
@@ -996,7 +996,7 @@ int SB_ServerList_Collect(server_data *list[MAX_SERVERS])
 void Rebuild_Servers_List(void)
 {
 	SB_ServerList_Lock();
-	if (!SDL_AtomicGet(&rebuild_servers_list)) {
+	if (!SDL_GetAtomicInt(&rebuild_servers_list)) {
 		SB_ServerList_Unlock();
 		return;
 	}
@@ -1005,7 +1005,7 @@ void Rebuild_Servers_List(void)
 	rebuild_all_players = 1;
 	Servers_pos = 0;
 	serversn_passed = serversn;
-	SDL_AtomicSet(&rebuild_servers_list, 0);
+	SDL_SetAtomicInt(&rebuild_servers_list, 0);
 
 	SB_ServerList_Unlock();
 }

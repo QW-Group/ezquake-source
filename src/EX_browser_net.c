@@ -42,7 +42,7 @@ int PingHost(const netadr_t *address, int count, int time_out);
 void PingHosts(server_data *servs[], int servsn, int count, int family);
 
 // To prevent several Serverinfo threads to be started at the same time
-static SDL_atomic_t serverinfo_lock;
+static SDL_AtomicInt serverinfo_lock;
 
 typedef struct infohost_s
 {
@@ -51,8 +51,8 @@ typedef struct infohost_s
 } infohost;
 
 static SDL_Thread *autoupdate_thread;
-static SDL_sem *autoupdate_wake;
-static SDL_atomic_t autoupdate_serverinfo;
+static SDL_Semaphore *autoupdate_wake;
+static SDL_AtomicInt autoupdate_serverinfo;
 static server_data *autoupdate_server;
 static unsigned int autoupdate_generation;
 
@@ -362,7 +362,7 @@ static qbool SB_ReceiveServerInfo(const netadr_t *address, char *answer, qbool c
 		fd_set reads;
 		int ready;
 
-		if (cancellable && !SDL_AtomicGet(&autoupdate_serverinfo))
+		if (cancellable && !SDL_GetAtomicInt(&autoupdate_serverinfo))
 			break;
 
 		FD_ZERO(&reads);
@@ -398,10 +398,10 @@ void GetServerInfo(server_data *serv)
 		return;
 
 	if (serverinfo_semaphore)
-		SDL_SemWait(serverinfo_semaphore);
+		SDL_WaitSemaphore(serverinfo_semaphore);
 	SB_ApplyServerInfo(serv, answer);
 	if (serverinfo_semaphore)
-		SDL_SemPost(serverinfo_semaphore);
+		SDL_SignalSemaphore(serverinfo_semaphore);
 }
 
 //
@@ -619,13 +619,13 @@ int GetServerPingsAndInfosProc(void * lpParameter)
 		SB_PingTree_RequestBuild();
 	}
 
-	SDL_AtomicSet(&serverinfo_lock, 0);
+	SDL_SetAtomicInt(&serverinfo_lock, 0);
     return 0;
 }
 
 qbool SB_ServerInfo_IsRefreshing(void)
 {
-	return SDL_AtomicGet(&serverinfo_lock);
+	return SDL_GetAtomicInt(&serverinfo_lock);
 }
 
 void GetServerPingsAndInfos(int full)
@@ -635,9 +635,9 @@ void GetServerPingsAndInfos(int full)
 		return;
 	}
 
-	SDL_AtomicSet(&serverinfo_lock, 1);
+	SDL_SetAtomicInt(&serverinfo_lock, 1);
 
-	if (SDL_AtomicGet(&rebuild_servers_list))
+	if (SDL_GetAtomicInt(&rebuild_servers_list))
 		Rebuild_Servers_List();
 
 	if (rebuild_all_players  &&  show_serverinfo == NULL)
@@ -654,7 +654,7 @@ void GetServerPingsAndInfos(int full)
 
 	if (Sys_CreateDetachedThread (GetServerPingsAndInfosProc, (void *)(uintptr_t)full) < 0) {
 		Com_Printf("Failed to create GetServerPingsAndInfosProc thread\n");
-		SDL_AtomicSet(&serverinfo_lock, 0);
+		SDL_SetAtomicInt(&serverinfo_lock, 0);
 	}
 }
 
@@ -677,30 +677,30 @@ static void SB_RefreshLiveServerInfo(void)
 	netadr_t address;
 	unsigned int generation;
 
-	SDL_SemWait(serverinfo_semaphore);
-	if (!autoupdate_server || !SDL_AtomicGet(&autoupdate_serverinfo)) {
-		SDL_SemPost(serverinfo_semaphore);
+	SDL_WaitSemaphore(serverinfo_semaphore);
+	if (!autoupdate_server || !SDL_GetAtomicInt(&autoupdate_serverinfo)) {
+		SDL_SignalSemaphore(serverinfo_semaphore);
 		return;
 	}
 	address = autoupdate_server->address;
 	generation = autoupdate_generation;
-	SDL_SemPost(serverinfo_semaphore);
+	SDL_SignalSemaphore(serverinfo_semaphore);
 
 	// The UI can draw or change servers while the network request is pending.
 	if (!SB_ReceiveServerInfo(&address, answer, true))
 		return;
 
-	SDL_SemWait(serverinfo_semaphore);
-	if (generation == autoupdate_generation && SDL_AtomicGet(&autoupdate_serverinfo))
+	SDL_WaitSemaphore(serverinfo_semaphore);
+	if (generation == autoupdate_generation && SDL_GetAtomicInt(&autoupdate_serverinfo))
 		SB_ApplyServerInfo(autoupdate_server, answer);
-	SDL_SemPost(serverinfo_semaphore);
+	SDL_SignalSemaphore(serverinfo_semaphore);
 }
 
 static int AutoupdateProc(void *unused)
 {
     double lastupdatetime = -1;
 
-    while (SDL_AtomicGet(&autoupdate_serverinfo))
+    while (SDL_GetAtomicInt(&autoupdate_serverinfo))
     {
         double time = Sys_DoubleTime();
 
@@ -712,7 +712,7 @@ static int AutoupdateProc(void *unused)
 			lastupdatetime = time;
 		}
 		
-		SDL_SemWaitTimeout(autoupdate_wake, 1000);
+		SDL_WaitSemaphoreTimeout(autoupdate_wake, 1000);
     }
     return 0;
 }
@@ -726,10 +726,10 @@ void Start_Autoupdate(server_data *s)
 	}
 
 	autoupdate_server = s;
-	SDL_AtomicSet(&autoupdate_serverinfo, 1);
+	SDL_SetAtomicInt(&autoupdate_serverinfo, 1);
 	autoupdate_thread = SDL_CreateThread(AutoupdateProc, "server info", NULL);
 	if (!autoupdate_thread) {
-		SDL_AtomicSet(&autoupdate_serverinfo, 0);
+		SDL_SetAtomicInt(&autoupdate_serverinfo, 0);
 		SDL_DestroySemaphore(autoupdate_wake);
 		autoupdate_wake = NULL;
 		Com_Printf("Failed to create AutoupdateProc thread\n");
@@ -739,8 +739,8 @@ void Start_Autoupdate(server_data *s)
 void Stop_Autoupdate(void)
 {
 	if (autoupdate_thread) {
-		SDL_AtomicSet(&autoupdate_serverinfo, 0);
-		SDL_SemPost(autoupdate_wake);
+		SDL_SetAtomicInt(&autoupdate_serverinfo, 0);
+		SDL_SignalSemaphore(autoupdate_wake);
 		SDL_WaitThread(autoupdate_thread, NULL);
 		autoupdate_thread = NULL;
 		SDL_DestroySemaphore(autoupdate_wake);
@@ -750,8 +750,8 @@ void Stop_Autoupdate(void)
 
 void Alter_Autoupdate(server_data *s)
 {
-	SDL_SemWait(serverinfo_semaphore);
+	SDL_WaitSemaphore(serverinfo_semaphore);
 	autoupdate_server = s;
 	autoupdate_generation++;
-	SDL_SemPost(serverinfo_semaphore);
+	SDL_SignalSemaphore(serverinfo_semaphore);
 }

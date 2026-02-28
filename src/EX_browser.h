@@ -18,8 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef __EX_BROWSER__H__
 #define __EX_BROWSER__H__
 
-#include <SDL_atomic.h>
-#include <SDL_mutex.h>
+#include <SDL3/SDL_atomic.h>
+#include <SDL3/SDL_mutex.h>
 
 #include "localtime.h"
 #include "keys.h"
@@ -180,10 +180,10 @@ typedef struct serverbrowser_window_s {
 extern serverbrowser_window_t Browser_window;
 
 extern server_data * show_serverinfo;
-extern SDL_sem *serverinfo_semaphore;
+extern SDL_Semaphore *serverinfo_semaphore;
 
 extern int resort_servers;
-extern SDL_atomic_t rebuild_servers_list;
+extern SDL_AtomicInt rebuild_servers_list;
 extern int resort_all_players;
 extern int rebuild_all_players;
 extern int ping_phase;
