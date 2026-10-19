@@ -278,6 +278,12 @@ void V_ParseDamage (void)
 
 	cl.faceanimtime = cl.time + 0.2;		// put sbar face into pain frame
 
+	// A nonzero return suppresses the color shift and view kick. Checked after
+	// faceanim, before hurtblur/cshift.
+	if (CSQC_Client_ParseDamage(armor, blood, from)) {
+		return;
+	}
+
 	cl.hurtblur = cl.time + count / 24;		// use hurt motion blur.
 
 	cl.cshifts[CSHIFT_DAMAGE].percent += 3*count;
