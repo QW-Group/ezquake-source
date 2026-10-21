@@ -204,8 +204,9 @@ cmake --build build-static --config Release
 If you haven't compiled a static version before, or if the project has updated the vcpkg
 repository version since last build, this will take a few minutes.
 
-Note that for Linux/BSD builds, you have to install the appropriate X11/Wayland development
-headers for the static build to work with each of those targets.
+Note that the Linux static build supports Wayland only, with ALSA and PipeWire for audio,
+and needs the Wayland, xkbcommon, EGL and libudev development headers installed. Use a
+dynamic build for X11, PulseAudio or D-Bus.
 
 ## Cross-Compilation to Windows
 
