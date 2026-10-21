@@ -120,7 +120,15 @@ qbool Minimized = false;
 double vid_vsync_lag;
 double vid_last_swap_time;
 
-static SDL_DisplayMode *modelist;
+typedef struct vid_mode_s {
+	SDL_DisplayMode display_mode;
+	int width;          // rendered size, in pixels
+	int height;
+	int refresh_rate;
+	qbool high_density; // false: rendered in window coordinates, the system scales the frame up
+} vid_mode_t;
+
+static vid_mode_t *modelist;
 static int modelist_count;
 
 qbool vid_initialized = false;
@@ -267,9 +275,13 @@ qbool IN_QuakeMouseCursorRequired(void)
 
 static void IN_SnapMouseBackToCentre(void)
 {
-	SDL_WarpMouseInWindow(sdl_window, glConfig.vidWidth / 2, glConfig.vidHeight / 2);
-	old_x = glConfig.vidWidth / 2;
-	old_y = glConfig.vidHeight / 2;
+	// The mouse is in window coordinates, which aren't pixels on high density displays
+	int width = 0, height = 0;
+
+	SDL_GetWindowSize(sdl_window, &width, &height);
+	SDL_WarpMouseInWindow(sdl_window, width / 2, height / 2);
+	old_x = width / 2;
+	old_y = height / 2;
 }
 
 static void in_raw_callback(cvar_t *var, char *value, qbool *cancel)
@@ -554,7 +566,7 @@ static void window_event(SDL_Event *event)
 			}
 			break;
 
-		case SDL_EVENT_WINDOW_RESIZED:
+		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 			if (!(flags & SDL_WINDOW_FULLSCREEN) && !r_fullscreen.integer) {
 				glConfig.vidWidth = event->window.data1;
 				glConfig.vidHeight = event->window.data2;
@@ -806,6 +818,12 @@ static void HandleEvents(void)
 	SDL_Event event;
 	qbool relative_mode = (mouse_active && SDL_GetWindowRelativeMouseMode(sdl_window));
 	qbool track_movement_through_state = (mouse_active && !relative_mode);
+	// The cursor moves in pixels, mouse motion is in window coordinates
+	float density = SDL_GetWindowPixelDensity(sdl_window);
+
+	if (density <= 0) {
+		density = 1;
+	}
 
 #if defined(_WIN32) && !defined(WITHOUT_WINKEYHOOK)
 	HandleWindowsKeyboardEvents(windows_keys_down, true);
@@ -824,7 +842,7 @@ static void HandleEvents(void)
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
 		case SDL_EVENT_WINDOW_RESTORED:
 		case SDL_EVENT_WINDOW_MOVED:
-		case SDL_EVENT_WINDOW_RESIZED:
+		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 			window_event(&event);
 			break;
 		case SDL_EVENT_KEY_DOWN:
@@ -853,8 +871,8 @@ static void HandleEvents(void)
 				if (!track_movement_through_state) {
 					float factor = (IN_MouseTrackingRequired() ? cursor_sensitivity.value : 1);
 
-					cursor_x += event.motion.xrel * factor;
-					cursor_y += event.motion.yrel * factor;
+					cursor_x += event.motion.xrel * factor * density;
+					cursor_y += event.motion.yrel * factor * density;
 
 					cursor_x = bound(0, cursor_x, VID_RenderWidth2D());
 					cursor_y = bound(0, cursor_y, VID_RenderHeight2D());
@@ -909,8 +927,8 @@ static void HandleEvents(void)
 		mx = pos_x - old_x;
 		my = pos_y - old_y;
 
-		cursor_x = min(max(0, cursor_x + (pos_x - glConfig.vidWidth / 2) * factor), VID_RenderWidth2D());
-		cursor_y = min(max(0, cursor_y + (pos_y - glConfig.vidHeight / 2) * factor), VID_RenderHeight2D());
+		cursor_x = min(max(0, cursor_x + mx * factor * density), VID_RenderWidth2D());
+		cursor_y = min(max(0, cursor_y + my * factor * density), VID_RenderHeight2D());
 
 		IN_SnapMouseBackToCentre();
 	}
@@ -1066,6 +1084,41 @@ int VID_DisplayNumber(qbool fullscreen)
 	return max(0, min(count - 1, displayNumber));
 }
 
+// Display modes that would be listed the same can't be told apart by the cvars, the first one is kept
+static void VID_AddMode(const SDL_DisplayMode *display_mode, qbool high_density)
+{
+	vid_mode_t mode;
+	int i;
+
+	mode.display_mode = *display_mode;
+	mode.width = high_density ? VID_DisplayModePixelWidth(display_mode) : display_mode->w;
+	mode.height = high_density ? VID_DisplayModePixelHeight(display_mode) : display_mode->h;
+	mode.refresh_rate = VID_DisplayModeRefreshRate(display_mode);
+	mode.high_density = high_density;
+
+	for (i = 0; i < modelist_count; i++) {
+		if (modelist[i].width == mode.width && modelist[i].height == mode.height && modelist[i].refresh_rate == mode.refresh_rate) {
+			return;
+		}
+	}
+
+	modelist[modelist_count++] = mode;
+}
+
+static int VID_CompareModes(const void *a, const void *b)
+{
+	const vid_mode_t *mode1 = (const vid_mode_t *)a;
+	const vid_mode_t *mode2 = (const vid_mode_t *)b;
+
+	if (mode1->width != mode2->width) {
+		return mode2->width - mode1->width;
+	}
+	if (mode1->height != mode2->height) {
+		return mode2->height - mode1->height;
+	}
+	return mode2->refresh_rate - mode1->refresh_rate;
+}
+
 static void VID_SetupModeList(void)
 {
 	int i;
@@ -1082,13 +1135,20 @@ static void VID_SetupModeList(void)
 		return;
 	}
 
-	modelist_count = count;
-	modelist = Q_calloc(count, sizeof(*modelist));
+	modelist = Q_calloc(2 * count, sizeof(*modelist));
 
 	for (i = 0; i < count; i++) {
-		modelist[i] = *modes[i];
+		VID_AddMode(modes[i], true);
+	}
+	// A high density mode can also be rendered at its size in window coordinates
+	for (i = 0; i < count; i++) {
+		if (modes[i]->pixel_density > 1.0f) {
+			VID_AddMode(modes[i], false);
+		}
 	}
 	SDL_free(modes);
+
+	qsort(modelist, modelist_count, sizeof(*modelist), VID_CompareModes);
 }
 
 static void VID_SetupResolution(void)
@@ -1100,13 +1160,13 @@ static void VID_SetupResolution(void)
 		if (vid_usedesktopres.integer == 1) {
 			const SDL_DisplayMode *display_mode = SDL_GetDesktopDisplayMode(VID_GetDisplayID(display_nbr));
 			if (display_mode) {
-				glConfig.vidWidth = last_working_width = display_mode->w;
-				glConfig.vidHeight = last_working_height = display_mode->h;
+				glConfig.vidWidth = last_working_width = VID_DisplayModePixelWidth(display_mode);
+				glConfig.vidHeight = last_working_height = VID_DisplayModePixelHeight(display_mode);
 				glConfig.displayFrequency = last_working_hz = VID_DisplayModeRefreshRate(display_mode);
 				last_working_display = display_nbr;
 				last_working_values = true;
-				Cvar_AutoSetInt(&vid_width, display_mode->w);
-				Cvar_AutoSetInt(&vid_height, display_mode->h);
+				Cvar_AutoSetInt(&vid_width, glConfig.vidWidth);
+				Cvar_AutoSetInt(&vid_height, glConfig.vidHeight);
 				Cvar_AutoSetInt(&r_displayRefresh, VID_DisplayModeRefreshRate(display_mode));
 				return;
 			} else {
@@ -1154,14 +1214,14 @@ int VID_GetCurrentModeIndex(void)
 	int best_idx = -1;
 
 	for (i = 0; i < modelist_count; i++) {
-		if (modelist[i].w == vid_width.integer && modelist[i].h == vid_height.integer) {
-			if (VID_DisplayModeRefreshRate(&modelist[i]) == r_displayRefresh.integer) {
-				Com_DPrintf("MATCHED: %dx%d hz:%d\n", modelist[i].w, modelist[i].h, VID_DisplayModeRefreshRate(&modelist[i]));
+		if (modelist[i].width == vid_width.integer && modelist[i].height == vid_height.integer) {
+			if (modelist[i].refresh_rate == r_displayRefresh.integer) {
+				Com_DPrintf("MATCHED: %dx%d hz:%d\n", vid_width.integer, vid_height.integer, modelist[i].refresh_rate);
 				return i;
 			}
 
-			if (VID_DisplayModeRefreshRate(&modelist[i]) > best_freq) {
-				best_freq = VID_DisplayModeRefreshRate(&modelist[i]);
+			if (modelist[i].refresh_rate > best_freq) {
+				best_freq = modelist[i].refresh_rate;
 				best_idx = i;
 			}
 		}
@@ -1169,7 +1229,7 @@ int VID_GetCurrentModeIndex(void)
 
 	/* width/height matched but not hz, using the best available */
 	if (best_idx >= 0) {
-		Cvar_AutoSetInt(&r_displayRefresh, VID_DisplayModeRefreshRate(&modelist[best_idx]));
+		Cvar_AutoSetInt(&r_displayRefresh, modelist[best_idx].refresh_rate);
 	}
 
 	return best_idx;
@@ -1179,19 +1239,42 @@ int VID_GetModeIndexCount(void) {
 	return modelist_count;
 }
 
-const SDL_DisplayMode *VID_GetDisplayMode(int index)
+qbool VID_GetModeInfo(int index, int *width, int *height, int *refresh_rate)
 {
 	if (index < 0 || index >= modelist_count) {
-		return NULL;
+		return false;
 	}
 
-	return &modelist[index];
+	*width = modelist[index].width;
+	*height = modelist[index].height;
+	*refresh_rate = modelist[index].refresh_rate;
+
+	return true;
 }
 
 // SDL3 reports the refresh rate as a float, SDL2 rounded it
 int VID_DisplayModeRefreshRate(const SDL_DisplayMode *mode)
 {
 	return (int)SDL_lroundf(mode->refresh_rate);
+}
+
+// Display modes are sized in window coordinates, ezQuake's resolutions are in pixels
+int VID_DisplayModePixelWidth(const SDL_DisplayMode *mode)
+{
+	return (int)SDL_lroundf(mode->w * mode->pixel_density);
+}
+
+int VID_DisplayModePixelHeight(const SDL_DisplayMode *mode)
+{
+	return (int)SDL_lroundf(mode->h * mode->pixel_density);
+}
+
+// Pixels per window coordinate on a display, 2 on macOS Retina displays
+static float VID_DisplayPixelDensity(int displayNumber)
+{
+	const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(VID_GetDisplayID(displayNumber));
+
+	return (mode && mode->pixel_density > 0 ? mode->pixel_density : 1.0f);
 }
 
 static void VID_SDL_GL_SetupWindowAttributes(int options)
@@ -1286,13 +1369,17 @@ static SDL_Window *VID_SDL_CreateWindow(int flags)
 		int xpos = vid_xpos.integer;
 		int ypos = vid_ypos.integer;
 
-		VID_AbsolutePositionFromRelative(&xpos, &ypos, &displayNumber);
+		float density;
 
-		return VID_SDL_CreateWindowAt(xpos, ypos, glConfig.vidWidth, glConfig.vidHeight, flags);
+		VID_AbsolutePositionFromRelative(&xpos, &ypos, &displayNumber);
+		density = VID_DisplayPixelDensity(displayNumber);
+
+		return VID_SDL_CreateWindowAt(xpos, ypos, (int)(glConfig.vidWidth / density + 0.5f), (int)(glConfig.vidHeight / density + 0.5f), flags);
 	}
 	else {
-		int windowWidth = glConfig.vidWidth;
-		int windowHeight = glConfig.vidHeight;
+		float density = VID_DisplayPixelDensity(VID_DisplayNumber(true));
+		int windowWidth = (int)(glConfig.vidWidth / density + 0.5f);
+		int windowHeight = (int)(glConfig.vidHeight / density + 0.5f);
 		int windowX = SDL_WINDOWPOS_CENTERED;
 		int windowY = SDL_WINDOWPOS_CENTERED;
 		int displayNumber = VID_DisplayNumber(true);
@@ -1338,13 +1425,13 @@ static void VID_SetWindowResolution(void)
 			VID_SetupResolution();
 		}
 		else {
-			if (!SDL_SetWindowFullscreenMode(sdl_window, &modelist[index])) {
+			if (!SDL_SetWindowFullscreenMode(sdl_window, &modelist[index].display_mode)) {
 				Com_Printf("sdl error: %s\n", SDL_GetError());
 			}
 			else {
-				last_working_width = (&modelist[index])->w;
-				last_working_height = (&modelist[index])->h;
-				last_working_hz = VID_DisplayModeRefreshRate(&modelist[index]);
+				last_working_width = modelist[index].width;
+				last_working_height = modelist[index].height;
+				last_working_hz = modelist[index].refresh_rate;
 				last_working_display = vid_displayNumber.integer;
 				last_working_values = true;
 			}
@@ -1360,6 +1447,17 @@ static void VID_SetWindowResolution(void)
 	}
 }
 
+static qbool VID_ModeIsHighDensity(void)
+{
+	if (r_fullscreen.integer > 0 && vid_usedesktopres.integer != 1) {
+		int index = VID_GetCurrentModeIndex();
+
+		return (index < 0 || modelist[index].high_density);
+	}
+
+	return true;
+}
+
 static void VID_SDL_Init(void)
 {
 	int flags;
@@ -1370,13 +1468,11 @@ static void VID_SDL_Init(void)
 
 	VID_SDL_InitSubSystem();
 
-	flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
-	// MEAG: deliberately not specifying SDL_WINDOW_HIGH_PIXEL_DENSITY as in our current workflow, it
-	//          breaks retina devices (we ask for display resolution and get told lower value)
-	//       Understand this is meant to be helped by NSHighResolutionCapable in Info.plist, but
-	//          BLooD_DoG tried that and it didn't help.  No OSX device to test on, so removed
-	//          for the moment.
-	//       Flag has no effect on Windows (SDL makes the process per-monitor DPI aware)
+	// Render at the full pixel resolution of high density displays such as Retina, so frames are
+	// shown 1:1. ezQuake's resolutions are in pixels while SDL's window sizes, positions and display
+	// modes are in window coordinates, which are only pixels elsewhere (Windows is per-monitor DPI
+	// aware, Wayland scales to the display).
+	flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 	if (r_fullscreen.integer > 0) {
 		// Desktop fullscreen right away, exclusive modes are applied by VID_SetWindowResolution
 		flags |= (vid_usedesktopres.integer == 1 ? SDL_WINDOW_FULLSCREEN : 0);
@@ -1434,9 +1530,14 @@ static void VID_SDL_Init(void)
 				VID_SDL_GL_SetupWindowAttributes(vid_options[i]);
 				VID_SetupModeList();
 				VID_SetupResolution();
-				sdl_window = VID_SDL_CreateWindow(flags);
+				sdl_window = VID_SDL_CreateWindow(VID_ModeIsHighDensity() ? flags : (flags & ~SDL_WINDOW_HIGH_PIXEL_DENSITY));
 
 				if (sdl_window) {
+					if (!r_fullscreen.integer) {
+						// The window was sized in window coordinates, take the pixels it got
+						SDL_GetWindowSizeInPixels(sdl_window, &glConfig.vidWidth, &glConfig.vidHeight);
+					}
+
 					VID_SetWindowResolution();
 
 					// Try to create context and see what we get
@@ -1819,7 +1920,7 @@ static void VID_ModeList_f(void)
 	}
 	
 	for (; i < modelist_count; i++) {
-		Com_Printf("%dx%d@%dHz\n", (&modelist[i])->w, (&modelist[i])->h, VID_DisplayModeRefreshRate(&modelist[i]));
+		Com_Printf("%dx%d@%dHz\n", modelist[i].width, modelist[i].height, modelist[i].refresh_rate);
 	}
 }
 

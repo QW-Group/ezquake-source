@@ -480,16 +480,15 @@ menu_system_settings_t mss_previous;
 // will apply given video settings
 static void ApplyVideoSettings(const menu_system_settings_t *s)
 {
-	const SDL_DisplayMode *current;
+	int width, height, refresh_rate;
 
-	current = VID_GetDisplayMode(s->res);
-	if (current == NULL) {
+	if (!VID_GetModeInfo(s->res, &width, &height, &refresh_rate)) {
 		return;
 	}
 
-	Cvar_SetValue(&vid_width, current->w);
-	Cvar_SetValue(&vid_height, current->h);
-	Cvar_SetValue(&r_displayRefresh, VID_DisplayModeRefreshRate(current));
+	Cvar_SetValue(&vid_width, width);
+	Cvar_SetValue(&vid_height, height);
+	Cvar_SetValue(&r_displayRefresh, refresh_rate);
 	Cvar_SetValue(&r_colorbits, s->bpp);
 	Cvar_SetValue(&r_fullscreen, s->fullscreen);
 	Cbuf_AddText("vid_restart\n");
@@ -537,14 +536,13 @@ const char* BitDepthRead(void)
 const char* ResolutionRead(void)
 {
 	static char buf[64];
-	const SDL_DisplayMode *mode;
+	int width, height, refresh_rate;
 
-	mode = VID_GetDisplayMode(mss_selected.res);
-	if (mode == NULL) {
+	if (!VID_GetModeInfo(mss_selected.res, &width, &height, &refresh_rate)) {
 		return "";
 	}
 
-	snprintf(buf, sizeof(buf), "%dx%d@%dHz", mode->w, mode->h, VID_DisplayModeRefreshRate(mode));
+	snprintf(buf, sizeof(buf), "%dx%d@%dHz", width, height, refresh_rate);
 		
 	return buf;
 }
