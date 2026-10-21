@@ -53,6 +53,7 @@ vcpkg_from_github(
         require-dependencies.patch
         runtime-loaded-dependencies.patch
         liburing-static.patch
+        macos-send-keys-before-ime.patch
 )
 
 string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "static" SDL_STATIC)
