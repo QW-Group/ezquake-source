@@ -198,8 +198,15 @@ int FS_ZipGetNextFile (unzFile zip_file, sys_dirent *ent);
 
 qbool FS_UnsafeFilename(const char* name);
 qbool FS_HasAmbiguousWindowsPath(const char* name);
+qbool FS_IsSafeRelativePath(const char *path);
 #ifndef SERVERONLY
 void FS_SaveGameDirectory(char* buffer, int buffer_size);
+#endif
+
+#ifndef SERVERONLY
+extern cvar_t mod_loadmappackages;
+void FS_MapPackage_Mount(const char *bspname);
+qbool FS_MapPackage_Unmount(void);
 #endif
 
 #endif // __FS_H__

@@ -14199,6 +14199,23 @@
       "group-id": "17",
       "type": "float"
     },
+    "mod_loadmappackages": {
+      "default": "1",
+      "desc": "Mounts the zip archive appended to a map's .bsp file, its map package, as the lowest-priority search path, from when that map is loaded until the next one is, also after a disconnect. Only textures (not interface images), skyboxes under gfx/env/, particle sets, models under progs/ and brush models under maps/, .lit files in maps/, sounds, .loc files and skybox wind configs are used from it, and an image or model only when no file of that name is installed in any of its formats. Configs in a package are never executed.",
+      "group-id": "48",
+      "remarks": "Takes effect on the next map load. Maps inside a pk3 are not searched for packages.",
+      "type": "boolean",
+      "values": [
+        {
+          "description": "Map packages are ignored.",
+          "name": "false"
+        },
+        {
+          "description": "The package of the loaded map is used.",
+          "name": "true"
+        }
+      ]
+    },
     "msg": {
       "default": "1",
       "group-id": "37",

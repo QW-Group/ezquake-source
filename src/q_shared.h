@@ -225,6 +225,7 @@ char* Q_strcpy(char *to, char *from);
 char* Q_strupr(char* s1);
 char* Q_strlwr(char *s1);
 int Q_strcmp2(const char * s1, const char * s2);
+qbool Q_has_prefix(const char *s, const char *prefix);
 
 // Added by VVD {
 #ifdef _MSC_VER

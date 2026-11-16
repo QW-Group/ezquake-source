@@ -1102,3 +1102,8 @@ int Q_strcmp2(const char * s1, const char * s2)
 
 	return 0;
 }
+
+qbool Q_has_prefix(const char *s, const char *prefix)
+{
+	return !strncmp(s, prefix, strlen(prefix));
+}
