@@ -1417,6 +1417,21 @@ void SCR_ClearShownick(void);
 void SCR_ClearTeamInfo(void);
 void SCR_ClearWeaponStats(void);
 
+// Called as the map's state is cleared, not on disconnect: vid_restart loads the
+// kept model list by name. Models and sounds stay cached by name, so they go too.
+void CL_UnmountMapPackage(void)
+{
+	if (FS_MapPackage_Unmount()) {
+		Mod_FreeAllCachedData();
+		S_FlushSoundCache();
+		// a listen server gets here at the start of SV_SpawnServer, and an error
+		// before the client state is cleared would have CL_Disconnect load these
+		memset(cl.model_precache, 0, sizeof(cl.model_precache));
+		memset(cl.vw_model_precache, 0, sizeof(cl.vw_model_precache));
+		memset(cl_custommodels, 0, sizeof(cl_custommodels));
+	}
+}
+
 void CL_ClearState (void) 
 {
 	int i, serverinfo_size;
