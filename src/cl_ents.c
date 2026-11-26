@@ -489,11 +489,14 @@ void TP_ParsePlayerInfo(player_state_t *, player_state_t *, player_info_t *info)
 #endif
 
 extern cvar_t cl_predict_players, cl_solid_players, cl_rocket2grenade;
-extern cvar_t cl_predict_half;
+extern cvar_t cl_predict_half, cl_predict_interp;
+static void CL_SetSolidPlayersEx(int playernum, qbool include_self);
 extern cvar_t cl_model_bobbing;		
 extern cvar_t cl_nolerp, cl_lerp_monsters, cl_newlerp;
 extern cvar_t r_drawvweps;		
 extern  unsigned int     cl_dlight_active[MAX_DLIGHTS/32];       
+
+#define CL_PREDICT_INTERP_SNAP_DISTANCE 120.0f // farther than this, the glide jumps instead
 
 static struct predicted_player {
 	int flags;
@@ -510,6 +513,15 @@ static struct predicted_player {
 	vec3_t drawn_origin;
 	int msec;
 	float paused_sec;
+
+	// cl_predict_interp: the glide between received positions
+	qbool interp_valid;
+	int interp_messagenum;
+	double interp_start, interp_len;
+	vec3_t interp_from, interp_to;
+	vec3_t interp_velocity; // in the last update, to tell braking
+	qbool interp_stepped; // the last target was one step up
+	int interp_stops; // updates in a row that said he stops before the step
 } predicted_players[MAX_CLIENTS];
 
 char *cl_modelnames[cl_num_modelindices];
@@ -2417,6 +2429,279 @@ void CL_StorePausePredictionLocations(void)
 	}
 }
 
+// CL_PredictUsercmd recursively halves moves over 50 ms. Run the lost
+// remainder separately to preserve the original substeps under friction.
+static void CL_PredictExactMsec(player_state_t *state, player_state_t *moved, int msec)
+{
+	usercmd_t cmd = state->command;
+	int parts = 1;
+
+	*moved = *state;
+	cmd.msec = msec;
+	CL_PredictUsercmd(state, moved, &cmd);
+	while (msec / parts > 50) {
+		parts *= 2;
+	}
+	cmd.msec = msec % parts;
+	if (cmd.msec) {
+		player_state_t from = *moved;
+
+		CL_PredictUsercmd(&from, moved, &cmd);
+	}
+}
+
+// Glide to each received target over one server update. Account for the age of
+// the player's command, MVDSV's expected antilag time, and the glide's own delay.
+#define CL_PREDICT_INTERP_MAX_AGE 0.03f
+#define CL_PREDICT_INTERP_MAX_GAP 8 // updates; after a longer gap the glide starts over
+
+static double interp_packet_time = 1.0 / 77.0; // seconds between server updates, measured
+
+static int interp_last_messagenum;
+static double interp_last_time;
+static qbool interp_low_ping;
+
+static void CL_InterpMeasurePacket(int messagenum)
+{
+	int n = messagenum - interp_last_messagenum;
+
+	if (n == 0) {
+		return;
+	}
+	if (n > 0 && n <= 4 && cl.time > interp_last_time && cl.time - interp_last_time < 0.2) {
+		interp_packet_time += 0.01 * ((cl.time - interp_last_time) / n - interp_packet_time);
+		interp_packet_time = bound(1.0 / 250, interp_packet_time, 1.0 / 20);
+	}
+	interp_last_messagenum = messagenum;
+	interp_last_time = cl.time;
+}
+
+// Lead in seconds, including the age of the command in this update.
+static float CL_InterpLead(const player_state_t *state)
+{
+	float age = cl.parsecounttime - state->state_time;
+	float lead;
+	int ping = cl.players[cl.playernum].ping;
+
+	// The scoreboard ping is the server's measurement, averaged. Leave some slack around
+	// the server's 20 ms limit so a ping near it does not flip the lead back and forth.
+	if (ping < 18) {
+		interp_low_ping = true;
+	}
+	else if (ping > 22) {
+		interp_low_ping = false;
+	}
+	lead = (interp_low_ping ? interp_packet_time : 0.02f) + 0.5f * interp_packet_time;
+	return lead + bound(0, age, CL_PREDICT_INTERP_MAX_AGE);
+}
+
+// Moves the box from pos by move the way player movement does: whatever it runs into,
+// the rest of the move slides along that surface instead of being lost.
+// If first_hit is given, it gets the first trace.
+static void CL_InterpSlide(vec3_t pos, const vec3_t move, trace_t *first_hit)
+{
+	vec3_t end, left;
+	trace_t tr;
+	int i;
+
+	VectorCopy(move, left);
+	for (i = 0; i < 3; i++) {
+		VectorAdd(pos, left, end);
+		tr = PM_PlayerTrace(pos, end);
+		if (i == 0 && first_hit) {
+			*first_hit = tr;
+		}
+		if (tr.startsolid) {
+			return;
+		}
+		VectorCopy(tr.endpos, pos);
+		if (tr.fraction == 1) {
+			return;
+		}
+		VectorScale(left, 1 - tr.fraction, left);
+		VectorMA(left, -DotProduct(left, tr.plane.normal), tr.plane.normal, left);
+		if (DotProduct(left, move) <= 0) {
+			return;
+		}
+	}
+}
+
+static float CL_InterpFlatDistance2(const vec3_t a, const vec3_t b)
+{
+	return (b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]);
+}
+
+// True if the player, braking toward the riser as hard as since the last update,
+// stops before reaching it: then he turns at the foot of the step, not on top of it.
+static qbool CL_InterpStopsBeforeStep(const struct predicted_player *p, const player_state_t *state,
+	const trace_t *riser, float t)
+{
+	int gap = state->messagenum - p->interp_messagenum;
+	float speed, previous_speed, deceleration;
+
+	if (!p->interp_valid || gap <= 0 || gap > 4 || p->interp_velocity[2] != 0 ||
+		riser->fraction >= 1 || riser->startsolid || riser->e.entnum != 0 ||
+		fabs(riser->plane.normal[2]) >= 0.1f) {
+		return false;
+	}
+	// only the speed into the riser: turning along the wall takes that away
+	// without much change in his overall speed
+	speed = -DotProduct(state->velocity, riser->plane.normal);
+	previous_speed = -DotProduct(p->interp_velocity, riser->plane.normal);
+	deceleration = (previous_speed - speed) / (gap * interp_packet_time);
+	if (speed <= 0 || deceleration <= 0) {
+		return false;
+	}
+	// stopping distance v^2 / 2a against the distance to the riser, plus one coordinate step
+	return speed * speed < 2 * deceleration * (speed * t * riser->fraction + 0.125f);
+}
+
+// Once the target is on a step, require two braking updates before lowering it.
+static qbool CL_InterpStepAllowed(struct predicted_player *p, const player_state_t *state,
+	const trace_t *riser, float t)
+{
+	if (!p->interp_valid || !VectorCompare(state->velocity, p->interp_velocity)) {
+		p->interp_stops = CL_InterpStopsBeforeStep(p, state, riser, t) ? p->interp_stops + 1 : 0;
+	}
+	return p->interp_stops < (p->interp_stepped ? 2 : 1);
+}
+
+// Returns true when an upward step was considered and its braking history should be kept.
+static qbool CL_InterpVelocityTarget(struct predicted_player *p, player_state_t *state, float t,
+	vec3_t target)
+{
+	vec3_t move, up, end;
+	trace_t tr, riser;
+
+	if (VectorCompare(state->velocity, vec3_origin)) {
+		return false;
+	}
+	VectorScale(state->velocity, t, move);
+	CL_InterpSlide(target, move, &riser);
+	if (state->velocity[2] != 0) {
+		return false;
+	}
+	if (CL_InterpFlatDistance2(state->origin, target) > 0.99f * DotProduct(move, move)) {
+		return false;
+	}
+
+	// Compare the slide with the same move started one stair height higher.
+	VectorCopy(state->origin, end);
+	end[2] += 18;
+	tr = PM_PlayerTrace(state->origin, end);
+	if (tr.startsolid) {
+		return false;
+	}
+	VectorCopy(tr.endpos, up);
+	CL_InterpSlide(up, move, NULL);
+	VectorCopy(up, end);
+	end[2] = state->origin[2];
+	tr = PM_PlayerTrace(up, end);
+	if (tr.startsolid || tr.fraction >= 1 || tr.plane.normal[2] < 0.7f ||
+		CL_InterpFlatDistance2(state->origin, tr.endpos) <= CL_InterpFlatDistance2(state->origin, target)) {
+		return false;
+	}
+	if (tr.endpos[2] > state->origin[2]) {
+		if (CL_InterpStepAllowed(p, state, &riser, t)) {
+			VectorCopy(tr.endpos, target);
+		}
+		return true;
+	}
+	VectorCopy(tr.endpos, target);
+	return false;
+}
+
+// Limit how far a possibly stale command can move the velocity-based target.
+#define CL_PREDICT_INTERP_COMMAND_REACH 8
+
+// Our box where the server had us in the packet with his state. The server ran his moves
+// against it, so his command has to meet it too, or he walks into us while we block him.
+static qbool CL_InterpAddOwnBox(const player_state_t *state)
+{
+	const player_state_t *self = &cl.frames[state->messagenum & UPDATE_MASK].playerstate[cl.playernum];
+	physent_t *pent = pmove.physents + pmove.numphysent;
+	extern vec3_t player_mins, player_maxs;
+
+	if (!cl_solid_players.value || cl.spectator || pmove.numphysent == MAX_PHYSENTS ||
+		self->messagenum != state->messagenum || !(self->flags & PF_SOLID)) {
+		return false;
+	}
+	memset(pent, 0, sizeof(*pent));
+	VectorCopy(self->origin, pent->origin);
+	VectorCopy(player_mins, pent->mins);
+	VectorCopy(player_maxs, pent->maxs);
+	pmove.numphysent++;
+	return true;
+}
+
+static void CL_InterpTarget(struct predicted_player *p, player_state_t *state, vec3_t target)
+{
+	float t = CL_InterpLead(state);
+	vec3_t candidate;
+	int physents = pmove.numphysent;
+	player_state_t moved;
+	trace_t tr;
+
+	VectorCopy(state->origin, target);
+	if (state->pm_type != PM_NORMAL || PM_PlayerTrace(state->origin, state->origin).startsolid) {
+		p->interp_stops = 0;
+		return;
+	}
+	if (!CL_InterpVelocityTarget(p, state, t, target)) {
+		p->interp_stops = 0;
+	}
+
+	// Discard the packet's local box if it contains the remote player's start.
+	if (CL_InterpAddOwnBox(state) && PM_PlayerTrace(state->origin, state->origin).startsolid) {
+		pmove.numphysent = physents;
+	}
+	CL_PredictExactMsec(state, &moved, (int)(t * 1000 + 0.5f));
+	// Apply half the command correction if the player hull can reach it.
+	if (!VectorCompare(target, moved.origin) && VectorDistance(moved.origin, target) < CL_PREDICT_INTERP_COMMAND_REACH) {
+		VectorInterpolate(target, 0.5f, moved.origin, candidate);
+		tr = PM_PlayerTrace(state->origin, candidate);
+		if (tr.fraction == 1) {
+			VectorCopy(candidate, target);
+		}
+	}
+}
+
+static void CL_InterpRemotePlayer(int playernum, player_state_t *state, vec3_t origin)
+{
+	struct predicted_player *p = &predicted_players[playernum];
+	vec3_t target;
+	float f;
+
+	if (!p->interp_valid || state->messagenum != p->interp_messagenum) {
+		int gap = state->messagenum - p->interp_messagenum;
+		int numphysent = pmove.numphysent;
+
+		CL_InterpMeasurePacket(state->messagenum);
+		CL_SetSolidPlayersEx(playernum, false);
+		CL_InterpTarget(p, state, target);
+		pmove.numphysent = numphysent;
+		p->interp_stepped = state->velocity[2] == 0 && target[2] > state->origin[2] + 1;
+		VectorCopy(state->velocity, p->interp_velocity);
+		p->interp_len = gap * interp_packet_time;
+		if (!p->interp_valid || gap < 0 || gap > CL_PREDICT_INTERP_MAX_GAP ||
+			VectorDistance(target, p->drawn_origin) > CL_PREDICT_INTERP_SNAP_DISTANCE) {
+			VectorCopy(target, p->drawn_origin);
+			p->interp_len = 0;
+		}
+		VectorCopy(p->drawn_origin, p->interp_from);
+		VectorCopy(target, p->interp_to);
+		// the update arrived during the frame that just ended, so the glide starts there;
+		// starting it now would hold the model still for one frame on every update
+		p->interp_start = cl.time - cls.frametime;
+		p->interp_valid = true;
+		p->interp_messagenum = state->messagenum;
+	}
+
+	f = p->interp_len > 0 ? (cl.time - p->interp_start) / p->interp_len : 1;
+	f = bound(0, f, 1);
+	VectorInterpolate(p->interp_from, f, p->interp_to, origin);
+}
+
 // Create visible entities in the correct position for all current players
 static void CL_LinkPlayers(void)
 {
@@ -2590,28 +2875,31 @@ static void CL_LinkPlayers(void)
 		ent.angles[ROLL] = 0;
 		ent.angles[ROLL] = 4 * V_CalcRoll (ent.angles, state->velocity);
 
-		// only predict half the move to minimize overruns
-		msec = (cl_predict_half.value ? 500 : 1000) * (cl.paused ? predicted_players[j].paused_sec : (playertime - state->state_time));
-		if (msec <= 0 || !cl_predict_players.value || cls.mvdplayback) {
-			VectorCopy (state->origin, ent.origin);
-			VectorCopy(ent.origin, predicted_players[j].drawn_origin);
-			predicted_players[j].msec = 0;
-			predicted_players[j].drawn = true;
+		if (cl_predict_interp.integer && cl_predict_players.value && !cls.mvdplayback && !cl.paused) {
+			CL_InterpRemotePlayer(j, state, ent.origin);
+			msec = 0;
 		}
 		else {
-			// predict players movement
-			msec = min(msec, 255);
-			state->command.msec = msec;
-
-			oldphysent = pmove.numphysent;
-			CL_SetSolidPlayers(j);
-			CL_PredictUsercmd(state, &exact, &state->command);
-			pmove.numphysent = oldphysent;
-			VectorCopy(exact.origin, ent.origin);
-			VectorCopy(exact.origin, predicted_players[j].drawn_origin);
-			predicted_players[j].msec = msec;
-			predicted_players[j].drawn = true;
+			predicted_players[j].interp_valid = false;
+			// only predict half the move to minimize overruns
+			msec = (cl_predict_half.value ? 500 : 1000) * (cl.paused ? predicted_players[j].paused_sec : (playertime - state->state_time));
+			if (msec <= 0 || !cl_predict_players.value || cls.mvdplayback) {
+				VectorCopy(state->origin, ent.origin);
+				msec = 0;
+			}
+			else {
+				msec = min(msec, 255);
+				state->command.msec = msec;
+				oldphysent = pmove.numphysent;
+				CL_SetSolidPlayers(j);
+				CL_PredictUsercmd(state, &exact, &state->command);
+				pmove.numphysent = oldphysent;
+				VectorCopy(exact.origin, ent.origin);
+			}
 		}
+		VectorCopy(ent.origin, predicted_players[j].drawn_origin);
+		predicted_players[j].msec = msec;
+		predicted_players[j].drawn = true;
 
 		if (state->effects & (EF_FLAG1|EF_FLAG2))
 			CL_AddFlagModels (&ent, !!(state->effects & EF_FLAG2));
@@ -2890,7 +3178,7 @@ void CL_SetUpPlayerPrediction(qbool dopred)
 // Builds all the pmove physents for the current frame.
 // Note that CL_SetUpPlayerPrediction() must be called first!
 // pmove must be setup with world and solid entity hulls before calling (via CL_PredictMove)
-void CL_SetSolidPlayers (int playernum)
+static void CL_SetSolidPlayersEx(int playernum, qbool include_self)
 {
 	int j;
 	struct predicted_player *pplayer;
@@ -2915,7 +3203,7 @@ void CL_SetSolidPlayers (int playernum)
 			continue;	// not present this frame
 
 		// the player object never gets added
-		if (j == playernum)
+		if (j == playernum || (!include_self && j == cl.playernum))
 			continue;
 
 		if (!(pplayer->flags & PF_SOLID))
@@ -2930,6 +3218,11 @@ void CL_SetSolidPlayers (int playernum)
 		pmove.numphysent++;
 		pent++;
 	}
+}
+
+void CL_SetSolidPlayers(int playernum)
+{
+	CL_SetSolidPlayersEx(playernum, true);
 }
 
 // Builds the visedicts array for cl.time
@@ -3182,6 +3475,10 @@ void MVD_Interpolate(void)
 }
 
 void CL_ClearPredict(void) {
+	interp_packet_time = 1.0 / 77.0;
+	interp_last_time = 0;
+	interp_last_messagenum = 0;
+	interp_low_ping = false;
 	memset(predicted_players, 0, sizeof(predicted_players));
 	mvd_fixangle = 0;
 }
