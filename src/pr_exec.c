@@ -227,24 +227,24 @@ void PR_PrintStatement (dstatement_t *s)
 	}
 
 	if (s->op == OP_IF || s->op == OP_IFNOT)
-		Con_Printf ("%sbranch %i",PR_GlobalString(s->a),s->b);
+		Con_Printf ("%sbranch %i",PR_GlobalString((unsigned short)s->a),s->b);
 	else if (s->op == OP_GOTO)
 	{
 		Con_Printf ("branch %i",s->a);
 	}
 	else if ( (unsigned)(s->op - OP_STORE_F) < 6)
 	{
-		Con_Printf ("%s",PR_GlobalString(s->a));
-		Con_Printf ("%s", PR_GlobalStringNoContents(s->b));
+		Con_Printf ("%s",PR_GlobalString((unsigned short)s->a));
+		Con_Printf ("%s", PR_GlobalStringNoContents((unsigned short)s->b));
 	}
 	else
 	{
 		if (s->a)
-			Con_Printf ("%s",PR_GlobalString(s->a));
+			Con_Printf ("%s",PR_GlobalString((unsigned short)s->a));
 		if (s->b)
-			Con_Printf ("%s",PR_GlobalString(s->b));
+			Con_Printf ("%s",PR_GlobalString((unsigned short)s->b));
 		if (s->c)
-			Con_Printf ("%s", PR_GlobalStringNoContents(s->c));
+			Con_Printf ("%s", PR_GlobalStringNoContents((unsigned short)s->c));
 	}
 	Con_Printf ("\n");
 }
@@ -489,9 +489,9 @@ void PR1VM_ExecuteProgram (pr1vm_t *vm, func_t fnum)
 		s++; // next statement
 
 		st = &vm->statements[s];
-		a = (eval_t *)&vm->globals[st->a];
-		b = (eval_t *)&vm->globals[st->b];
-		c = (eval_t *)&vm->globals[st->c];
+		a = (eval_t *)&vm->globals[(unsigned short)st->a];
+		b = (eval_t *)&vm->globals[(unsigned short)st->b];
+		c = (eval_t *)&vm->globals[(unsigned short)st->c];
 
 		if (--runaway == 0)
 			PR_RunError ("runaway loop error");
@@ -745,9 +745,9 @@ void PR1VM_ExecuteProgram (pr1vm_t *vm, func_t fnum)
 
 		case OP_DONE:
 		case OP_RETURN:
-			vm->globals[OFS_RETURN] = vm->globals[st->a];
-			vm->globals[OFS_RETURN + 1] = vm->globals[st->a + 1];
-			vm->globals[OFS_RETURN + 2] = vm->globals[st->a + 2];
+			vm->globals[OFS_RETURN] = vm->globals[(unsigned short)st->a];
+			vm->globals[OFS_RETURN + 1] = vm->globals[(unsigned short)st->a + 1];
+			vm->globals[OFS_RETURN + 2] = vm->globals[(unsigned short)st->a + 2];
 
 			s = PR1VM_LeaveFunction (vm);
 			if (vm->depth == exitdepth)
