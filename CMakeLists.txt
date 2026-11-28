@@ -144,6 +144,7 @@ set(common_headers
         ${SOURCE_DIR}/q_shared.h
         ${SOURCE_DIR}/sha1.h
         ${SOURCE_DIR}/sha3.h
+        ${SOURCE_DIR}/sizebuf.h
         ${SOURCE_DIR}/version.h
         ${SOURCE_DIR}/vfs.h
         ${SOURCE_DIR}/vfs_tar.h
@@ -169,6 +170,7 @@ set(common
         ${SOURCE_DIR}/q_shared.c
         ${SOURCE_DIR}/sha1.c
         ${SOURCE_DIR}/sha3.c
+        ${SOURCE_DIR}/sizebuf.c
         ${SOURCE_DIR}/version.c
         ${SOURCE_DIR}/vfs_doomwad.c
         ${SOURCE_DIR}/vfs_gzip.c
