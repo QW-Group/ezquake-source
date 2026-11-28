@@ -262,7 +262,7 @@ void FS_CreatePath (char *path);
 int FS_FCreateFile (char *filename, FILE **file, char *path, char *mode);
 char *FS_LegacyDir (char *media_dir);
 
-int FS_FileLength (FILE *f);
+long FS_FileLength (FILE *f);
 int FS_FileOpenRead (char *path, FILE **hndl);
 
 //============================================================

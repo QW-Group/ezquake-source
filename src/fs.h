@@ -75,10 +75,10 @@ int				VFS_SEEK   (struct vfsfile_s *vf, unsigned long pos, int whence);
 int				VFS_READ   (struct vfsfile_s *vf, void *buffer, int bytestoread, vfserrno_t *err);
 int				VFS_WRITE  (struct vfsfile_s *vf, const void *buffer, int bytestowrite);
 void			VFS_FLUSH  (struct vfsfile_s *vf);
-char		   *VFS_GETS   (struct vfsfile_s *vf, char *buffer, int buflen); 
+char		   *VFS_GETS   (struct vfsfile_s *vf, char *buffer, int buflen);
 				// return null terminated string
 
-void			VFS_TICK   (void);  // fill in/out our internall buffers 
+void			VFS_TICK   (void);  // fill in/out our internall buffers
 									// (do read/write on socket)
 vfsfile_t      *VFS_Filter(const char *filename, vfsfile_t *handle);
 qbool			VFS_COPYPROTECTED(struct vfsfile_s *vf);
@@ -98,7 +98,7 @@ typedef enum {
 	FS_LOAD_FILE_PK4 = 8,
 	FS_LOAD_FILE_DOOMWAD = 16,
 	FS_LOAD_FROM_PAKLST = 32,
-	FS_LOAD_FILE_ALL = FS_LOAD_FILE_PAK | FS_LOAD_FILE_PK3 
+	FS_LOAD_FILE_ALL = FS_LOAD_FILE_PAK | FS_LOAD_FILE_PK3
 		| FS_LOAD_FILE_PK4 | FS_LOAD_FILE_DOOMWAD | FS_LOAD_FROM_PAKLST,
 } FS_Load_File_Types;
 
@@ -112,7 +112,7 @@ extern qbool filesystemchanged;
 // ====================================================================
 // GZIP & ZIP De/compression
 
-#ifdef WITH_ZLIB
+#if defined(WITH_ZLIB) && !defined(SERVERONLY)
 int FS_GZipPack (char *source_path,
 				  char *destination_path,
 				  qbool overwrite);
@@ -131,11 +131,11 @@ int FS_ZlibUnpack (char *source_path,		// The path to the compressed source file
 
 int FS_ZlibUnpackToTemp (char *source_path,		// The compressed source file.
 						  char *unpack_path,		// A buffer that will contain the path to the unpacked file.
-						  int unpack_path_size,		// The size of the buffer.	
+						  int unpack_path_size,		// The size of the buffer.
 						  char *append_extension);	// The extension if any that should be appended to the filename.
 #endif // WITH_ZLIB
 
-#ifdef WITH_ZIP
+#if defined(WITH_ZIP) && !defined(SERVERONLY)
 qbool FS_IsArchive (char *path);
 
 int FS_ZipBreakupArchivePath (char *archive_extension,			// The extension of the archive type we're looking fore "zip" for example.
@@ -149,16 +149,16 @@ unzFile FS_ZipUnpackOpenFile (const char *zip_path);
 
 int FS_ZipUnpackCloseFile (unzFile zip_file);
 
-int FS_ZipUnpack (unzFile zip_file, 
-				   char *destination_path, 
-				   qbool case_sensitive, 
-				   qbool keep_path, 
-				   qbool overwrite, 
+int FS_ZipUnpack (unzFile zip_file,
+				   char *destination_path,
+				   qbool case_sensitive,
+				   qbool keep_path,
+				   qbool overwrite,
 				   const char *password);
 
-int FS_ZipUnpackToTemp (unzFile zip_file, 
-				   qbool case_sensitive, 
-				   qbool keep_path, 
+int FS_ZipUnpackToTemp (unzFile zip_file,
+				   qbool case_sensitive,
+				   qbool keep_path,
 				   const char *password,
 				   char *unpack_path,					// The path where the file was unpacked.
 				   int unpack_path_size);				// The size of the buffer for "unpack_path", MAX_PATH is a goode idea.)
@@ -180,11 +180,11 @@ void* FS_ZipUnpackOneFileToMemory(
 	size_t* unpacked_length
 );
 
-int FS_ZipUnpackCurrentFile (unzFile zip_file, 
-							  const char *destination_path, 
-							  qbool case_sensitive, 
-							  qbool keep_path, 
-							  qbool overwrite, 
+int FS_ZipUnpackCurrentFile (unzFile zip_file,
+							  const char *destination_path,
+							  qbool case_sensitive,
+							  qbool keep_path,
+							  qbool overwrite,
 							  const char *password);
 
 int FS_ZipGetFirst (unzFile zip_file, sys_dirent *ent);
