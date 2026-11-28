@@ -2594,9 +2594,7 @@ static void Cmd_SetInfo_f (void)
 void ProcessUserInfoChange (client_t* sv_client, const char* key, const char* old_value)
 {
 	int i;
-#ifdef SV_HAS_LEGACY_QTV_VIEWERS
 	char *s;
-#endif
 
 	// process any changed values
 	SV_ExtractFromUserinfo (sv_client, !strcmp(key, "name"));
@@ -2628,12 +2626,10 @@ void ProcessUserInfoChange (client_t* sv_client, const char* key, const char* ol
 		}
 	}
 
-#ifdef SV_HAS_LEGACY_QTV_VIEWERS
 	if (strcmp(key, "qul") == 0 && (s = Info_Get(&sv_client->_userinfo_ctx_, key)) && *s == '1')
 	{
 		QTV_Client_UserList(sv_client);
 	}
-#endif
 }
 
 /*

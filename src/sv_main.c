@@ -1550,12 +1550,10 @@ static void SVC_DirectConnect (void)
 
 	newcl->sendinfo = true;
 
-#ifdef SV_HAS_LEGACY_QTV_VIEWERS
 	if ((s = Info_Get(&newcl->_userinfo_ctx_, "qul")) && *s == '1')
 	{
 		QTV_Client_UserList(newcl);
 	}
-#endif
 }
 
 static int char2int (int c)

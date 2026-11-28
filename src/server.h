@@ -1232,9 +1232,7 @@ void DemoWriteQTV (sizebuf_t *msg);
 void QTVsv_FreeUserList(mvddest_t *d);
 void QTV_Streams_List (void);
 void QTV_Streams_UserList (void);
-#ifdef SV_HAS_LEGACY_QTV_VIEWERS
 void QTV_Client_UserList (client_t *client);
-#endif
 const char* SV_MVDDemoName(void);
 
 //
