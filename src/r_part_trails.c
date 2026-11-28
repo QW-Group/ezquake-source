@@ -93,6 +93,12 @@ static void R_MissileTrail(centity_t *cent, int trail_num)
 	}
 }
 
+// The trail r_rockettrail selects, or r_grenadetrail for a grenade.
+void R_UserMissileTrail(centity_t *cent, qbool grenade)
+{
+	R_MissileTrail(cent, grenade ? fix_trail_num_for_grens(r_grenadetrail.integer) : r_rockettrail.integer);
+}
+
 // The model's r_trail effect, else the effect for its trail flag, or P_INVALID.
 // Trails that r_rockettrail, r_grenadetrail and r_railtrail 0 turn off stay
 // off; lava balls take the rocket trail whatever r_rockettrail is, as their
@@ -253,7 +259,7 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 	else {
 		if (model->flags & EF_ROCKET) {
 			if (!scripted) {
-				R_MissileTrail(cent, r_rockettrail.integer);
+				R_UserMissileTrail(cent, false);
 			}
 
 			CL_RocketLight(ent->origin, state->number, cent, 0, NULL, cst_lt);
@@ -264,7 +270,7 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 					R_EntityParticleTrail(cent, GRENADE_TRAIL);
 				}
 				else if (r_grenadetrail.integer && model->modhint != MOD_RAIL) {
-					R_MissileTrail(cent, fix_trail_num_for_grens(r_grenadetrail.integer));
+					R_UserMissileTrail(cent, true);
 				}
 				else if (r_railtrail.integer && model->modhint == MOD_RAIL) {
 					R_MissileTrail(cent, fix_trail_num_for_grens(r_railtrail.integer));
