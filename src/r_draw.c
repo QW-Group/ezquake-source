@@ -415,6 +415,7 @@ mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
 	mpic_t *fpic;
 	mpic_t *pic_24bit;
 	qpic_t *dat;
+	int lmp_len = 0;
 
 	// Check if the picture was already cached, if so inc refcount.
 	if ((fpic = CachePic_Find(path, true))) {
@@ -441,9 +442,16 @@ mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
 	}
 
 	// Load the ".lmp" file.
-	dat = (qpic_t *)FS_LoadGameTempFile(lmp_path, NULL);
+	dat = (qpic_t *)FS_LoadGameTempFile(lmp_path, &lmp_len);
+	if (dat && lmp_len < 8) {
+		dat = NULL;
+	}
 	if (dat) {
 		SwapPic (dat);
+		// Ignore a lmp whose header claims more pixels than the file holds.
+		if (dat->width <= 0 || dat->height <= 0 || (long long)dat->width * dat->height > lmp_len - 8) {
+			dat = NULL;
+		}
 	}
 
 	// Try loading the 24-bit picture.
