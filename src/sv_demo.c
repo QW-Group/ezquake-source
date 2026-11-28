@@ -737,21 +737,12 @@ static void SV_MVDWritePausedTime(demo_frame_t *frame)
 	MSG_WriteByte(&msg, 0);
 	MSG_WriteByte(&msg, dem_multiple);
 	MSG_WriteLong(&msg, 0); // dem_multiple with no recipients is a hidden packet
-#ifdef SV_QTV_LEGACY_PAUSE_BLOCK
-	MSG_WriteLong(&msg, sizeof(short) + sizeof(byte));
-#else
 	MSG_WriteLong(&msg, sizeof_mvdhidden_block_header_t_range0 + sizeof(byte));
 	MSG_WriteLong(&msg, sizeof(byte));
-#endif
 	MSG_WriteShort(&msg, mvdhidden_paused_duration);
 	MSG_WriteByte(&msg, frame->pause_duration);
 
 	for (d = demo.dest; d; d = d->nextdest) {
-#ifdef SV_QTV_LEGACY_PAUSE_BLOCK
-		if (d->desttype != DEST_STREAM) {
-			continue;
-		}
-#endif
 		DemoWriteDest(msg.data, msg.cursize, d);
 	}
 }
