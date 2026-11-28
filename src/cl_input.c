@@ -1092,6 +1092,25 @@ void CL_ApplySafestrafe(usercmd_t *cmd)
 	cl.safestrafe.last_sidemove = cmd->sidemove;
 }
 
+// A server drops every button except jump from the commands of a player whose userinfo says they are
+// in the console or away. Send what it will act on, so that prediction replays the same commands,
+// and keep doing so until the setinfo that clears the flag is on its way.
+static void CL_DropChatButtons(usercmd_t *cmd)
+{
+	static qbool pending;
+
+	if (Info_ValueForKey(cls.userinfo, "chat")[0]) {
+		pending = true;
+	}
+	else if (pending && (!cls.netchan.message.cursize || !cls.netchan.reliable_length)) {
+		pending = false;
+	}
+
+	if (pending) {
+		cmd->buttons &= 2;
+	}
+}
+
 void CL_SendCmd(void)
 {
 	sizebuf_t buf;
@@ -1158,6 +1177,8 @@ void CL_SendCmd(void)
 		cls.netchan.outgoing_sequence++;
 		return;
 	}
+
+	CL_DropChatButtons(cmd);
 
 	SZ_Init(&buf, data, sizeof(data));
 
