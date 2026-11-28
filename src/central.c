@@ -7,6 +7,12 @@
 #include "quakedef.h"
 #endif
 
+#if defined(_WIN32) && defined(SV_WINDOWS_MVDSV)
+#pragma comment(lib, "libcurld.lib")
+#pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "wldap32.lib")
+#endif
+
 #define GENERATE_CHALLENGE_PATH     "Authentication/GenerateChallenge"
 #define CHALLENGETEXT_RESPONSE_PATH "Authentication/GenerateResponse"
 #define VERIFY_RESPONSE_PATH        "Authentication/VerifyResponse"
@@ -266,12 +272,14 @@ void Auth_ProcessLoginAttempt(web_request_data_t* req, qbool valid)
 	const char* preferred_alias = NULL;
 	const char* message = NULL;
 	const char* flag = NULL;
+	const char* confirmation = NULL;
 	response_field_t fields[] = {
 		{ "Result", &response },
 		{ "Alias", &preferred_alias },
 		{ "Login", &login },
 		{ "Message", &message },
-		{ "Flag", &flag }
+		{ "Flag", &flag },
+		{ "Confirmation", &confirmation }
 	};
 
 	req->internal_data = NULL;
@@ -297,10 +305,19 @@ void Auth_ProcessLoginAttempt(web_request_data_t* req, qbool valid)
 			ProcessUserInfoChange(client, "*auth", oldval);
 		}
 
-		flag = (flag ? flag : "");
-		strlcpy(client->login_flag, flag, sizeof(client->login_flag));
-		Info_SetStar(&client->_userinfo_ctx_, "*flag", flag);
-		ProcessUserInfoChange(client, "*flag", flag);
+		if (confirmation) {
+			strlcpy(client->login_confirmation, confirmation, sizeof(client->login_confirmation));
+		}
+
+		{
+			char oldval[MAX_EXT_INFO_STRING];
+
+			flag = (flag ? flag : "");
+			strlcpy(oldval, Info_Get(&client->_userinfo_ctx_, "*flag"), sizeof(oldval));
+			strlcpy(client->login_flag, flag, sizeof(client->login_flag));
+			Info_SetStar(&client->_userinfo_ctx_, "*flag", flag);
+			ProcessUserInfoChange(client, "*flag", oldval);
+		}
 
 		preferred_alias = preferred_alias ? preferred_alias : login;
 		if (preferred_alias) {
@@ -650,6 +667,10 @@ void Central_ProcessResponses(void)
 	int running_handles = 0;
 	int messages_in_queue = 0;
 
+	if (!curl_handle) {
+		return;
+	}
+
 	if (!last_checkin_time) {
 		last_checkin_time = curtime;
 		return;
@@ -715,29 +736,35 @@ void Central_Shutdown(void)
 	if (curl_handle) {
 		curl_multi_cleanup(curl_handle);
 		curl_handle = NULL;
+#ifdef SERVERONLY
+		curl_global_cleanup();
+#endif
 	}
 }
 
 void Central_Init(void)
 {
-// TODO: client-only version
 #ifdef SERVERONLY
 	Cvar_Register(&sv_www_address);
 	Cvar_Register(&sv_www_authkey);
 	Cvar_Register(&sv_www_checkin_period);
-#endif
-#ifndef SERVERONLY
+	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+		return;
+	}
+#else
 	Cvar_Register(&cl_www_address);
 #endif
 
 	curl_handle = curl_multi_init();
 
 #ifdef SERVERONLY
-	if (curl_handle) {
-		Cmd_AddCommand("sv_web_get", Web_GetRequest_f);
-		Cmd_AddCommand("sv_web_post", Web_PostRequest_f);
-		Cmd_AddCommand("sv_web_postfile", Web_PostFileRequest_f);
+	if (!curl_handle) {
+		curl_global_cleanup();
+		return;
 	}
+	Cmd_AddCommand("sv_web_get", Web_GetRequest_f);
+	Cmd_AddCommand("sv_web_post", Web_PostRequest_f);
+	Cmd_AddCommand("sv_web_postfile", Web_PostFileRequest_f);
 #endif
 }
 
