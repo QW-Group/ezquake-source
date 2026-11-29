@@ -1346,9 +1346,11 @@ void SV_UpdateQCStats(edict_t *ent, int *statsi, float *statsf, const char **sta
 			statsi[q->statnum] = eval->_int;
 			break;
 		case CSQC_EV_STRING:
-			// a QC string field holds a string_t reference; resolve it (PR2)
 #ifdef USE_PR2
-			statss[q->statnum] = PR2_GetString(eval->string);
+			// Entity fields store string_t references even in native 64-bit PR2.
+			statss[q->statnum] = q->isfield
+				? PR_GetEntityString(eval->string)
+				: PR2_GetPointerStatString(q->ptr);
 #else
 			statss[q->statnum] = PR_GetEntityString(eval->string);
 #endif

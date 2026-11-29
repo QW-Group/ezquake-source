@@ -114,6 +114,19 @@ char *PR2_GetString(intptr_t num)
 	return NULL;
 }
 
+const char *PR2_GetPointerStatString(const void *address)
+{
+	if (sv_vm && sv_vm->type == VMI_NATIVE) {
+		const char *value;
+
+		// Native pointerstat points to a C string pointer. QVM uses a 32-bit string offset.
+		memcpy(&value, address, sizeof(value));
+		return value ? value : "";
+	}
+
+	return PR2_GetString(*(const string_t *)address);
+}
+
 intptr_t PR2_EntityStringLocation(string_t offset, int max_size)
 {
 	if (offset > 0 && offset < pr_edict_size * sv.max_edicts - max_size) {
