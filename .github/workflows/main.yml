@@ -62,6 +62,13 @@ jobs:
             artifact: ezquakesv.exe
             container: null
           - product: ezquakesv
+            platform: windows-x86
+            os: windows-2025-vs2026
+            configurePreset: server-only-msbuild-x86
+            buildPreset: server-only-msbuild-x86-release
+            artifact: ezquakesv.exe
+            container: null
+          - product: ezquakesv
             platform: macOS-arm64
             os: macos-latest
             configurePreset: macos-arm64
@@ -354,10 +361,12 @@ jobs:
             gzip -9nc "server-artifacts/${target}/ezquakesv.tar" > "${dist_dir}/${target}.tar.gz"
           done
 
-          target=ezquakesv-windows-x64
-          exe="server-artifacts/${target}/ezquakesv.exe"
-          touch -c --date="${RELEASE_DATE}" "${exe}"
-          zip -j -o -9 "${dist_dir}/${target}.zip" "${exe}"
+          for platform in windows-x64 windows-x86; do
+            target="ezquakesv-${platform}"
+            exe="server-artifacts/${target}/ezquakesv.exe"
+            touch -c --date="${RELEASE_DATE}" "${exe}"
+            zip -j -o -9 "${dist_dir}/${target}.zip" "${exe}"
+          done
 
           # Generate source release with submodule, version.json etc
           (
