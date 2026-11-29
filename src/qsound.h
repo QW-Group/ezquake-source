@@ -78,6 +78,7 @@ typedef struct channel_s {
 } channel_t;
 
 #define CHANNEL_FLAG_VOICE (1 << 0)
+#define CHANNEL_FLAG_NOPAN (1 << 1) // same volume on every speaker, distance still applies
 
 typedef struct wavinfo_s {
 	int		rate;
@@ -91,7 +92,9 @@ typedef struct wavinfo_s {
 void S_Init (void);
 void S_Shutdown (void);
 void S_StartSound (int entnum, int entchannel, sfx_t *sfx, vec3_t origin, float fvol,  float attenuation);
+void S_StartSoundFlags (int entnum, int entchannel, sfx_t *sfx, vec3_t origin, float fvol, float attenuation, int flags);
 void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation);
+void S_StaticSoundFlags (sfx_t *sfx, vec3_t origin, float vol, float attenuation, int flags);
 void S_StopSound (int entnum, int entchannel);
 void S_StopAllSounds(void);
 void S_Update (vec3_t origin, vec3_t v_forward, vec3_t v_right, vec3_t v_up);

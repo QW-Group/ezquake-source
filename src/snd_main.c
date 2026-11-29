@@ -629,6 +629,11 @@ static void SND_Spatialize (channel_t *ch)
 	dist = VectorNormalize(source_vec) * ch->dist_mult;
 	dot = DotProduct(listener_right, source_vec);
 
+	if (ch->flags & CHANNEL_FLAG_NOPAN) {
+		ch->leftvol = ch->rightvol = max(0, (int)(ch->master_vol * (1.0 - dist)));
+		return;
+	}
+
 	if (shw->numchannels == 1) {
 		rscale = 1.0;
 		lscale = 1.0;
@@ -663,6 +668,11 @@ static void SND_Spatialize (channel_t *ch)
 
 void S_StartSound (int entnum, int entchannel, sfx_t *sfx, vec3_t origin, float fvol, float attenuation)
 {
+	S_StartSoundFlags(entnum, entchannel, sfx, origin, fvol, attenuation, 0);
+}
+
+void S_StartSoundFlags(int entnum, int entchannel, sfx_t *sfx, vec3_t origin, float fvol, float attenuation, int flags)
+{
 	channel_t *target_chan, *check;
 	sfxcache_t *sc;
 	int ch_idx, skip;
@@ -686,6 +696,7 @@ void S_StartSound (int entnum, int entchannel, sfx_t *sfx, vec3_t origin, float 
 	target_chan->master_vol = (int) (fvol * 255);
 	target_chan->entnum = entnum;
 	target_chan->entchannel = entchannel;
+	target_chan->flags = flags;
 	SND_Spatialize(target_chan);
 
 	if (!target_chan->leftvol && !target_chan->rightvol) {
@@ -767,6 +778,11 @@ static void S_StopAllSounds_f(void)
 
 void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation)
 {
+	S_StaticSoundFlags(sfx, origin, vol, attenuation, 0);
+}
+
+void S_StaticSoundFlags(sfx_t *sfx, vec3_t origin, float vol, float attenuation, int flags)
+{
 	channel_t *ss;
 	sfxcache_t *sc;
 
@@ -801,6 +817,7 @@ void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation)
 	ss->master_vol = (int) vol;
 	ss->dist_mult = (attenuation/64) / sound_nominal_clip_dist;
 	ss->end = shw->paintedtime + (int) sc->total_length;
+	ss->flags = flags;
 
 	SND_Spatialize (ss);
 
