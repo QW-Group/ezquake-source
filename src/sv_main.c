@@ -883,7 +883,7 @@ static void SVC_GetChallenge (void)
 	if (i == MAX_CHALLENGES)
 	{
 		// overwrite the oldest
-		svs.challenges[oldest].challenge = (rand() << 16) ^ rand();
+		svs.challenges[oldest].challenge = (int32_t)(((uint32_t)rand() << 16) ^ (uint32_t)rand());
 		svs.challenges[oldest].adr = net_from;
 		svs.challenges[oldest].time = realtime;
 		i = oldest;
