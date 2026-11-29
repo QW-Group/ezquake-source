@@ -25,7 +25,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "qmb_particles.h"
 #include "rulesets.h"
 #include "teamplay.h"
-#include "cl_tent.h"
 
 /* Separate RD buffers keep legacy frame capacities and demo layouts unchanged. */
 struct cl_rd_state_s {
@@ -522,7 +521,6 @@ void CL_InitEnts(void) {
 	memset(cl_modelnames, 0, sizeof(cl_modelnames));
 
 	cl_modelnames[mi_spike] = "progs/spike.mdl";
-	cl_modelnames[mi_s_spike] = "progs/s_spike.mdl";
 	cl_modelnames[mi_player] = "progs/player.mdl";
 	cl_modelnames[mi_eyes] = "progs/eyes.mdl";
 	cl_modelnames[mi_flag] = "progs/flag.mdl";
@@ -558,8 +556,6 @@ void CL_InitEnts(void) {
 	cl_modelnames[mi_weapon6] = "progs/v_rock.mdl";
 	cl_modelnames[mi_weapon7] = "progs/v_rock2.mdl";
 	cl_modelnames[mi_weapon8] = "progs/v_light.mdl";
-	cl_modelnames[mi_coilgun] = "progs/v_coil.mdl";
-	cl_modelnames[mi_hook] = "progs/v_star.mdl";
 
 	cl_modelnames[mi_vaxe] = "progs/v_axe.mdl";
 	cl_modelnames[mi_vbio] = "progs/v_bio.mdl";
@@ -2075,9 +2071,7 @@ void CL_ParsePlayerinfo (void)
 			state->effects = 0;
 
 		if (flags & PF_WEAPONFRAME)
-		{
 			state->weaponframe = MSG_ReadByte ();
-		}
 		else
 			state->weaponframe = 0;
 
@@ -2206,9 +2200,7 @@ guess_pm_type:
 			if (flags & PF_EFFECTS)
 				MSG_WriteByte(&cls.demomessage, state->effects);
 			if (flags & PF_WEAPONFRAME)
-			{
 				MSG_WriteByte(&cls.demomessage, state->weaponframe);
-			}
 #ifdef FTE_PEXT_SCALE
 			if ((flags & PF_SCALE) && (cls.fteprotocolextensions & FTE_PEXT_SCALE))
 				MSG_WriteByte(&cls.demomessage, state->scale);
@@ -2613,7 +2605,7 @@ static void CL_LinkPlayers(void)
 
 			oldphysent = pmove.numphysent;
 			CL_SetSolidPlayers(j);
-			CL_PredictUsercmd(state, &exact, &state->command, false);
+			CL_PredictUsercmd(state, &exact, &state->command);
 			pmove.numphysent = oldphysent;
 			VectorCopy(exact.origin, ent.origin);
 			VectorCopy(exact.origin, predicted_players[j].drawn_origin);
@@ -2888,7 +2880,7 @@ void CL_SetUpPlayerPrediction(qbool dopred)
 					msec = 255;
 				state->command.msec = msec;
 
-				CL_PredictUsercmd (state, &exact, &state->command, false);
+				CL_PredictUsercmd (state, &exact, &state->command);
 				VectorCopy (exact.origin, pplayer->origin);
 			}
 		}

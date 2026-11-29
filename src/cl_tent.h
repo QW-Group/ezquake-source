@@ -16,7 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program; if not, write to the Free Software
 Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
-// cl_tent.h -- client side temporary entities, antilag 1 fake projectiles
+// cl_tent.h -- client side temporary entities
 
 #ifndef __CL_TENT_H__
 #define __CL_TENT_H__
@@ -46,8 +46,5 @@ void CL_TE_RailTrail(vec3_t start, vec3_t end);
 void CL_TE_TeiG3(vec3_t start, vec3_t end);
 // TE_LIGHTNING1-3 and TEQW_BEAM as beam types 1-4
 void CL_CreateBeam(int type, int ent, vec3_t start, vec3_t end);
-
-// client-side "fake" projectiles: spawned locally by weapon prediction
-// and/or driven by server-sent simple projectile states
 
 #endif // __CL_TENT_H__

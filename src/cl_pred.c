@@ -37,7 +37,7 @@ qbool clpred_newpos = false;
 static qbool nolerp[2];
 static qbool nolerp_nextpos;
 
-void CL_PredictUsercmd (player_state_t *from, player_state_t *to, usercmd_t *u, qbool local) {
+void CL_PredictUsercmd (player_state_t *from, player_state_t *to, usercmd_t *u) {
 	// split up very long moves
 	if (u->msec > 50) {
 		player_state_t temp;
@@ -46,8 +46,8 @@ void CL_PredictUsercmd (player_state_t *from, player_state_t *to, usercmd_t *u, 
 		split = *u;
 		split.msec /= 2;
 
-		CL_PredictUsercmd (from, &temp, &split, local);
-		CL_PredictUsercmd (&temp, to, &split, local);
+		CL_PredictUsercmd (from, &temp, &split);
+		CL_PredictUsercmd (&temp, to, &split);
 		return;
 	}
 
@@ -368,7 +368,7 @@ void CL_PredictMove (qbool physframe) {
 		for (i = 1; i < UPDATE_BACKUP - 1 && cl.validsequence + i < cls.netchan.outgoing_sequence; i++) {
 			from = to;
 			to = &cl.frames[(cl.validsequence + i) & UPDATE_MASK];
-			CL_PredictUsercmd (&from->playerstate[cl.playernum], &to->playerstate[cl.playernum], &to->cmd, true);
+			CL_PredictUsercmd (&from->playerstate[cl.playernum], &to->playerstate[cl.playernum], &to->cmd);
 		}
 
 		pmove.numphysent = oldphysent;
