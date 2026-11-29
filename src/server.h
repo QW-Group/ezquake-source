@@ -589,7 +589,7 @@ typedef struct mvddest_s
 	FILE *file;
 
 	char *record_path; // owns the path used to open the MVD file
-	const char *record_relpath; // points into record_path after the game directory
+	char *record_relpath; // owns the game-relative path passed to the finish script
 	char *name; // basename within record_path
 
 	char *cache;
@@ -1169,6 +1169,9 @@ extern cvar_t	sv_demoMaxDirSize;
 extern cvar_t	sv_demoClearOld;
 extern cvar_t	sv_demoDir;
 extern cvar_t	sv_demoDirAlt;
+const char *SV_DemoPathRoot(const char **directory);
+char *SV_DemoDirPath(void);
+qbool SV_FormatDemoPath(char *path, size_t size, const char *directory, const char *filename);
 extern cvar_t	sv_demofps;
 extern cvar_t	sv_demoPings;
 extern cvar_t	sv_demoMaxSize;
@@ -1234,6 +1237,7 @@ void QTV_Streams_List (void);
 void QTV_Streams_UserList (void);
 void QTV_Client_UserList (client_t *client);
 const char* SV_MVDDemoName(void);
+qbool SV_FormatActiveDemoTxtPath(char *path, size_t size);
 
 //
 // sv_login.c

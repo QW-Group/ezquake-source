@@ -1572,7 +1572,8 @@ static qbool SV_IsDownloadPath(const char *name)
 static vfsfile_t *SV_OpenDemoDownload(const char *directory, const char *filename)
 {
 	// Download demos from the recording directory even when userdir is set.
-	char *fullname = Q_strdup_printf("%s/%s/%s", fs_gamedir, directory, filename);
+	const char *root = SV_DemoPathRoot(&directory);
+	char *fullname = Q_strdup_printf("%s/%s/%s", root, directory, filename);
 	vfsfile_t *file = FS_OpenVFS(fullname, "rb", FS_NONE_OS);
 
 	Q_free(fullname);

@@ -72,30 +72,77 @@ cvar_t	extralogname		= {"extralogname",		"unset"}; // no sv_ prefix? WTF!
 
 mvddest_t			*singledest;
 
-static void sv_demoDir_OnChange(cvar_t *cvar, char *value, qbool *cancel)
+static qbool SV_DemoDirUsesBasedir(const char *directory)
 {
-	const char *component = value;
+	return !strncmp(directory, "../", 3);
+}
+
+static qbool SV_DemoPathIsRelative(const char *path)
+{
+	const char *component = path;
 	size_t length;
 
-	if ((cvar == &sv_demoDir && !*value) || *value == '/' || *value == '\\' || strchr(value, ':')) {
-		goto invalid;
+	if (*path == '/' || *path == '\\' || strchr(path, ':')) {
+		return false;
 	}
 
 	while (*component) {
 		length = strcspn(component, "/\\");
 		if (length == 2 && component[0] == '.' && component[1] == '.') {
-			goto invalid;
+			return false;
 		}
 		component += length;
 		if (*component) {
 			++component;
 		}
 	}
-	return;
+	return true;
+}
 
-invalid:
-	*cancel = true;
-	Con_Printf("%s requires a relative path inside the game directory.\n", cvar->name);
+const char *SV_DemoPathRoot(const char **directory)
+{
+	// Interpret the legacy prefix as a root selector. Do not traverse from
+	// the game directory, which may itself be a symbolic link.
+	if (SV_DemoDirUsesBasedir(*directory)) {
+		*directory += 3;
+		return com_basedir;
+	}
+	return fs_gamedir;
+}
+
+char *SV_DemoDirPath(void)
+{
+	const char *directory = sv_demoDir.string;
+	const char *root = SV_DemoPathRoot(&directory);
+	return va("%s/%s", root, directory);
+}
+
+qbool SV_FormatDemoPath(char *path, size_t size, const char *directory, const char *filename)
+{
+	const char *root;
+
+	if (!filename || (SV_DemoDirUsesBasedir(directory)
+		&& (!SV_DemoPathIsRelative(filename) || FS_HasAmbiguousWindowsPath(filename)))) {
+		return false;
+	}
+	root = SV_DemoPathRoot(&directory);
+	return FS_FormatOSPath(path, size, "%s/%s/%s", root, directory, filename);
+}
+
+static void sv_demoDir_OnChange(cvar_t *cvar, char *value, qbool *cancel)
+{
+	const char *relative = value;
+	qbool from_basedir = SV_DemoDirUsesBasedir(value);
+
+	if (from_basedir) {
+		relative += 3;
+	}
+	if ((cvar == &sv_demoDir && !*relative) || !SV_DemoPathIsRelative(relative)
+		|| (from_basedir && (!*relative || FS_HasAmbiguousWindowsPath(relative)
+			|| (relative[0] == '.' && (!relative[1] || relative[1] == '/' || relative[1] == '\\'))))) {
+		*cancel = true;
+		Con_Printf("%s requires a relative demo directory.\n", cvar->name);
+	}
 }
 
 // { MVD writing functions, just wrappers
@@ -206,6 +253,7 @@ qbool DestClose (mvddest_t *d, qbool destroyfiles)
 	}
 
 	Q_free(d->record_path);
+	Q_free(d->record_relpath);
 	Q_free(d);
 	return success;
 }
@@ -1058,7 +1106,7 @@ void SV_MVD_ConfigureMap(void)
 SV_InitRecord
 ====================
 */
-static mvddest_t *SV_InitRecordFile (char *name)
+static mvddest_t *SV_InitRecordFile (char *name, const char *filename)
 {
 	char advertised_name[MAX_INFO_KEY];
 	mvddest_t *dst;
@@ -1075,8 +1123,8 @@ static mvddest_t *SV_InitRecordFile (char *name)
 
 	dst = (mvddest_t*) Q_malloc (sizeof(mvddest_t));
 	dst->record_path = Q_strdup(name);
-	dst->record_relpath = dst->record_path + strlen(fs_gamedir) + 1;
-	dst->name = strrchr(dst->record_relpath, '/') + 1;
+	dst->record_relpath = Q_strdup_printf("%s/%s", sv_demoDir.string, filename);
+	dst->name = strrchr(dst->record_path, '/') + 1;
 
 	if (!(int)sv_demoUseCache.value)
 	{
@@ -1494,15 +1542,20 @@ qbool SV_MVD_Record (mvddest_t *dest, qbool mapchange)
 }
 
 /* Admit file recording before allocating its file/cache; own failed starts. */
-static void SV_MVD_StartFile(char *name)
+static void SV_MVD_StartFile(const char *filename)
 {
+	char name[MAX_OSPATH * 7];
 	mvddest_t *dest;
 
 	if (sv.demo_format < 0) {
 		Con_Printf("Cannot record: selected MVD format is unsupported.\n");
 		return;
 	}
-	dest = SV_InitRecordFile(name);
+	if (!SV_FormatDemoPath(name, sizeof(name), sv_demoDir.string, filename)) {
+		Con_Printf("Invalid or too long demo recording path\n");
+		return;
+	}
+	dest = SV_InitRecordFile(name, filename);
 	if (dest && !SV_MVD_Record(dest, false))
 		DestClose(dest, true);
 }
@@ -2123,9 +2176,7 @@ record <demoname>
 */
 void SV_MVD_Record_f (void)
 {
-	char name[MAX_OSPATH+MAX_DEMO_NAME];
 	char newname[MAX_DEMO_NAME];
-	int length;
 
 	if (Cmd_Argc() != 2)
 	{
@@ -2146,17 +2197,13 @@ void SV_MVD_Record_f (void)
 	strlcpy(newname, va("%s%s%s", sv_demoPrefix.string, SV_CleanName((unsigned char*)Cmd_Argv(1)),
 						sv_demoSuffix.string), sizeof(newname) - 4);
 
-	length = snprintf(name, sizeof(name), "%s/%s/%s%s", fs_gamedir, sv_demoDir.string, newname,
-	                  strcmp(COM_FileExtension(newname), "mvd") ? ".mvd" : "");
-	if (length < 0 || length >= (int)sizeof(name)) {
-		Con_Printf("Demo recording path too long\n");
-		return;
-	}
+	if (strcmp(COM_FileExtension(newname), "mvd"))
+		strlcat(newname, ".mvd", sizeof(newname));
 
 	//
 	// open the demo file and start recording
 	//
-	SV_MVD_StartFile(name);
+	SV_MVD_StartFile(newname);
 }
 
 /*
@@ -2235,7 +2282,7 @@ void SV_MVDEasyRecord_f (void)
 	// FIXME: very SLOW
 	if (!(name3 = quote(name2)))
 		return;
-	dir = Sys_listdir(va("%s/%s", fs_gamedir, sv_demoDir.string),
+	dir = Sys_listdir(SV_DemoDirPath(),
 					  va("^%s%s", name3, sv_demoRegexp.string), SORT_NO);
 	Q_free(name3);
 	for (i = 1; dir.numfiles; )
@@ -2243,13 +2290,13 @@ void SV_MVDEasyRecord_f (void)
 		snprintf(name2, sizeof(name2), "%s_%02i", name, i++);
 		if (!(name3 = quote(name2)))
 			return;
-		dir = Sys_listdir(va("%s/%s", fs_gamedir, sv_demoDir.string),
+		dir = Sys_listdir(SV_DemoDirPath(),
 						  va("^%s%s", name3, sv_demoRegexp.string), SORT_NO);
 		Q_free(name3);
 	}
 
 	strlcpy(name4, name2, sizeof(name4));
-	snprintf(name2, sizeof(name2), "%s", va("%s/%s/%s.mvd", fs_gamedir, sv_demoDir.string, name2));
+	strlcat(name2, ".mvd", sizeof(name2));
 	snprintf(name4, sizeof(name4), "%s", va("%s/%s.xml", sv_demoDir.string, name4));
 	Cvar_Set(&extralogname, name4);
 
@@ -2391,17 +2438,42 @@ void SV_MVDInit(void)
 	SV_QTV_Init();
 }
 
-const char* SV_MVDDemoName(void)
+static const mvddest_t *SV_MVDActiveFile(void)
 {
-	mvddest_t* d;
+	const mvddest_t *d;
 
 	for (d = demo.dest; d; d = d->nextdest) {
-		if (d->name) {
-			return d->name;
+		if (d->record_path) {
+			return d;
 		}
 	}
 
 	return NULL;
+}
+
+const char* SV_MVDDemoName(void)
+{
+	const mvddest_t *d = SV_MVDActiveFile();
+
+	return d ? d->name : NULL;
+}
+
+qbool SV_FormatActiveDemoTxtPath(char *path, size_t size)
+{
+	const mvddest_t *d = SV_MVDActiveFile();
+	const char *relative;
+
+	if (!d)
+		return false;
+
+	// The recorder already resolved this prefix against basedir.
+	relative = d->record_relpath;
+	if (SV_DemoDirUsesBasedir(relative))
+		relative += 3;
+	if (FS_UnsafeFilename(relative) || FS_HasAmbiguousWindowsPath(relative))
+		return false;
+
+	return strlcpy(path, SV_RecordTxtPath(d->record_path), size) < size;
 }
 
 #endif // !CLIENTONLY

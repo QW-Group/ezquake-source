@@ -424,13 +424,16 @@ void Web_PostResponse(web_request_data_t* req, qbool valid)
 						char url[512];
 						struct curl_httppost *first_form_ptr = NULL;
 						struct curl_httppost *last_form_ptr = NULL;
+						qbool found;
 
-						snprintf(demoName, sizeof(demoName), "%s/%s/%s", fs_gamedir, sv_demoDir.string, upload + 6);
-						if (!CheckFileExists(demoName) && sv_demoDirAlt.string[0]) {
-							snprintf(demoName, sizeof(demoName), "%s/%s/%s", fs_gamedir, sv_demoDirAlt.string, upload + 6);
+						found = SV_FormatDemoPath(demoName, sizeof(demoName), sv_demoDir.string, upload + 6)
+							&& CheckFileExists(demoName);
+						if (!found && sv_demoDirAlt.string[0]) {
+							found = SV_FormatDemoPath(demoName, sizeof(demoName), sv_demoDirAlt.string, upload + 6)
+								&& CheckFileExists(demoName);
 						}
 
-						if (CheckFileExists(demoName)) {
+						if (found) {
 							Web_ConstructServerURL(url, uploadPath, sizeof(url));
 
 							curl_formadd(&first_form_ptr, &last_form_ptr,
@@ -449,7 +452,7 @@ void Web_PostResponse(web_request_data_t* req, qbool valid)
 							Con_Printf("Uploading %s...\n", demoName);
 						}
 						else {
-							Con_Printf("Couldn't find file %s, ignoring...\n", demoName);
+							Con_Printf("Couldn't find file %s, ignoring...\n", upload);
 						}
 					}
 				}
@@ -576,8 +579,6 @@ static void Web_PostFileRequest_f(void)
 	struct curl_httppost* last_form_ptr = NULL;
 	char url[512];
 	char path[MAX_OSPATH];
-	char demo_path[MAX_OSPATH];
-	int length;
 	CURLFORMcode code = CURL_FORMADD_OK;
 	const char* filename;
 
@@ -593,38 +594,19 @@ static void Web_PostFileRequest_f(void)
 
 	filename = Cmd_Argv(3);
 	if (filename[0] == '*' && filename[1] == '\0') {
-		const char* demoname = SV_MVDDemoName();
-		const char* sidecar;
-
-		if (!sv.mvdrecording || !demoname) {
+		if (!sv.mvdrecording || !SV_MVDDemoName()) {
 			Con_Printf("Not recording demo!\n");
 			return;
 		}
 
-		sidecar = SV_MVDName2Txt(demoname);
-		if (!sidecar) {
+		if (!SV_FormatActiveDemoTxtPath(path, sizeof(path))) {
 			Con_Printf("Filename invalid\n");
 			return;
 		}
-
-		// The recorder appends the configured directory even if it starts with a slash.
-		length = snprintf(demo_path, sizeof(demo_path), "%s/%s", sv_demoDir.string, sidecar);
-		if (length < 0 || (size_t)length >= sizeof(demo_path)
-			|| strstr(demo_path, "..") || FS_HasAmbiguousWindowsPath(demo_path)) {
-			Con_Printf("Filename invalid\n");
-			return;
-		}
-
-		filename = demo_path;
 	} else if (FS_UnsafeFilename(filename) || FS_HasAmbiguousWindowsPath(filename)
 		|| strstr(filename, ".cfg")
-		|| !strcasecmp(COM_FileExtension(filename), "cfg")) {
-		Con_Printf("Filename invalid\n");
-		return;
-	}
-
-	length = snprintf(path, sizeof(path), "%s/%s", fs_gamedir, filename);
-	if (length < 0 || (size_t)length >= sizeof(path)) {
+		|| !strcasecmp(COM_FileExtension(filename), "cfg")
+		|| !FS_FormatOSPath(path, sizeof(path), "%s/%s", fs_gamedir, filename)) {
 		Con_Printf("Filename invalid\n");
 		return;
 	}
