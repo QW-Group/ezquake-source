@@ -49,7 +49,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #elif defined(__linux__)
 // Warning: this is different from mvdsv (no 64-bit check)
-	#ifdef __x86_64__
+	#if defined(__x86_64__) || defined(__aarch64__)
 		#define QW_PLATFORM	"Linux64"
 	#else
 		#define QW_PLATFORM	"Linux32"

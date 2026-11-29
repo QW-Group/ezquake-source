@@ -84,9 +84,17 @@ jobs:
             buildPreset: dynamic-release
             artifact: ezquakesv.tar
             cflags: "-march=nehalem"
-            packages: ["build-essential", "ca-certificates", "cmake", "git", "libcurl4-openssl-dev", "libminizip-dev", "libpcre2-dev", "ninja-build", "pkg-config", "zlib1g-dev"]
-            container:
+            packages: &linux-server-packages ["build-essential", "ca-certificates", "cmake", "git", "libcurl4-openssl-dev", "libminizip-dev", "libpcre2-dev", "ninja-build", "pkg-config", "zlib1g-dev"]
+            container: &linux-server-container
               image: debian:bookworm
+          - product: ezquakesv
+            platform: linux-arm64
+            os: ubuntu-24.04-arm
+            configurePreset: server-only
+            buildPreset: server-only-release
+            artifact: ezquakesv.tar
+            packages: *linux-server-packages
+            container: *linux-server-container
 
     name: ${{ matrix.product }}-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
@@ -97,7 +105,7 @@ jobs:
       run: |
         apt-get -qq update && apt-get -qq install --no-install-recommends ${{ join(matrix.packages, ' ') }}
         git config --global --add safe.directory $PWD
-      if: matrix.os == 'ubuntu-latest'
+      if: runner.os == 'Linux'
 
     - name: Prepare macOS environment
       run: brew install -q ${{ join(matrix.packages, ' ') }}
@@ -128,12 +136,12 @@ jobs:
             echo 'set(VCPKG_BUILD_TYPE release)' >> $x
           fi
         done
-      if: matrix.os != 'ubuntu-latest'
+      if: runner.os != 'Linux'
 
     - uses: lukka/get-cmake@latest
       with:
         cmakeVersion: "~4.2.0"
-      if: matrix.os != 'ubuntu-latest'
+      if: runner.os != 'Linux'
 
     # Per-package vcpkg binary cache keyed by ABI hash. Branches and PRs
     # restore whatever master has already built; vcpkg itself is bootstrapped
@@ -144,7 +152,7 @@ jobs:
         vcpkg-root: vcpkg
         cache-key-prefix: vcpkg-${{ matrix.configurePreset }}
         installed-dir: build-${{ matrix.configurePreset }}/vcpkg_installed
-      if: matrix.os != 'ubuntu-latest'
+      if: runner.os != 'Linux'
 
     - name: Run CMake
       uses: lukka/run-cmake@v10
@@ -289,7 +297,7 @@ jobs:
           )
 
           # Compress the POSIX build tarballs with their executable modes intact.
-          for platform in linux-x86_64 macOS-arm64 macOS-x64; do
+          for platform in linux-x86_64 linux-arm64 macOS-arm64 macOS-x64; do
             target="ezquakesv-${platform}"
             gzip -9nc "server-artifacts/${target}/ezquakesv.tar" > "${dist_dir}/${target}.tar.gz"
           done
