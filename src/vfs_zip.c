@@ -13,16 +13,20 @@
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
- *     
+ *
  * $Id: vfs_zip.c,v 1.12 2007-10-13 16:02:51 dkure Exp $
- *             
+ *
  */
 
 #ifdef WITH_ZIP
 
 #include <limits.h>
 
+#ifdef SERVERONLY
+#include "qwsvdef.h"
+#else
 #include "quakedef.h"
+#endif
 #include "hash.h"
 #include "common.h"
 #include "fs.h"
@@ -74,7 +78,7 @@ static long FSZIP_ZSeekFile(void *fin, void *stream, unsigned long offset, int o
 	case ZLIB_FILEFUNC_SEEK_CUR: fseek_origin = SEEK_CUR; break;
 	case ZLIB_FILEFUNC_SEEK_END: fseek_origin = SEEK_END; break;
 	case ZLIB_FILEFUNC_SEEK_SET: fseek_origin = SEEK_SET; break;
-	default: 
+	default:
 		Sys_Error("FSZIP_ZSeekFile: Unsupported seek origin: Unknown");
 		return -1;
 	}
@@ -86,9 +90,9 @@ static long FSZIP_ZSeekFile(void *fin, void *stream, unsigned long offset, int o
 
 static int FSZIP_ZCloseFile(void *fin, void *stream) {
 	// vfsfile_t *vfs_fin = (vfsfile_t *)stream;
-	// VFS-TODO: Need to decrease references 
+	// VFS-TODO: Need to decrease references
 	// VFS_CLOSE(vfs_fin);
-	return 0; 
+	return 0;
 }
 
 static int FSZIP_ZErrorFileFile(void *fin, void *stream) {
@@ -426,7 +430,7 @@ static qbool FSZIP_FLocate(void *handle, flocation_t *loc, const char *filename,
 			loc->offset = pf->filepos;
 			loc->len = pf->filelen;
 			loc->search = NULL;
-	
+
 			// VFS-FIXME: What is the purpose of the stuff below....
 //			unzLocateFileMy (zip->handle, loc->index, zip->files[loc->index].filepos);
 //			loc->offset = unzGetCurrentFileUncompressedPos(zip->handle);

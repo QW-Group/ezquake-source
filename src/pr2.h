@@ -73,6 +73,7 @@ void		PR2_PausedTic(float duration);
 #define PR_PausedTic PR2_PausedTic
 
 char*		PR2_GetString(intptr_t reference);
+const char *PR2_GetPointerStatString(const void *address);
 //#define		PR_GetString PR2_GetString
 char*       PR2_GetEntityString(string_t reference);
 #define     PR_GetEntityString PR2_GetEntityString
@@ -89,5 +90,10 @@ void 		PR2_InitProg(void);
 #define PR_InitProg PR2_InitProg
 void        PR2_ClearEdict(edict_t* e);
 #define PR_ClearEdict PR2_ClearEdict
+
+#ifdef SV_HAS_CSQC
+qbool       PR2_SendEntity(edict_t* e, edict_t* to, uint64_t sendflags);
+void        PR2_QCRequest(edict_t* cl_ent, int argcount);
+#endif
 
 #endif /* !__PR2_H__ */

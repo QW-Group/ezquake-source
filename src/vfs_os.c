@@ -18,7 +18,12 @@
  *             
  */
 
+#ifdef SERVERONLY
+#include "qwsvdef.h"
+#else
 #include "quakedef.h"
+#endif
+
 #include "hash.h"
 #include "common.h"
 #include "fs.h"
@@ -164,7 +169,7 @@ vfsfile_t *FSOS_OpenVFS(void *handle, flocation_t *loc, char *mode)
 
 static void FSOS_PrintPath(void *handle)
 {
-	Com_Printf("%s\n", handle);
+	Con_Printf("%s\n", handle);
 }
 
 static void FSOS_ClosePath(void *handle)
@@ -249,7 +254,7 @@ void FSOS_ReadFile(void *handle, flocation_t *loc, char *buffer)
 	fseek(f, loc->offset, SEEK_SET);
 	read = (int)fread(buffer, 1, loc->len, f);
 	if (read != loc->len) {
-		Com_Printf ("Can't read file \"%s\" (%d bytes, expected %d)\n", loc->rawname, read, loc->len);
+		Con_Printf ("Can't read file \"%s\" (%d bytes, expected %d)\n", loc->rawname, read, loc->len);
 	}
 	fclose(f);
 }

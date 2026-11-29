@@ -18,7 +18,12 @@
  *             
  */
 
+#ifdef SERVERONLY
+#include "qwsvdef.h"
+#else
 #include "quakedef.h"
+#endif
+
 #include "hash.h"
 #include "common.h"
 #include "fs.h"
@@ -116,7 +121,7 @@ static int VFSPAK_Seek (struct vfsfile_s *vfs, unsigned long offset, int whence)
 
 	rel_offset = vfsp->currentpos - vfsp->startpos;
 	if (rel_offset < 0 || rel_offset > vfsp->length) {
-		Com_Printf("VFSPAK_Seek: Warning seeking past the file's size\n");
+		Con_Printf("VFSPAK_Seek: Warning seeking past the file's size\n");
 	}
 
 	return 0;
@@ -181,9 +186,9 @@ static void FSPAK_PrintPath(void *handle)
 	pack_t *pak = handle;
 
 	if (pak->references != 1)
-		Com_Printf("%s (%i)\n", pak->filename, pak->references-1);
+		Con_Printf("%s (%i)\n", pak->filename, pak->references-1);
 	else
-		Com_Printf("%s\n", pak->filename);
+		Con_Printf("%s\n", pak->filename);
 }
 
 static void FSPAK_ClosePath(void *handle)
@@ -312,7 +317,7 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	packlen = VFS_GETLEN(packhandle);
 	if (header.dirofs < 0 || header.dirlen < 0 || (unsigned long)header.dirofs > packlen ||
 		header.dirlen / sizeof(dpackfile_t) > (packlen - header.dirofs) / sizeof(dpackfile_t)) {
-		Com_Printf("%s: corrupt pak file, its directory is outside the file\n", desc);
+		Con_Printf("%s: corrupt pak file, its directory is outside the file\n", desc);
 		return NULL;
 	}
 
@@ -354,7 +359,7 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 			break;
 	}
 	if (i < numpackfiles) {
-		Com_Printf("%s: corrupt pak file, entry %d is outside the file\n", desc, i);
+		Con_Printf("%s: corrupt pak file, entry %d is outside the file\n", desc, i);
 		Q_free(newfiles);
 		Q_free(pack);
 		return NULL;

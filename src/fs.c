@@ -26,12 +26,17 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
   - GZIP/ZIP support - fs.h
 */
 
+#ifdef SERVERONLY
+#include "qwsvdef.h"
+#else
 #include "quakedef.h"
+#include "utils.h"
+#endif
 #include "common.h"
 #include "hash.h"
 #include "fs.h"
 #include "vfs.h"
-#include "utils.h"
+#include <sys/stat.h>
 #ifdef _WIN32
 #include <errno.h>
 #else
@@ -42,6 +47,14 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #elif defined(__FreeBSD__)
 #include <sys/sysctl.h>
 #endif
+#endif
+
+#ifdef EZQUAKE_CMDLINE_PARAMS_H
+#define FS_BASEDIR_ARGUMENT cmdline_param_filesystem_basedir
+#define FS_GAME_ARGUMENT cmdline_param_filesystem_game
+#else
+#define FS_BASEDIR_ARGUMENT "-basedir"
+#define FS_GAME_ARGUMENT "-game"
 #endif
 
 static void FS_RebuildFSHash(void);
@@ -79,10 +92,11 @@ searchpath_t	*fs_searchpaths = NULL;
 searchpath_t	*fs_base_searchpaths = NULL;	// without gamedirs
 
 static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpathfuncs_t *funcs);
+#ifdef EZQUAKE_CMDLINE_PARAMS_H
 static qbool FS_RemovePak (const char *pakfile);
+#endif
 
 //============================================================================
-#include "q_shared.h"
 
 #ifndef CLIENTONLY
 #include "server.h"
@@ -118,8 +132,10 @@ static searchpath_t *FS_AddPathHandle(char *probablepath, searchpathfuncs_t *fun
 void FS_Dir_f (void);
 void FS_Locate_f (void);
 
-// VFS-FIXME: Debug file for trying to open files
+#ifdef EZQUAKE_CMDLINE_PARAMS_H
+// Debug command for comparing files.
 static void FS_DiffFile_f(void);
+#endif
 
 
 //============================================================================
@@ -131,10 +147,9 @@ static void FS_DiffFile_f(void);
 FS_FileLength
 ================
 */
-int FS_FileLength (FILE *f)
+long FS_FileLength (FILE *f)
 {
-	int		pos;
-	int		end;
+	long pos, end;
 
 	pos = ftell (f);
 	fseek (f, 0, SEEK_END);
@@ -159,7 +174,7 @@ int FS_FileOpenRead (char *path, FILE **hndl)
 	}
 	*hndl = f;
 
-	return FS_FileLength(f);
+	return (int)FS_FileLength(f);
 }
 
 /*
@@ -214,7 +229,7 @@ static qbool FS_WriteFileRelative(const char *filename, const void *data, int le
 
 	FS_CreatePathRelative(filename, relativeto);
 	f = FS_OpenVFS(filename, "wb", relativeto);
-	if (f) 
+	if (f)
 	{
 		VFS_WRITE(f, data, len);
 		VFS_CLOSE(f);
@@ -301,7 +316,7 @@ int FS_FOpenPathFile (const char *filename, FILE **file) {
 		if (developer.value)
 			Sys_Printf ("FindFile: %s\n", fs_netpath);
 
-		return FS_FileLength (*file);
+		return (int)FS_FileLength(*file);
 	}
 
 	if (developer.value)
@@ -385,12 +400,16 @@ static byte *FS_LoadFile(vfsfile_t *f, const char *path, fs_load_memory_t memory
 
 	((byte *)buf)[len] = 0;
 
+#ifndef SERVERONLY
 	Draw_BeginDisc ();
+#endif
 
 	VFS_READ(f, buf, len, &err);
 	VFS_CLOSE(f);
 
+#ifndef SERVERONLY
 	Draw_EndDisc ();
+#endif
 
 	return buf;
 }
@@ -463,29 +482,29 @@ void FS_SetUserDirectory (char *dir, char *type) {
 // 1  - File does not exsist
 // -1 - Error loading file
 
-static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpathfuncs_t *funcs) 
+static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpathfuncs_t *funcs)
 {
 	vfsfile_t 		*vfs;
-	flocation_t 	loc;
+	flocation_t 	loc = {0};
 	char 			pakfile[MAX_OSPATH];
 	void			*handle;
 	char 			*ext;
 
 	ext = COM_FileExtension(pakname);
 	if (!funcs) {
-		if (strcasecmp(ext, "pak") == 0) 
+		if (strcasecmp(ext, "pak") == 0)
 			funcs = &packfilefuncs;
 #ifdef WITH_ZIP
-		else if (strcasecmp(ext, "pk3") == 0) 
+		else if (strcasecmp(ext, "pk3") == 0)
 			funcs = &zipfilefuncs;
-		else if (strcasecmp(ext, "pk4") == 0) 
+		else if (strcasecmp(ext, "pk4") == 0)
 			funcs = &zipfilefuncs;
 #endif	// WITH_ZIP
 #ifdef DOOMWADS
 		else if (strcasecmp(ext, "wad") == 0)
 			funcs = &doomwadfilefuncs;
 #endif
-		else 
+		else
 		{
 			Com_Printf("Unknown pak file type");
 			return -1;
@@ -498,7 +517,7 @@ static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpa
 
 	/* Load the pak file */
 	snprintf(pakfile, sizeof(pakfile), "%s%s", pathto, pakname);
-	vfs = search->funcs->OpenVFS(search->handle, &loc, "r");
+	vfs = search->funcs->OpenVFS(search->handle, &loc, "rb");
 	if (!vfs)
 		return -1;
 	handle = funcs->OpenNew(vfs, pakfile);
@@ -512,6 +531,7 @@ static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpa
 	return 0;
 }
 
+#ifdef EZQUAKE_CMDLINE_PARAMS_H
 static qbool FS_RemovePak (const char *pakfile) {
 	searchpath_t *cur = fs_searchpaths;
 	qbool ret = false;
@@ -522,14 +542,15 @@ static qbool FS_RemovePak (const char *pakfile) {
 
 	return ret;
 }
+#endif
 
 // ==============
 // FS_AddUserPaks
 // ==============
-// Reads the pak.lst from the give directory 
-// and adds the given paks 
+// Reads the pak.lst from the give directory
+// and adds the given paks
 
-static void FS_AddUserPaks(char *dir, searchpath_t *parent, FS_Load_File_Types loadstuff) 
+static void FS_AddUserPaks(char *dir, searchpath_t *parent, FS_Load_File_Types loadstuff)
 {
 	FILE	*f;
 	char	pakfile[MAX_OSPATH];
@@ -544,14 +565,8 @@ static void FS_AddUserPaks(char *dir, searchpath_t *parent, FS_Load_File_Types l
 			if (!fgets(userpak, MAX_OSPATH, f))
 				break;
 			len = strlen(userpak);
-			// strip endline
-			if (userpak[len-1] == '\n') {
-				userpak[len-1] = '\0';
-				--len;
-			}
-			if (userpak[len-1] == '\r') {
-				userpak[len-1] = '\0';
-				--len;
+			while (len && (userpak[len - 1] == '\n' || userpak[len - 1] == '\r')) {
+				userpak[--len] = '\0';
 			}
 			if (len < 5)
 				continue;
@@ -681,9 +696,8 @@ qbool FS_SetGamedir(char* dir, qbool force)
 	FS_AddHomeGameDirectory();
 
 	// Reload gamedir specific conback as its not flushed
-	Draw_InitConback();
-
 #ifndef SERVERONLY
+	Draw_InitConback();
 	FS_AddUserDirectory(dir);
 #endif
 	return true;
@@ -713,21 +727,12 @@ char *FS_NextPath (char *prevpath)
 
 void FS_ShutDown( void ) {
 
-	// free data
-	while (fs_searchpaths)	{
-		searchpath_t  *next;
-		next = fs_searchpaths->next;
-		Q_free (fs_searchpaths);
-		fs_searchpaths = next;
-	}
+	FS_Shutdown();
 
 	// flush all data, so it will be forced to reload
 	Cache_Flush ();
 
 	// reset globals
-
-	fs_base_searchpaths = fs_searchpaths = NULL;
-
 	com_gamedirfile[0]	= 0;
 	com_gamedir[0]		= 0;
 	com_basedir[0]		= 0;
@@ -743,6 +748,7 @@ void FS_ShutDown( void ) {
 void SysLibrarySupportDir(char *basedir, int length);
 
 void FS_InitFilesystemEx( qbool guess_cwd ) {
+	struct stat id1_stat;
 	int i;
 	char tmp_path[MAX_OSPATH];
 
@@ -784,18 +790,17 @@ void FS_InitFilesystemEx( qbool guess_cwd ) {
 	}
 	else
 #endif
-	if ((i = COM_CheckParm (cmdline_param_filesystem_basedir)) && i < COM_Argc() - 1) {
+	if ((i = COM_CheckParm(FS_BASEDIR_ARGUMENT)) && i < COM_Argc() - 1) {
 		// -basedir <path>
 		// Overrides the system supplied base directory (under id1)
 		strlcpy (com_basedir, COM_Argv(i + 1), sizeof(com_basedir));
 	}
- 	else { // made com_basedir equa to cwd
-//#ifdef __FreeBSD__
-//		strlcpy(com_basedir, DATADIR, sizeof(com_basedir) - 1);
-//#else
-
-		Sys_getcwd(com_basedir, sizeof(com_basedir) - 1); // FIXME strlcpy (com_basedir, ".", sizeof(com_basedir)); ?
-//#endif
+	else {
+#ifdef EZQUAKE_CMDLINE_PARAMS_H
+		Sys_getcwd(com_basedir, sizeof(com_basedir) - 1);
+#else
+		strlcpy(com_basedir, ".", sizeof(com_basedir));
+#endif
 	}
 
 	for (i = 0; i < (int) strlen(com_basedir); i++)
@@ -824,14 +829,11 @@ void FS_InitFilesystemEx( qbool guess_cwd ) {
 	}
 #endif
 
-	// start up with id1 by default
-	snprintf(&tmp_path[0], sizeof(tmp_path), "%s/%s", com_basedir, "id1");
-	if (!COM_FileExists(tmp_path)) {
-		// (try upper-case ID1 if it's there... Steam...)
-		snprintf(&tmp_path[0], sizeof(tmp_path), "%s/%s", com_basedir, "ID1");
-		FS_AddGameDirectory(tmp_path, FS_LOAD_FILE_ALL);
-	}
-	else {
+	// Original installs can use either spelling for the base game directory.
+	if (FS_FormatOSPath(tmp_path, sizeof(tmp_path), "%s/id1", com_basedir)) {
+		if (stat(tmp_path, &id1_stat) != 0 || (id1_stat.st_mode & S_IFMT) != S_IFDIR) {
+			FS_FormatOSPath(tmp_path, sizeof(tmp_path), "%s/ID1", com_basedir);
+		}
 		FS_AddGameDirectory(tmp_path, FS_LOAD_FILE_ALL);
 	}
 #ifndef SERVERONLY
@@ -876,8 +878,9 @@ void FS_InitFilesystemEx( qbool guess_cwd ) {
 #endif
 
 	// the user might want to override default game directory
-	if (!(i = COM_CheckParm (cmdline_param_filesystem_game)))
+	if (!(i = COM_CheckParm(FS_GAME_ARGUMENT))) {
 		i = COM_FindParm("+gamedir");
+	}
 	if (i && i < COM_Argc() - 1 && !FS_SetGamedir(COM_Argv(i + 1), true)) {
 		Sys_Error("Invalid game directory for %s: %s", COM_Argv(i), COM_Argv(i + 1));
 	}
@@ -974,7 +977,7 @@ unsigned long VFS_GETLEN (struct vfsfile_s *vf) {
  * relative to the  start of the file, the current position indicator, or
  * end-of-file, respectively.
  * Return Value
- * Upon successful completion, VFS_SEEK(), returns 0. 
+ * Upon successful completion, VFS_SEEK(), returns 0.
  * Otherwise, -1 is returned
  */
 int VFS_SEEK (struct vfsfile_s *vf, unsigned long pos, int whence) {
@@ -1219,6 +1222,7 @@ vfsfile_t *FS_OpenVFS(const char *filename, char *mode, relativeto_t relativeto)
 // VFS
 //======================================================================================================
 
+#ifdef EZQUAKE_CMDLINE_PARAMS_H
 typedef enum { PAKOP_ADD, PAKOP_REM } pak_operation_t;
 
 static qbool FS_PakOperation(char* pakfile, pak_operation_t op)
@@ -1233,8 +1237,8 @@ static qbool FS_PakOperation(char* pakfile, pak_operation_t op)
 
 static qbool FS_PakOper_NoPath(char* pakfile, pak_operation_t op)
 {
-	char pathbuf[MAX_PATH];
-	
+	char pathbuf[MAX_OSPATH];
+
 	if (op != PAKOP_REM) // do not allow removing e.g. "pak"
 		if (FS_PakOperation(pakfile, op)) return true;
 
@@ -1284,8 +1288,9 @@ void FS_PakAdd_f(void) { FS_PakOper_Process(PAKOP_ADD); }
 void FS_PakRem_f(void) { FS_PakOper_Process(PAKOP_REM); }
 
 #define CHUNK 16384
+#endif
 
-#ifdef WITH_ZLIB
+#if defined(WITH_ZLIB) && !defined(SERVERONLY)
 
 int FS_GZipPack (char *source_path,
 				  char *destination_path,
@@ -1609,7 +1614,7 @@ int FS_ZlibUnpackToTemp (char *source_path,		// The compressed source file.
 
 #endif // WITH_ZLIB
 
-#ifdef WITH_ZIP
+#if defined(WITH_ZIP) && !defined(SERVERONLY)
 
 #define ZIP_WRITEBUFFERSIZE (8192)
 
@@ -2055,20 +2060,26 @@ int FS_ZipGetNextFile (unzFile zip_file, sys_dirent *ent)
 
 void FS_InitModuleFS (void)
 {
-	Cmd_AddCommand("fs_loadpak", FS_PakAdd_f);
-	Cmd_AddLegacyCommand("loadpak", "fs_loadpak");
-	Cmd_AddCommand("fs_removepak", FS_PakRem_f);
-	Cmd_AddLegacyCommand("removepak", "fs_removepak");
 	Cmd_AddCommand("fs_path", FS_Path_f);
-	Cmd_AddLegacyCommand("path", "fs_path");
 	Cmd_AddCommand("fs_restart", FS_ReloadPackFiles_f);
 	Cmd_AddCommand("fs_flush", FS_RefreshFSCache_f);
-	Cmd_AddCommand("fs_diff", FS_DiffFile_f); 		// VFS-FIXME <-- Only a debug function
 	Cmd_AddCommand("fs_dir", FS_Dir_f);
-	Cmd_AddLegacyCommand("dir", "fs_dir");
 	Cmd_AddCommand("fs_locate", FS_Locate_f);
-	Cmd_AddLegacyCommand("locate", "fs_locate");
 	Cmd_AddCommand("fs_search", FS_ListFiles_f);
+#ifdef EZQUAKE_CMDLINE_PARAMS_H
+	Cmd_AddCommand("fs_loadpak", FS_PakAdd_f);
+	Cmd_AddCommand("fs_removepak", FS_PakRem_f);
+	Cmd_AddCommand("fs_diff", FS_DiffFile_f);
+	Cmd_AddLegacyCommand("loadpak", "fs_loadpak");
+	Cmd_AddLegacyCommand("removepak", "fs_removepak");
+	Cmd_AddLegacyCommand("path", "fs_path");
+	Cmd_AddLegacyCommand("dir", "fs_dir");
+	Cmd_AddLegacyCommand("locate", "fs_locate");
+#else
+	Cmd_AddCommand("path", FS_Path_f);
+	Cmd_AddCommand("dir", FS_Dir_f);
+	Cmd_AddCommand("locate", FS_Locate_f);
+#endif
 
 	Cvar_SetCurrentGroup(CVAR_GROUP_FILESYSTEM);
 	Cvar_Register(&fs_cache);
@@ -2092,7 +2103,7 @@ void FS_InitModuleFS (void)
  * 		D-Kure: I have noooo idea what the mac eqivalent functions are.
  *
  * 4) Replace some of the functions (marked with VFS-XXX) with the ezquake equivlant
- * 		D-Kure: This functions seem to be in common.c and are marked 
+ * 		D-Kure: This functions seem to be in common.c and are marked
  * 		        FS_* instead of COM_*.
  *
  * 9) Renaming of lots of the COM_* functions to FS_*
@@ -2244,9 +2255,6 @@ void FS_Locate_f (void)
 	else
 		Com_Printf("Not found\n");
 }
-
-int fs_hash_dups;
-int fs_hash_files;
 
 void FS_FlushFSHash(void)
 {
@@ -2594,7 +2602,7 @@ static void FS_CreatePathRelative(const char *pname, int relativeto)
 	FS_CreatePath(fullname);
 }
 
-// Compile this part of code for all wildcard searching 
+// Compile this part of code for all wildcard searching
 // for pak files to be opened
 
 typedef struct {
@@ -2611,7 +2619,7 @@ static int FS_AddWildDataFiles (char *descriptor, int size, void *vparam)
 	searchpath_t	*search;
 	void 			*pak;
 	char			pakfile[MAX_OSPATH];
-	flocation_t loc;
+	flocation_t loc = {0};
 
 	snprintf (pakfile, sizeof (pakfile), "%s%s", param->parentdesc, descriptor);
 
@@ -2855,6 +2863,7 @@ void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *par
 			break;
 }
 
+#ifdef EZQUAKE_CMDLINE_PARAMS_H
 // DEBUG FUNCTION
 // ===============
 // FS_DiffFile_f
@@ -2864,7 +2873,7 @@ void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *par
 // just use at a quake conosle fs_diff <file1> <file2>
 // where file1 is a OS based file & file2 is a file
 // placed in a zip, gzip, pak, pk3 etc
-static void FS_DiffFile_f(void) 
+static void FS_DiffFile_f(void)
 {
 	char buf1[CHUNK], buf2[CHUNK];
 	char *filename1, *filename2;
@@ -2877,7 +2886,7 @@ static void FS_DiffFile_f(void)
 		Com_Printf("Usage: %s filename1 filename2\n", Cmd_Argv(0));
 		return;
 	}
-	
+
 	filename1 = Cmd_Argv(1);
 	filename2 = Cmd_Argv(2);
 
@@ -2914,7 +2923,7 @@ static void FS_DiffFile_f(void)
 
 	if (err1 != err2) {
 		differences = 1;
-	} 
+	}
 
 end:
 	if (!differences) {
@@ -2925,6 +2934,8 @@ end:
 	VFS_CLOSE(file1);
 	VFS_CLOSE(file2);
 }
+
+#endif
 
 #ifdef SERVERONLY
 /*
@@ -3005,6 +3016,9 @@ void FS_Shutdown(void)
 		next = path->next;
 		Q_free(path);
 	}
+
+	fs_base_searchpaths = fs_searchpaths = NULL;
+	filesystemchanged = true;
 }
 
 #ifndef SERVERONLY

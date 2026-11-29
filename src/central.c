@@ -7,6 +7,12 @@
 #include "quakedef.h"
 #endif
 
+#if defined(_WIN32) && defined(SV_WINDOWS_MVDSV)
+#pragma comment(lib, "libcurld.lib")
+#pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "wldap32.lib")
+#endif
+
 #define GENERATE_CHALLENGE_PATH     "Authentication/GenerateChallenge"
 #define CHALLENGETEXT_RESPONSE_PATH "Authentication/GenerateResponse"
 #define VERIFY_RESPONSE_PATH        "Authentication/VerifyResponse"
@@ -266,12 +272,14 @@ void Auth_ProcessLoginAttempt(web_request_data_t* req, qbool valid)
 	const char* preferred_alias = NULL;
 	const char* message = NULL;
 	const char* flag = NULL;
+	const char* confirmation = NULL;
 	response_field_t fields[] = {
 		{ "Result", &response },
 		{ "Alias", &preferred_alias },
 		{ "Login", &login },
 		{ "Message", &message },
-		{ "Flag", &flag }
+		{ "Flag", &flag },
+		{ "Confirmation", &confirmation }
 	};
 
 	req->internal_data = NULL;
@@ -297,10 +305,19 @@ void Auth_ProcessLoginAttempt(web_request_data_t* req, qbool valid)
 			ProcessUserInfoChange(client, "*auth", oldval);
 		}
 
-		flag = (flag ? flag : "");
-		strlcpy(client->login_flag, flag, sizeof(client->login_flag));
-		Info_SetStar(&client->_userinfo_ctx_, "*flag", flag);
-		ProcessUserInfoChange(client, "*flag", flag);
+		if (confirmation) {
+			strlcpy(client->login_confirmation, confirmation, sizeof(client->login_confirmation));
+		}
+
+		{
+			char oldval[MAX_EXT_INFO_STRING];
+
+			flag = (flag ? flag : "");
+			strlcpy(oldval, Info_Get(&client->_userinfo_ctx_, "*flag"), sizeof(oldval));
+			strlcpy(client->login_flag, flag, sizeof(client->login_flag));
+			Info_SetStar(&client->_userinfo_ctx_, "*flag", flag);
+			ProcessUserInfoChange(client, "*flag", oldval);
+		}
 
 		preferred_alias = preferred_alias ? preferred_alias : login;
 		if (preferred_alias) {
@@ -407,13 +424,16 @@ void Web_PostResponse(web_request_data_t* req, qbool valid)
 						char url[512];
 						struct curl_httppost *first_form_ptr = NULL;
 						struct curl_httppost *last_form_ptr = NULL;
+						qbool found;
 
-						snprintf(demoName, sizeof(demoName), "%s/%s/%s", fs_gamedir, sv_demoDir.string, upload + 6);
-						if (!CheckFileExists(demoName) && sv_demoDirAlt.string[0]) {
-							snprintf(demoName, sizeof(demoName), "%s/%s/%s", fs_gamedir, sv_demoDirAlt.string, upload + 6);
+						found = SV_FormatDemoPath(demoName, sizeof(demoName), sv_demoDir.string, upload + 6)
+							&& CheckFileExists(demoName);
+						if (!found && sv_demoDirAlt.string[0]) {
+							found = SV_FormatDemoPath(demoName, sizeof(demoName), sv_demoDirAlt.string, upload + 6)
+								&& CheckFileExists(demoName);
 						}
 
-						if (CheckFileExists(demoName)) {
+						if (found) {
 							Web_ConstructServerURL(url, uploadPath, sizeof(url));
 
 							curl_formadd(&first_form_ptr, &last_form_ptr,
@@ -432,7 +452,7 @@ void Web_PostResponse(web_request_data_t* req, qbool valid)
 							Con_Printf("Uploading %s...\n", demoName);
 						}
 						else {
-							Con_Printf("Couldn't find file %s, ignoring...\n", demoName);
+							Con_Printf("Couldn't find file %s, ignoring...\n", upload);
 						}
 					}
 				}
@@ -467,13 +487,71 @@ static void Web_ConstructServerURL(char* url, const char* path, int sizeof_url)
 	Web_ConstructGenericURL(sv_www_address.string, url, path, sizeof_url);
 }
 
-static void Web_SendRequest(qbool post)
+static qbool Web_AddFormValue(struct curl_httppost **first_form_ptr, struct curl_httppost **last_form_ptr, const char *name, const char *value)
 {
-	struct curl_httppost* first_form_ptr = NULL;
-	struct curl_httppost* last_form_ptr = NULL;
-	char url[512];
-	char* requestId = NULL;
+	char encoded_value[128];
+	size_t encoded_length = 0;
+
+	for (; *value && encoded_length < sizeof(encoded_value) - 2; ++value) {
+		encoded_length += utf8Encode(*value, &encoded_value[encoded_length], &encoded_value[encoded_length + 1]);
+	}
+	encoded_value[encoded_length] = '\0';
+
+	return curl_formadd(first_form_ptr, last_form_ptr,
+		CURLFORM_COPYNAME, name,
+		CURLFORM_COPYCONTENTS, encoded_value,
+		CURLFORM_END
+	) == CURL_FORMADD_OK;
+}
+
+static qbool Web_AddAuthInfo(struct curl_httppost **first_form_ptr, struct curl_httppost **last_form_ptr)
+{
+	int login_count = 0;
+	char count[16];
 	int i;
+
+	for (i = 0; i < MAX_CLIENTS; ++i) {
+		const client_t *client = &svs.clients[i];
+
+		if (client->state <= cs_free || !client->login[0] || !client->logged_in_via_web) {
+			continue;
+		}
+		if (!Web_AddFormValue(first_form_ptr, last_form_ptr, va("logins[%d].name", login_count), client->login)
+			|| !Web_AddFormValue(first_form_ptr, last_form_ptr, va("logins[%d].token", login_count), client->login_confirmation)) {
+			return false;
+		}
+		++login_count;
+	}
+
+	snprintf(count, sizeof(count), "%d", login_count);
+	return Web_AddFormValue(first_form_ptr, last_form_ptr, "logincount", count);
+}
+
+static qbool Web_AddParametersToRequest(int first_param, struct curl_httppost **first_form_ptr, struct curl_httppost **last_form_ptr)
+{
+	int i;
+
+	for (i = first_param; i < Cmd_Argc() - 1; i += 2) {
+		const char *name = Cmd_Argv(i);
+		const char *value = Cmd_Argv(i + 1);
+
+		if (!strcmp(name, "*internal")) {
+			if (!strcmp(value, "authinfo") && !Web_AddAuthInfo(first_form_ptr, last_form_ptr)) {
+				return false;
+			}
+		}
+		else if (!Web_AddFormValue(first_form_ptr, last_form_ptr, name, value)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void Web_SendRequest_f(void)
+{
+	struct curl_httppost *first_form_ptr = NULL;
+	struct curl_httppost *last_form_ptr = NULL;
+	char url[512];
 
 	if (!sv_www_address.string[0]) {
 		Con_Printf("Address not set - functionality disabled\n");
@@ -485,60 +563,22 @@ static void Web_SendRequest(qbool post)
 		return;
 	}
 
-	Web_ConstructServerURL(url, Cmd_Argv(1), sizeof(url));
-
-	requestId = Cmd_Argv(2);
-
-	for (i = 3; i < Cmd_Argc() - 1; i += 2) {
-		char encoded_value[128];
-		int encoded_length = 0;
-		int j;
-		char* name;
-		char* value;
-		CURLFORMcode code;
-
-		name = Cmd_Argv(i);
-		value = Cmd_Argv(i + 1);
-		for (j = 0; j < strlen(value) && encoded_length < sizeof(encoded_value) - 2; ++j) {
-			encoded_length += utf8Encode(value[j], &encoded_value[encoded_length], &encoded_value[encoded_length + 1]);
-		}
-		encoded_value[encoded_length] = '\0';
-
-		code = curl_formadd(&first_form_ptr, &last_form_ptr,
-			CURLFORM_COPYNAME, name,
-			CURLFORM_COPYCONTENTS, encoded_value,
-			CURLFORM_END
-		);
-
-		if (code != CURL_FORMADD_OK) {
-			curl_formfree(first_form_ptr);
-			Con_Printf("Request failed\n");
-			return;
-		}
+	if (!Web_AddParametersToRequest(3, &first_form_ptr, &last_form_ptr)) {
+		curl_formfree(first_form_ptr);
+		Con_Printf("Request failed (adding to form)\n");
+		return;
 	}
 
-	Web_SubmitRequestFormServer(url, first_form_ptr, last_form_ptr, Web_PostResponse, requestId, NULL);
-}
-
-static void Web_GetRequest_f(void)
-{
-	Web_SendRequest(false);
-}
-
-static void Web_PostRequest_f(void)
-{
-	Web_SendRequest(true);
+	Web_ConstructServerURL(url, Cmd_Argv(1), sizeof(url));
+	Web_SubmitRequestFormServer(url, first_form_ptr, last_form_ptr, Web_PostResponse, Cmd_Argv(2), NULL);
 }
 
 static void Web_PostFileRequest_f(void)
 {
 	struct curl_httppost* first_form_ptr = NULL;
 	struct curl_httppost* last_form_ptr = NULL;
-	char* requestId = NULL;
 	char url[512];
 	char path[MAX_OSPATH];
-	char demo_path[MAX_OSPATH];
-	int length;
 	CURLFORMcode code = CURL_FORMADD_OK;
 	const char* filename;
 
@@ -554,45 +594,24 @@ static void Web_PostFileRequest_f(void)
 
 	filename = Cmd_Argv(3);
 	if (filename[0] == '*' && filename[1] == '\0') {
-		const char* demoname = SV_MVDDemoName();
-		const char* sidecar;
-
-		if (!sv.mvdrecording || !demoname) {
+		if (!sv.mvdrecording || !SV_MVDDemoName()) {
 			Con_Printf("Not recording demo!\n");
 			return;
 		}
 
-		sidecar = SV_MVDName2Txt(demoname);
-		if (!sidecar) {
+		if (!SV_FormatActiveDemoTxtPath(path, sizeof(path))) {
 			Con_Printf("Filename invalid\n");
 			return;
 		}
-
-		// The recorder appends the configured directory even if it starts with a slash.
-		length = snprintf(demo_path, sizeof(demo_path), "%s/%s", sv_demoDir.string, sidecar);
-		if (length < 0 || (size_t)length >= sizeof(demo_path)
-			|| strstr(demo_path, "..") || FS_HasAmbiguousWindowsPath(demo_path)) {
-			Con_Printf("Filename invalid\n");
-			return;
-		}
-
-		filename = demo_path;
 	} else if (FS_UnsafeFilename(filename) || FS_HasAmbiguousWindowsPath(filename)
 		|| strstr(filename, ".cfg")
-		|| !strcasecmp(COM_FileExtension(filename), "cfg")) {
-		Con_Printf("Filename invalid\n");
-		return;
-	}
-
-	length = snprintf(path, sizeof(path), "%s/%s", fs_gamedir, filename);
-	if (length < 0 || (size_t)length >= sizeof(path)) {
+		|| !strcasecmp(COM_FileExtension(filename), "cfg")
+		|| !FS_FormatOSPath(path, sizeof(path), "%s/%s", fs_gamedir, filename)) {
 		Con_Printf("Filename invalid\n");
 		return;
 	}
 
 	Web_ConstructServerURL(url, Cmd_Argv(1), sizeof(url));
-
-	requestId = Cmd_Argv(2);
 
 	if (!CheckFileExists(path)) {
 		Con_Printf("Failed to open file\n");
@@ -610,7 +629,13 @@ static void Web_PostFileRequest_f(void)
 		return;
 	}
 
-	Web_SubmitRequestFormServer(url, first_form_ptr, last_form_ptr, Web_PostResponse, requestId, NULL);
+	if (!Web_AddParametersToRequest(4, &first_form_ptr, &last_form_ptr)) {
+		curl_formfree(first_form_ptr);
+		Con_Printf("Request failed (adding to form)\n");
+		return;
+	}
+
+	Web_SubmitRequestFormServer(url, first_form_ptr, last_form_ptr, Web_PostResponse, Cmd_Argv(2), NULL);
 }
 
 static void Web_PeriodicCheck(qbool server_busy)
@@ -649,6 +674,10 @@ void Central_ProcessResponses(void)
 	CURLMsg* msg;
 	int running_handles = 0;
 	int messages_in_queue = 0;
+
+	if (!curl_handle) {
+		return;
+	}
 
 	if (!last_checkin_time) {
 		last_checkin_time = curtime;
@@ -715,29 +744,35 @@ void Central_Shutdown(void)
 	if (curl_handle) {
 		curl_multi_cleanup(curl_handle);
 		curl_handle = NULL;
+#ifdef SERVERONLY
+		curl_global_cleanup();
+#endif
 	}
 }
 
 void Central_Init(void)
 {
-// TODO: client-only version
 #ifdef SERVERONLY
 	Cvar_Register(&sv_www_address);
 	Cvar_Register(&sv_www_authkey);
 	Cvar_Register(&sv_www_checkin_period);
-#endif
-#ifndef SERVERONLY
+	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+		return;
+	}
+#else
 	Cvar_Register(&cl_www_address);
 #endif
 
 	curl_handle = curl_multi_init();
 
 #ifdef SERVERONLY
-	if (curl_handle) {
-		Cmd_AddCommand("sv_web_get", Web_GetRequest_f);
-		Cmd_AddCommand("sv_web_post", Web_PostRequest_f);
-		Cmd_AddCommand("sv_web_postfile", Web_PostFileRequest_f);
+	if (!curl_handle) {
+		curl_global_cleanup();
+		return;
 	}
+	Cmd_AddCommand("sv_web_get", Web_SendRequest_f);
+	Cmd_AddCommand("sv_web_post", Web_SendRequest_f);
+	Cmd_AddCommand("sv_web_postfile", Web_PostFileRequest_f);
 #endif
 }
 
