@@ -95,6 +95,25 @@ jobs:
             artifact: ezquakesv.tar
             packages: *linux-server-packages
             container: *linux-server-container
+          - product: ezquakesv
+            platform: linux-armhf
+            os: ubuntu-24.04
+            configurePreset: server-only
+            buildPreset: server-only-release
+            artifact: ezquakesv.tar
+            container: *linux-server-container
+            debianArchitecture: armhf
+            crossCompiler: arm-linux-gnueabihf-gcc
+          - product: ezquakesv
+            platform: linux-i686
+            os: ubuntu-24.04
+            configurePreset: server-only
+            buildPreset: server-only-release
+            artifact: ezquakesv.tar
+            cflags: "-msse2 -mfpmath=sse"
+            container: *linux-server-container
+            debianArchitecture: i386
+            crossCompiler: i686-linux-gnu-gcc
 
     name: ${{ matrix.product }}-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
@@ -105,7 +124,22 @@ jobs:
       run: |
         apt-get -qq update && apt-get -qq install --no-install-recommends ${{ join(matrix.packages, ' ') }}
         git config --global --add safe.directory $PWD
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && !matrix.crossCompiler
+
+    - name: Prepare Linux cross-compilation
+      if: matrix.crossCompiler
+      env:
+        TARGET_ARCH: ${{ matrix.debianArchitecture }}
+        CROSS_COMPILER: ${{ matrix.crossCompiler }}
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        dpkg --add-architecture "$TARGET_ARCH"
+        apt-get -qq update
+        apt-get -qq install --no-install-recommends \
+          build-essential ca-certificates cmake git ninja-build pkg-config \
+          "gcc-${CROSS_COMPILER%-gcc}" "libcurl4-openssl-dev:$TARGET_ARCH" \
+          "libminizip-dev:$TARGET_ARCH" "libpcre2-dev:$TARGET_ARCH" "zlib1g-dev:$TARGET_ARCH"
+        git config --global --add safe.directory "$PWD"
 
     - name: Prepare macOS environment
       run: brew install -q ${{ join(matrix.packages, ' ') }}
@@ -155,6 +189,7 @@ jobs:
       if: runner.os != 'Linux'
 
     - name: Run CMake
+      if: ${{ !matrix.crossCompiler }}
       uses: lukka/run-cmake@v10
       with:
         configurePreset: ${{ matrix.configurePreset }}
@@ -163,6 +198,23 @@ jobs:
         buildPresetAdditionalArgs: ${{ matrix.product == 'ezquakesv' && '["--target", "ezquakesv"]' || '[]' }}
       env:
         CFLAGS: ${{ matrix.cflags }}
+
+    - name: Cross-compile the 32-bit Linux server
+      if: matrix.crossCompiler
+      env:
+        TARGET_ARCH: ${{ matrix.debianArchitecture }}
+        CROSS_COMPILER: ${{ matrix.crossCompiler }}
+        CONFIGURE_PRESET: ${{ matrix.configurePreset }}
+        BUILD_PRESET: ${{ matrix.buildPreset }}
+        CFLAGS: ${{ matrix.cflags }}
+      run: |
+        multiarch=$(dpkg-architecture -a "$TARGET_ARCH" -qDEB_HOST_MULTIARCH)
+        # Read package metadata for the target libraries instead of the build host.
+        export PKG_CONFIG_LIBDIR="/usr/lib/$multiarch/pkgconfig:/usr/share/pkgconfig"
+        cmake --preset "$CONFIGURE_PRESET" -DGIT_SUBMODULE=OFF \
+          -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR="${CROSS_COMPILER%%-*}" \
+          -DCMAKE_C_COMPILER="$CROSS_COMPILER" -DCMAKE_LIBRARY_PATH="/usr/lib/$multiarch"
+        cmake --build --preset "$BUILD_PRESET" --target ezquakesv --parallel
 
     - name: Generate Linux AppImage
       run: |
@@ -297,7 +349,7 @@ jobs:
           )
 
           # Compress the POSIX build tarballs with their executable modes intact.
-          for platform in linux-x86_64 linux-arm64 macOS-arm64 macOS-x64; do
+          for platform in linux-x86_64 linux-arm64 linux-armhf linux-i686 macOS-arm64 macOS-x64; do
             target="ezquakesv-${platform}"
             gzip -9nc "server-artifacts/${target}/ezquakesv.tar" > "${dist_dir}/${target}.tar.gz"
           done
