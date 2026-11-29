@@ -22,7 +22,7 @@ jobs:
         include:
           - product: ezQuake
             platform: windows-x64
-            os: windows-2025-vs2026
+            os: windows-2025
             configurePreset: msbuild-x64
             buildPreset: msbuild-x64-release
             artifact: ezquake.exe
@@ -56,14 +56,14 @@ jobs:
               options: --privileged
           - product: ezquakesv
             platform: windows-x64
-            os: windows-2025-vs2026
+            os: windows-2025
             configurePreset: msbuild-x64
             buildPreset: msbuild-x64-release
             artifact: ezquakesv.exe
             container: null
           - product: ezquakesv
             platform: windows-x86
-            os: windows-2025-vs2026
+            os: windows-2025
             configurePreset: server-only-msbuild-x86
             buildPreset: server-only-msbuild-x86-release
             artifact: ezquakesv.exe
