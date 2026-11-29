@@ -1118,6 +1118,7 @@ void CL_InitEnts(void);
 void CL_AddEntity (entity_t *ent);
 void CL_ClearScene (void) ;
 void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, entity_state_t *state);
+void CL_RocketLight(vec3_t origin, int lightkey, centity_t *cent, int coronakey, int *coronaslot, customlight_t *cst_lt);
 qbool CL_ScriptedEmitter(const entity_t *ent);
 qbool CL_RunModelEmitter(entity_t *ent, trailkey_t *key, int *frame, int *type);
 

@@ -45,6 +45,7 @@ typedef struct corona_s
 
 	int static_entity_id;
 	int client_entity_id;
+	int owner_key;
 } corona_t;
 
 //Tei: original whas 256, upped so whas low (?!) for some games
@@ -86,6 +87,7 @@ void R_UpdateCoronas(void)
 			c->type = C_FREE;
 			c->sighted = false;
 			c->client_entity_id = 0; // so can be reused
+			c->owner_key = 0;
 			c->static_entity_id = 0;
 			continue;
 		}
@@ -275,7 +277,9 @@ void R_DrawCoronas(void)
 	}
 }
 
-static void R_CoronasNewImpl(coronatype_t type, vec3_t origin, int entity_id)
+// A corona that follows something keeps its slot from one frame to the next: a packet entity through
+// entity_id, any other owner through a non-zero key and the slot it was last given.
+static void R_CoronasNewImpl(coronatype_t type, vec3_t origin, int entity_id, int key, int *owner_slot)
 {
 	corona_t *c = NULL;
 	int i;
@@ -296,6 +300,13 @@ static void R_CoronasNewImpl(coronatype_t type, vec3_t origin, int entity_id)
 				c = &r_corona[corona_id];
 				corona_found = true;
 			}
+		}
+	}
+	else if (key && owner_slot) {
+		corona_id = *owner_slot;
+		if (corona_id >= 0 && corona_id < MAX_CORONAS && r_corona[corona_id].owner_key == key) {
+			c = &r_corona[corona_id];
+			corona_found = true;
 		}
 	}
 
@@ -335,8 +346,12 @@ static void R_CoronasNewImpl(coronatype_t type, vec3_t origin, int entity_id)
 	c->los = false;
 	c->texture = CORONATEX_STANDARD;
 	c->client_entity_id = entity_id;
+	c->owner_key = entity_id ? 0 : key;
 	if (entity_id) {
 		cl_entities[entity_id - 1].corona_id = c - r_corona;
+	}
+	else if (key && owner_slot) {
+		*owner_slot = c - r_corona;
 	}
 
 	if (type == C_FLASH || type == C_BLUEFLASH) {
@@ -504,12 +519,17 @@ static void R_CoronasNewImpl(coronatype_t type, vec3_t origin, int entity_id)
 
 void R_CoronasNew(coronatype_t type, vec3_t origin)
 {
-	R_CoronasNewImpl(type, origin, 0);
+	R_CoronasNewImpl(type, origin, 0, 0, NULL);
+}
+
+void R_CoronasKeyedNew(coronatype_t type, vec3_t origin, int key, int *owner_slot)
+{
+	R_CoronasNewImpl(type, origin, 0, key, owner_slot);
 }
 
 void R_CoronasEntityNew(coronatype_t type, centity_t* cent)
 {
-	R_CoronasNewImpl(type, cent->lerp_origin, (cent - cl_entities) + 1);
+	R_CoronasNewImpl(type, cent->lerp_origin, (cent - cl_entities) + 1, 0, NULL);
 }
 
 void InitCoronas(void)

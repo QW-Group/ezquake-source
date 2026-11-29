@@ -196,6 +196,44 @@ static qbool CL_ScriptedEntityTrail(centity_t *cent, const model_t *model, vec3_
 	return true;
 }
 
+// The light of a rocket, and its corona. The corona follows cent, or with no cent the owner that
+// coronakey and coronaslot identify.
+void CL_RocketLight(vec3_t origin, int lightkey, centity_t *cent, int coronakey, int *coronaslot, customlight_t *cst_lt)
+{
+	extern cvar_t gl_rl_globe;
+	float rocketlightsize = 200.0 * bound(0, r_rocketlight.value, 1);
+	int bubble = gl_rl_globe.integer ? 2 : 1;
+
+	if (rocketlightsize < 1) {
+		return;
+	}
+
+	if (r_rockettrail.value < 8 || r_rockettrail.value == 12) {
+		dlightColorEx(r_rocketlightcolor.value, r_rocketlightcolor.string, lt_rocket, false, cst_lt);
+		CL_NewDlightEx(lightkey, origin, rocketlightsize, 0.1, cst_lt, bubble);
+		if (!ISPAUSED && amf_coronas.integer) {
+			//VULT CORONAS
+			if (cent) {
+				R_CoronasEntityNew(C_ROCKETLIGHT, cent);
+			}
+			else {
+				R_CoronasKeyedNew(C_ROCKETLIGHT, origin, coronakey, coronaslot);
+			}
+		}
+	}
+	else if (r_rockettrail.value == 9 || r_rockettrail.value == 11) {
+		CL_NewDlight(lightkey, origin, rocketlightsize, 0.1, lt_default, bubble);
+	}
+	else if (r_rockettrail.value == 8) {
+		// PLASMA ROCKETS
+		CL_NewDlight(lightkey, origin, rocketlightsize, 0.1, lt_blue, bubble);
+	}
+	else if (r_rockettrail.value == 10) {
+		// FUEL ROD GUN
+		CL_NewDlight(lightkey, origin, rocketlightsize, 0.1, lt_green, bubble);
+	}
+}
+
 // Moved out of CL_LinkPacketEntities() so NQD playback can use same code.
 // A scripted trail replaces the classic and QMB trails; lights stay. It ends
 // at ent's origin rather than cent->lerp_origin, which NetQuake demos set
@@ -218,32 +256,7 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 				R_MissileTrail(cent, r_rockettrail.integer);
 			}
 
-			// Add rocket lights
-			rocketlightsize = 200.0 * bound(0, r_rocketlight.value, 1);
-			if (rocketlightsize >= 1) {
-				extern cvar_t gl_rl_globe;
-				int bubble = gl_rl_globe.integer ? 2 : 1;
-
-				if ((r_rockettrail.value < 8 || r_rockettrail.value == 12) && model->modhint != MOD_LAVABALL) {
-					dlightColorEx(r_rocketlightcolor.value, r_rocketlightcolor.string, lt_rocket, false, cst_lt);
-					CL_NewDlightEx(state->number, ent->origin, rocketlightsize, 0.1, cst_lt, bubble);
-					if (!ISPAUSED && amf_coronas.integer) {
-						//VULT CORONAS
-						R_CoronasEntityNew(C_ROCKETLIGHT, cent);
-					}
-				}
-				else if (r_rockettrail.value == 9 || r_rockettrail.value == 11) {
-					CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.1, lt_default, bubble);
-				}
-				else if (r_rockettrail.value == 8) {
-					// PLASMA ROCKETS
-					CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.1, lt_blue, bubble);
-				}
-				else if (r_rockettrail.value == 10) {
-					// FUEL ROD GUN
-					CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.1, lt_green, bubble);
-				}
-			}
+			CL_RocketLight(ent->origin, state->number, cent, 0, NULL, cst_lt);
 		}
 		else if (model->flags & EF_GRENADE) {
 			if (!scripted) {
