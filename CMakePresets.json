@@ -237,6 +237,22 @@
             }
         },
         {
+            "name": "server-only-msbuild-x86",
+            "description": "Configure the 32-bit dedicated server with Visual Studio and vcpkg",
+            "generator": "Visual Studio 18 2026",
+            "inherits": "template-vcpkg",
+            "architecture": "Win32",
+            "cacheVariables": {
+                "EZQUAKE_SERVER_ONLY": "ON",
+                "VCPKG_TARGET_TRIPLET": "x86-windows-static"
+            },
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            }
+        },
+        {
             "name": "linux-asan",
             "description": "Debug build with AddressSanitizer and UndefinedBehaviorSanitizer, using system libraries",
             "inherits": "dynamic",
@@ -513,6 +529,12 @@
             "name": "server-only-msvc-x64-release",
             "configurePreset": "server-only-msvc-x64",
             "displayName": "Build the standalone dedicated server with MSVC",
+            "configuration": "Release"
+        },
+        {
+            "name": "server-only-msbuild-x86-release",
+            "configurePreset": "server-only-msbuild-x86",
+            "displayName": "Build the 32-bit dedicated server with MSVC",
             "configuration": "Release"
         },
         {
