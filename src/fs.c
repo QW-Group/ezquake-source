@@ -485,7 +485,7 @@ void FS_SetUserDirectory (char *dir, char *type) {
 static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpathfuncs_t *funcs)
 {
 	vfsfile_t 		*vfs;
-	flocation_t 	loc;
+	flocation_t 	loc = {0};
 	char 			pakfile[MAX_OSPATH];
 	void			*handle;
 	char 			*ext;
@@ -517,7 +517,7 @@ static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpa
 
 	/* Load the pak file */
 	snprintf(pakfile, sizeof(pakfile), "%s%s", pathto, pakname);
-	vfs = search->funcs->OpenVFS(search->handle, &loc, "r");
+	vfs = search->funcs->OpenVFS(search->handle, &loc, "rb");
 	if (!vfs)
 		return -1;
 	handle = funcs->OpenNew(vfs, pakfile);
@@ -2619,7 +2619,7 @@ static int FS_AddWildDataFiles (char *descriptor, int size, void *vparam)
 	searchpath_t	*search;
 	void 			*pak;
 	char			pakfile[MAX_OSPATH];
-	flocation_t loc;
+	flocation_t loc = {0};
 
 	snprintf (pakfile, sizeof (pakfile), "%s%s", param->parentdesc, descriptor);
 
