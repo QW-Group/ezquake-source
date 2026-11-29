@@ -129,7 +129,7 @@ const char *PR2_GetPointerStatString(const void *address)
 
 intptr_t PR2_EntityStringLocation(string_t offset, int max_size)
 {
-	if (offset > 0 && offset < pr_edict_size * sv.max_edicts - max_size) {
+	if (offset > 0 && offset <= pr_edict_size * sv.max_edicts - max_size) {
 		return ((intptr_t)sv.game_edicts + offset);
 	}
 
@@ -178,7 +178,11 @@ char *PR2_GetEntityString(string_t num)
 		if (num <= 0)
 			return "";
 		if (sv_vm->pr2_references) {
-			num = *(string_t*)PR2_EntityStringLocation(num, sizeof(string_t));
+			const string_t *location = (const string_t *)PR2_EntityStringLocation(num, sizeof(string_t));
+			if (!location) {
+				return "";
+			}
+			num = *location;
 		}
 		return VM_ExplicitArgPtr(sv_vm, num);
 	}
