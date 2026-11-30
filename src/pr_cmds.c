@@ -1243,7 +1243,7 @@ PF_dprint
 */
 void PF_dprint (void)
 {
-	Con_Printf ("%s",PF_VarString(0));
+	Con_DPrintf ("%s",PF_VarString(0));
 }
 
 void PF_ftos (void)
