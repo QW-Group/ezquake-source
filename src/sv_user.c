@@ -812,6 +812,12 @@ static void Cmd_PreSpawn_f (void)
 				break;
 			}
 
+			// Older clients stop with "Too many static entities".
+			if (buf >= MAX_LEGACY_STATIC_ENTITIES && !(sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
+				++buf;
+				continue;
+			}
+
 			if (sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
 				rd_entity_state_t rd;
 				SV_RD_FromLegacy(&rd, s);

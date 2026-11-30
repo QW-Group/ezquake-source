@@ -74,7 +74,8 @@ typedef enum
 #define MAX_EDICTS_SAFE         512     // lower limit, to make sure no client limits exceeded
 #define MAX_LIGHTSTYLES         64
 #define MAX_MODELS              4096    // can't encode more than this, see SV_WriteDelta
-#define MAX_STATIC_ENTITIES     2048
+#define MAX_STATIC_ENTITIES     4096    // common limit in other engines
+#define MAX_LEGACY_STATIC_ENTITIES 2048 // clients without replacement deltas stop here
 #define MAX_VWEP_MODELS         32	    // could be increased to 256
 #define MAX_SOUNDS_LEGACY       256     // byte sound indices, including reserved slot 0
 #define MAX_SOUNDS              4096    // SOUNDDBL sound indices, including reserved slot 0

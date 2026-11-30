@@ -334,7 +334,7 @@ typedef struct {
 	char	map[MAX_STYLESTRING];
 } lightstyle_t;
 
-#define	MAX_STATIC_ENTITIES	2048		// torches, etc
+#define	MAX_STATIC_ENTITIES	4096		// torches, etc
 #define	MAX_DEMOS			8
 #define	MAX_DEMONAME		16
 

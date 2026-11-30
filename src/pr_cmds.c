@@ -2221,6 +2221,12 @@ void PF_makestatic (void)
 
 	ent = G_EDICT(OFS_PARM0);
 	if (sv.static_entity_count >= sizeof(sv.static_entities) / sizeof(sv.static_entities[0])) {
+		static int warned_spawncount = -1;
+
+		if (warned_spawncount != svs.spawncount) {
+			Con_Printf("makestatic: more than %d static entities, dropping the rest\n", MAX_STATIC_ENTITIES);
+			warned_spawncount = svs.spawncount;
+		}
 		ED_Free (ent);
 		return;
 	}
