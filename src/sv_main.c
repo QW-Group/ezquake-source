@@ -897,21 +897,16 @@ challenge, they must give a valid IP address.
 */
 static void SVC_GetChallenge (void)
 {
-	int oldestTime, oldest, i;
+	int oldest = 0, i;
 	char buf[256], *over;
-
-
-	oldest = 0;
-	oldestTime = 0x7fffffff;
 
 	// see if we already have a challenge for this ip
 	for (i = 0 ; i < MAX_CHALLENGES ; i++)
 	{
 		if (NET_CompareBaseAdr (net_from, svs.challenges[i].adr))
 			break;
-		if (svs.challenges[i].time < oldestTime)
-		{
-			oldestTime = svs.challenges[i].time;
+		if (svs.challenges[oldest].adr.type != NA_INVALID &&
+		    (svs.challenges[i].adr.type == NA_INVALID || svs.challenges[i].time < svs.challenges[oldest].time)) {
 			oldest = i;
 		}
 	}

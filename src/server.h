@@ -693,7 +693,7 @@ typedef struct
 {
 	netadr_t		adr;
 	int				challenge;
-	int				time;
+	double				time;
 } challenge_t;
 
 // TCPCONNECT -->
