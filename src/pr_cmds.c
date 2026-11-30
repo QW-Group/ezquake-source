@@ -22,6 +22,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "qwsvdef.h"
 #include "pr1vm.h"
 
+#ifndef SERVERONLY
+unsigned int CL_SupportedFTEExtensions(void);
+#endif
+
 // argc/trace live in the active instance (a builtin call is always inside exec).
 #define pr_argc (PR1VM_Active()->argc)
 #define pr_trace (PR1VM_Active()->trace)
@@ -2730,6 +2734,31 @@ static int SV_ParticlePrecache(const char *name)
 	return i;
 }
 
+// The particle builtins and their extension strings work when the server
+// offers FTE_PEXT_CSQC. A listen server also needs its own client to have it,
+// or to take it when it connects to this first map, since a mod may ask once
+// at worldspawn and then drop its fallback effects.
+static qbool SV_PointParticlesAvailable(void)
+{
+#ifndef SERVERONLY
+	int i;
+#endif
+
+	if (!(svs.fteprotocolextensions & FTE_PEXT_CSQC)) {
+		return false;
+	}
+#ifndef SERVERONLY
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		if (svs.clients[i].state >= cs_preconnected && svs.clients[i].netchan.remote_address.type == NA_LOOPBACK) {
+			return (svs.clients[i].fteprotocolextensions & FTE_PEXT_CSQC) != 0;
+		}
+	}
+	if (!(CL_SupportedFTEExtensions() & FTE_PEXT_CSQC)) {
+		return false;
+	}
+#endif
+	return true;
+}
 #endif
 
 // float(string effectname) particleeffectnum = #335 (EXT_CSQC)
@@ -2885,8 +2914,27 @@ static void PF_checkextension (void)
 		"ZQ_VWEP",
 		NULL
 	};
+#ifdef SV_HAS_CSQC
+	static char *point_particle_extensions[] = {
+		"DP_SV_POINTPARTICLES",
+		"FTE_PART_NAMESPACE_EFFECTINFO",
+		"FTE_SV_POINTPARTICLES",
+		NULL
+	};
+#endif
 	char **pstr, *extension;
 	extension = G_STRING(OFS_PARM0);
+
+#ifdef SV_HAS_CSQC
+	if (SV_PointParticlesAvailable()) {
+		for (pstr = point_particle_extensions; *pstr; pstr++) {
+			if (!strcasecmp(*pstr, extension)) {
+				G_FLOAT(OFS_RETURN) = 1.0;
+				return;
+			}
+		}
+	}
+#endif
 
 	for (pstr = supported_extensions; *pstr; pstr++) {
 		if (!strcasecmp(*pstr, extension)) {
