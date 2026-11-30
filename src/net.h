@@ -167,9 +167,10 @@ void	SockadrToNetadr (const struct sockaddr_storage *s, netadr_t *a);
 qbool	NET_CompareAdr (const netadr_t a, const netadr_t b);
 // compare netart_t, ignore port.
 qbool	NET_CompareBaseAdr (const netadr_t a, const netadr_t b);
-// print netadr_t as string, xxx.xxx.xxx.xxx:xxxxx notation.
+// Both formatters return temporary strings in per-thread rings.
+// Format an address with its port.
 char	*NET_AdrToString (const netadr_t a);
-// print netadr_t as string, port skipped, xxx.xxx.xxx.xxx notation.
+// Format an address without its port.
 char	*NET_BaseAdrToString (const netadr_t a);
 // convert/resolve IP/DNS to netadr_t.
 qbool	NET_StringToAdr (const char *s, netadr_t *a);

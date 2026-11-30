@@ -377,10 +377,16 @@ qbool NET_CompareAdr (const netadr_t a, const netadr_t b)
 // Address formatting and resolution.
 //
 
+#ifdef _MSC_VER
+#define NET_THREAD_LOCAL __declspec(thread)
+#else
+#define NET_THREAD_LOCAL _Thread_local
+#endif
+
 char *NET_BaseAdrToString (const netadr_t a)
 {
-	static char s[MAX_STRINGS][NET_ADDRSTRLEN];
-	static int idx;
+	static NET_THREAD_LOCAL char s[MAX_STRINGS][NET_ADDRSTRLEN];
+	static NET_THREAD_LOCAL int idx;
 	char *text = s[idx++];
 
 	if (idx == MAX_STRINGS) {
@@ -410,8 +416,8 @@ char *NET_BaseAdrToString (const netadr_t a)
 
 char *NET_AdrToString (const netadr_t a)
 {
-	static char s[MAX_STRINGS][NET_ADDRSTRLEN];
-	static int idx;
+	static NET_THREAD_LOCAL char s[MAX_STRINGS][NET_ADDRSTRLEN];
+	static NET_THREAD_LOCAL int idx;
 	char *text = s[idx++];
 	const char *ip = NET_BaseAdrToString(a);
 
