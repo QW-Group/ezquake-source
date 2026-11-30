@@ -29,6 +29,40 @@ static char **server_argv;
 
 static int server_stdin_flags = -1;
 
+#ifndef SV_POSIX_LEGACY_OPTIONS
+static void Sys_Daemonize(void)
+{
+	pid_t pid = fork();
+	int devnull;
+
+	if (pid == -1) {
+		perror("fork");
+		exit(EXIT_FAILURE);
+	}
+	if (pid > 0) {
+		_exit(EXIT_SUCCESS);
+	}
+	if (setsid() == -1) {
+		perror("setsid");
+		_exit(EXIT_FAILURE);
+	}
+
+	devnull = open("/dev/null", O_RDWR);
+	if (devnull == -1) {
+		perror("/dev/null");
+		_exit(EXIT_FAILURE);
+	}
+	if (dup2(devnull, STDIN_FILENO) == -1 || dup2(devnull, STDOUT_FILENO) == -1 ||
+	    dup2(devnull, STDERR_FILENO) == -1) {
+		perror("dup2");
+		_exit(EXIT_FAILURE);
+	}
+	if (devnull > STDERR_FILENO) {
+		close(devnull);
+	}
+}
+#endif
+
 static void Sys_RestoreStdin(void)
 {
 	if (server_stdin_flags != -1) {
@@ -38,6 +72,17 @@ static void Sys_RestoreStdin(void)
 
 void Sys_Restart(void)
 {
+#ifndef SV_POSIX_LEGACY_OPTIONS
+	const char *daemon_option = Cmd_CommandLineParamName(cmdline_param_server_daemon);
+	int i;
+
+	// A daemon already has a detached session and redirected standard streams.
+	for (i = 1; server_argv[i]; ++i) {
+		if (!strcmp(server_argv[i], daemon_option)) {
+			server_argv[i] = "-noconinput";
+		}
+	}
+#endif
 	Sys_RestoreStdin();
 	Sys_ExecServer(server_argv);
 }
@@ -143,6 +188,10 @@ int main(int argc, char **argv)
 	do_stdin = Sys_PreparePosixServer();
 #else
 	do_stdin = !COM_CheckParm(cmdline_param_client_nostdinput);
+	if (COM_CheckParm(cmdline_param_server_daemon)) {
+		Sys_Daemonize();
+		do_stdin = false;
+	}
 #endif
 	if (do_stdin) {
 		flags = fcntl(STDIN_FILENO, F_GETFL, 0);

@@ -69,5 +69,8 @@ CMDLINE_DEF(server_progtype, "-progtype"),
 CMDLINE_DEF(server_enablecheats, "-cheats"),
 CMDLINE_DEF(server_enablelocalcommand, "-enablelocalcommand"),
 CMDLINE_DEF(server_democache_kb, "-democache"),
+#if defined(SERVERONLY) && !defined(_WIN32)
+CMDLINE_DEF(server_daemon, "-d"),
+#endif
 // leave trailing ,
 
