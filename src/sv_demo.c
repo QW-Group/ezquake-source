@@ -1919,6 +1919,24 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 		          sv.signon_buffer_size[n]);
 	}
 
+#ifdef SV_HAS_CSQC
+	// the particle effect names, for a stream that takes the messages that use them
+	if (SV_WantsQCStats (&demo.recorder))
+	{
+		for (i = 1; i <= sv.particle_precache_count; i++)
+		{
+			if (buf.cursize > MAX_MSGLEN/2)
+			{
+				SV_WriteRecordMVDMessage (&buf);
+				SZ_Clear (&buf);
+			}
+			MSG_WriteByte (&buf, svc_fte_precache);
+			MSG_WriteShort (&buf, i | FTEPC_PARTICLE);
+			MSG_WriteString (&buf, sv.particle_precache[i]);
+		}
+	}
+#endif
+
 	if (buf.cursize > MAX_MSGLEN/2)
 	{
 		SV_WriteRecordMVDMessage (&buf);

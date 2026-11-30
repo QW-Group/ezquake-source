@@ -217,9 +217,12 @@ qbool SV_CSQCActive(void)
 	return sv_vm != NULL;
 }
 
+// A NetQuake progs.dat can send FTE's particle messages, which need the
+// extension even without csprogs; a client that takes it without *csprogs
+// loads no module.
 void SV_UpdateCSQCExtension(void)
 {
-	if (sv_vm)
+	if (sv_vm || pr_nqprogs)
 		svs.fteprotocolextensions |= FTE_PEXT_CSQC;
 	else
 		svs.fteprotocolextensions &= ~FTE_PEXT_CSQC;

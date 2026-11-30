@@ -27,6 +27,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "g_public.h"
 #endif
 
+// FTE's MAX_SSPARTICLESPRE: svc_fte_precache and the client keep 1024
+#define MAX_PARTICLE_PRECACHE 1024
+
 // The server can send CSQC stats in slots 32 through 255.
 #ifdef SV_HAS_CSQC
 #define MAX_SV_STATS 256
@@ -108,6 +111,11 @@ typedef struct
 	entvars_t	*game_edicts;		// can NOT be array indexed, because entvars_t is variable sized
 
 	int         max_edicts;         // might not MAX_EDICTS if mod allocates memory
+
+	// particle effect names for svc_fte_precache, at indices
+	// 1..particle_precache_count; index 0 means no effect
+	char		particle_precache[MAX_PARTICLE_PRECACHE][MAX_QPATH];
+	int         particle_precache_count;
 
 	byte		*pvs, *phs;			// fully expanded and decompressed
 

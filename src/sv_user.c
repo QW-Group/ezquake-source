@@ -747,7 +747,14 @@ static void Cmd_PreSpawn_f (void)
 {
 	unsigned int buf;
 	unsigned int check;
+	unsigned int signon_end = sv.num_signon_buffers + sv.static_entity_count + sv.num_baseline_edicts;
+	unsigned int prespawn_end = signon_end;
 	int i, j;
+
+#ifdef SV_HAS_CSQC
+	// particle effect names follow the signon buffers
+	prespawn_end += sv.particle_precache_count;
+#endif
 
 	if (sv_client->state != cs_connected)
 	{
@@ -765,7 +772,7 @@ static void Cmd_PreSpawn_f (void)
 	}
 
 	buf = Q_atoi(Cmd_Argv(2));
-	if (buf >= sv.num_signon_buffers + sv.static_entity_count + sv.num_baseline_edicts)
+	if (buf >= prespawn_end)
 		buf = 0;
 
 	if (!buf)
@@ -894,7 +901,7 @@ static void Cmd_PreSpawn_f (void)
 			++buf;
 		}
 	}
-	else {
+	else if (buf < signon_end) {
 		SZ_Write(
 			&sv_client->netchan.message,
 			sv.signon_buffers[buf - sv.static_entity_count - sv.num_baseline_edicts],
@@ -902,8 +909,24 @@ static void Cmd_PreSpawn_f (void)
 		);
 		++buf;
 	}
+#ifdef SV_HAS_CSQC
+	else {
+		// As in FTE, only clients that negotiated FTE_PEXT_CSQC can parse
+		// svc_fte_precache; the others skip the names in one step.
+		if (!(sv_client->fteprotocolextensions & FTE_PEXT_CSQC)) {
+			buf = prespawn_end;
+		}
+		while (buf < prespawn_end && sv_client->netchan.message.cursize < sv_client->netchan.message.maxsize / 2) {
+			i = buf - signon_end + 1;
+			MSG_WriteByte(&sv_client->netchan.message, svc_fte_precache);
+			MSG_WriteShort(&sv_client->netchan.message, i | FTEPC_PARTICLE);
+			MSG_WriteString(&sv_client->netchan.message, sv.particle_precache[i]);
+			++buf;
+		}
+	}
+#endif
 
-	if (buf == sv.num_signon_buffers + sv.static_entity_count + sv.num_baseline_edicts) {
+	if (buf == prespawn_end) {
 		// all done prespawning
 		MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
 		MSG_WriteString (&sv_client->netchan.message, va("cmd spawn %i 0\n", svs.spawncount) );

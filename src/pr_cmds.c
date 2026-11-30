@@ -2677,6 +2677,147 @@ static void PF_clientstat(void)
 }
 
 
+#ifdef SV_HAS_CSQC
+// Returns the index of a particle effect name for svc_fte_precache, adding it
+// if new, or 0 for an empty name or one longer than MAX_QPATH - 1. Names added
+// while the map loads reach clients at prespawn; later ones go out reliably
+// at once.
+static int SV_ParticlePrecache(const char *name)
+{
+	byte data[MAX_QPATH + 8];
+	sizebuf_t msg;
+	int i;
+
+	if ((unsigned char)name[0] <= ' ' || strlen(name) >= MAX_QPATH) {
+		return 0;
+	}
+	for (i = 1; i <= sv.particle_precache_count; i++) {
+		if (!strcmp(sv.particle_precache[i], name)) {
+			return i;
+		}
+	}
+	if (i >= MAX_PARTICLE_PRECACHE) {
+		PR_RunError("particleeffectnum: more than %d particle effects", MAX_PARTICLE_PRECACHE - 1);
+	}
+	strlcpy(sv.particle_precache[i], name, sizeof(sv.particle_precache[i]));
+	sv.particle_precache_count = i;
+
+	if (sv.state == ss_active) {
+		SZ_Init(&msg, data, sizeof(data));
+		MSG_WriteByte(&msg, svc_fte_precache);
+		MSG_WriteShort(&msg, i | FTEPC_PARTICLE);
+		MSG_WriteString(&msg, name);
+		SV_PextCSQCMulticast(vec3_origin, MULTICAST_ALL_R, &msg, NULL);
+	}
+	return i;
+}
+
+#endif
+
+// float(string effectname) particleeffectnum = #335 (EXT_CSQC)
+static void PF_particleeffectnum(void)
+{
+#ifdef SV_HAS_CSQC
+	G_FLOAT(OFS_RETURN) = SV_ParticlePrecache(G_STRING(OFS_PARM0));
+#else
+	G_FLOAT(OFS_RETURN) = 0;
+#endif
+}
+
+// void(float effectnum, entity ent, vector start, vector end) trailparticles = #336 (EXT_CSQC)
+// DarkPlaces declares it with the entity and the effect swapped. An effect
+// number seen as an int is a float bit pattern far above any entity offset,
+// which tells the two orders apart.
+static void PF_trailparticles(void)
+{
+#ifdef SV_HAS_CSQC
+	byte legacy_data[64], rd_data[64];
+	sizebuf_t legacy, rd;
+	float *start = G_VECTOR(OFS_PARM2);
+	float *end = G_VECTOR(OFS_PARM3);
+	int effect, entofs, entnum, i;
+
+	if ((unsigned int)G_INT(OFS_PARM1) >= (unsigned int)(sv.max_edicts * pr_edict_size)) {
+		entofs = G_INT(OFS_PARM0);
+		effect = (int)G_FLOAT(OFS_PARM1);
+	}
+	else {
+		effect = (int)G_FLOAT(OFS_PARM0);
+		entofs = G_INT(OFS_PARM1);
+	}
+	if (effect <= 0 || effect >= MAX_PARTICLE_PRECACHE) {
+		return;
+	}
+	entnum = ((unsigned int)entofs < (unsigned int)(sv.num_edicts * pr_edict_size)) ? entofs / pr_edict_size : 0;
+
+	SZ_Init(&legacy, legacy_data, sizeof(legacy_data));
+	SZ_Init(&rd, rd_data, sizeof(rd_data));
+	MSG_WriteByte(&legacy, svc_fte_trailparticles);
+	MSG_WriteShort(&legacy, entnum);
+	MSG_WriteByte(&rd, svc_fte_trailparticles);
+	MSG_RD_WriteEntityRef(&rd, entnum);
+	MSG_WriteShort(&legacy, effect);
+	MSG_WriteShort(&rd, effect);
+	for (i = 0; i < 3; i++) {
+		MSG_WriteCoord(&legacy, start[i]);
+		MSG_WriteCoord(&rd, start[i]);
+	}
+	for (i = 0; i < 3; i++) {
+		MSG_WriteCoord(&legacy, end[i]);
+		MSG_WriteCoord(&rd, end[i]);
+	}
+	SV_PextCSQCMulticast(start, MULTICAST_PHS, &legacy, &rd);
+#endif
+}
+
+// void(float effectnum, vector org, optional vector dir, optional float count) pointparticles = #337 (EXT_CSQC)
+// As in FTE, a single particle without a direction uses the compact message.
+// The count is sent as an unsigned short; a negative or NaN count sends 0.
+static void PF_pointparticles(void)
+{
+#ifdef SV_HAS_CSQC
+	byte data[64];
+	sizebuf_t msg;
+	int effect = (int)G_FLOAT(OFS_PARM0);
+	float *org = G_VECTOR(OFS_PARM1);
+	vec3_t dir = { 0, 0, 0 };
+	float c;
+	int count = 1, i;
+
+	if (effect <= 0 || effect >= MAX_PARTICLE_PRECACHE) {
+		return;
+	}
+	if (pr_argc >= 3) {
+		VectorCopy(G_VECTOR(OFS_PARM2), dir);
+	}
+	if (pr_argc >= 4) {
+		c = G_FLOAT(OFS_PARM3);
+		count = (c > 0) ? ((c < 65535) ? (int)c : 65535) : 0;
+	}
+
+	SZ_Init(&msg, data, sizeof(data));
+	if (count == 1 && VectorCompare(dir, vec3_origin)) {
+		MSG_WriteByte(&msg, svc_fte_pointparticles1);
+		MSG_WriteShort(&msg, effect);
+		for (i = 0; i < 3; i++) {
+			MSG_WriteCoord(&msg, org[i]);
+		}
+	}
+	else {
+		MSG_WriteByte(&msg, svc_fte_pointparticles);
+		MSG_WriteShort(&msg, effect);
+		for (i = 0; i < 3; i++) {
+			MSG_WriteCoord(&msg, org[i]);
+		}
+		for (i = 0; i < 3; i++) {
+			MSG_WriteCoord(&msg, dir[i]);
+		}
+		MSG_WriteShort(&msg, count);
+	}
+	SV_PextCSQCMulticast(org, MULTICAST_PHS, &msg, NULL);
+#endif
+}
+
 /*
 ==============
 PF_checkextension
@@ -2859,6 +3000,9 @@ static struct { int num; builtin_t func; } ext_builtins[] =
 {119, PF_strunzone},	// void(string s) strunzone
 {231, PF_calltimeofday},// void() calltimeofday
 {232, PF_clientstat},	// void(float num, float type, .__variant fld) clientstat
+{335, PF_particleeffectnum},	// float(string effectname) particleeffectnum
+{336, PF_trailparticles},	// void(float effectnum, entity ent, vector start, vector end) trailparticles
+{337, PF_pointparticles},	// void(float effectnum, vector org, optional vector dir, optional float count) pointparticles
 {448, PF_cvar_string},	// string(string varname) cvar_string
 {531, PF_setpause},		//void(float pause) setpause
 {532, PF_precache_vwep_model},	// float(string model) precache_vwep_model = #532;
