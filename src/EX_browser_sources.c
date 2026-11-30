@@ -1020,7 +1020,7 @@ void Rebuild_Servers_List(void)
 
                 // Try and find a matching address
                 for (k = 0; k < serversn && k < server_limit; k++) {
-                    if (!memcmp(&(servers[k]->address), &(sources[i]->servers[j]->address), sizeof(netadr_t))) {
+                    if (NET_CompareAdr(servers[k]->address, sources[i]->servers[j]->address)) {
                         found_duplicate = true;
                         break;
                     }

@@ -261,6 +261,7 @@ static void Cmd_New_f (void)
 {
 	int			playernum;
 	extern cvar_t sv_serverip;
+	extern cvar_t sv_serverip6;
 	extern cvar_t sv_getrealip;
 
 	if (sv_client->state == cs_spawned)
@@ -285,23 +286,35 @@ static void Cmd_New_f (void)
 	}
 
 	// do not proceed if realip is unknown
-    if (sv_client->state == cs_preconnected && !sv_client->realip.ip[0] && (int)sv_getrealip.value)
+	if (sv_client->state == cs_preconnected && sv_client->realip.type != NA_IPV6 &&
+	    !sv_client->realip.ip[0] && (int)sv_getrealip.value)
 	{
-		char *server_ip = sv_serverip.string[0] ? sv_serverip.string : NET_AdrToString(net_local_sv_ipadr);
+		netadr_t peer = sv_client->netchan.remote_address;
+		const char *server_ip;
 
-		if (!((IsLocalIP(net_local_sv_ipadr) && IsLocalIP(sv_client->netchan.remote_address))  ||
-		        (IsInetIP (net_local_sv_ipadr) && IsInetIP (sv_client->netchan.remote_address))) &&
-		        sv_client->netchan.remote_address.ip[0] != 127 && !sv_serverip.string[0])
+		if (peer.type == NA_IPV6) {
+			netadr_t endpoint;
+
+			server_ip = NET_GetServerIPv6Endpoint(sv_serverip6.string, peer, &endpoint)
+				? NET_AdrToString(endpoint) : NULL;
+		}
+		else {
+			server_ip = sv_serverip.string[0] ? sv_serverip.string : NET_AdrToString(net_local_sv_ipadr);
+		}
+
+		if (peer.type != NA_IPV6 && !sv_serverip.string[0] && peer.ip[0] != 127 &&
+		    !((IsLocalIP(net_local_sv_ipadr) && IsLocalIP(peer)) ||
+		      (IsInetIP(net_local_sv_ipadr) && IsInetIP(peer))))
 		{
 			Sys_Printf ("WARNING: Incorrect server ip address: %s\n"
 			            "Set hostname in your operation system or set correctly sv_serverip cvar.\n",
 			            server_ip);
-			*(int *)&sv_client->realip = *(int *)&sv_client->netchan.remote_address;
+			sv_client->realip.type = peer.type;
 			sv_client->state = cs_connected;
 		}
 		else
 		{
-			if (sv_client->realip_count++ < 10)
+			if (server_ip && sv_client->realip_count++ < 10)
 			{
 				sv_client->state = cs_preconnected;
 				MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
@@ -309,9 +322,12 @@ static void Cmd_New_f (void)
 								 va("packet %s \"ip %d %d\"\ncmd new\n", server_ip,
 									sv_client - svs.clients, sv_client->realip_num));
 			}
-			if (SV_ClientConnectedTime(sv_client) > 3 || sv_client->realip_count > 10) {
+			if (!server_ip || SV_ClientConnectedTime(sv_client) > 3 || sv_client->realip_count > 10) {
 				if ((int)sv_getrealip.value == 2) {
-					Netchan_OutOfBandPrint (NS_SERVER, net_from, "%c\nFailed to validate client's IP.\n\n", A2C_PRINT);
+					const char *reason = server_ip ? "Failed to validate client's IP."
+						: "IPv6 realip needs a usable server address. Set sv_serverip6.";
+
+					Netchan_OutOfBandPrint(NS_SERVER, net_from, "%c\n%s\n\n", A2C_PRINT, reason);
 					sv_client->rip_vip = 2;
 				}
 				sv_client->state = cs_connected;

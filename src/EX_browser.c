@@ -680,7 +680,7 @@ qbool AddUnboundServer(char *addr)
 		return false;
 
 	for (i=0; i < sources[0]->serversn; i++)
-		if (!memcmp(&s->address, &sources[0]->servers[i]->address, sizeof(netadr_t)))
+		if (NET_CompareAdr(s->address, sources[0]->servers[i]->address))
 		{
 			Q_free(s);
 			s = sources[0]->servers[i];
@@ -1507,7 +1507,7 @@ int IsInSource(source_data *source, server_data *serv)
 {
 	int i;
 	for (i=0; i < source->serversn; i++)
-		if (!memcmp(&source->servers[i]->address, &serv->address, sizeof(netadr_t)))
+		if (NET_CompareAdr(source->servers[i]->address, serv->address))
 			return i+1;
 	return false;
 }

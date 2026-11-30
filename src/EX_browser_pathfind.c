@@ -428,6 +428,14 @@ int SB_PingTree_SendQueryThread(void *thread_arg)
 }
 
 #define PROXY_SERIALIZE_FILE_VERSION 1
+
+// Keep the original IPv4 cache layout independent of netadr_t.
+typedef struct {
+	netadrtype_t type;
+	byte ip[4];
+	unsigned short port;
+} proxy_cache_addr_t;
+
 void SB_Proxylist_Serialize_Start(FILE *f)
 {
 	int version = PROXY_SERIALIZE_FILE_VERSION;
@@ -439,17 +447,21 @@ void SB_Proxylist_Serialize_Start(FILE *f)
 
 void SB_Proxylist_Serialize_Reply(FILE *f, netadr_t proxy, void *buf, size_t buflen)
 {
-	fwrite(&proxy, sizeof(netadr_t), 1, f);
+	proxy_cache_addr_t cached = {0};
+
+	cached.type = proxy.type;
+	memcpy(cached.ip, proxy.ip, sizeof(cached.ip));
+	cached.port = proxy.port;
+	fwrite(&cached, sizeof(cached), 1, f);
 	fwrite(&buflen, sizeof(size_t), 1, f);
 	fwrite(buf, buflen, 1, f);
 }
 
 void SB_Proxylist_Serialize_End(FILE *f)
 {
-	netadr_t invalid;
+	proxy_cache_addr_t invalid = {.type = NA_INVALID};
 
-	invalid.type = NA_INVALID;
-	fwrite(&invalid, sizeof(netadr_t), 1, f);
+	fwrite(&invalid, sizeof(invalid), 1, f);
 }
 
 static qbool SB_PingTree_RecvQuery(proxy_request_queue *queue, FILE *f)
@@ -821,16 +833,22 @@ int SB_Proxylist_Unserialize(FILE *f)
 		return -1;
 
 	while (!ferror(f) && !feof(f)) {
-		netadr_t proxy;
+		proxy_cache_addr_t cached;
+		netadr_t proxy = {0};
 		size_t buflen;
 		byte buf[PROXY_REPLY_BUFFER_SIZE];
 		nodeid_t id;
 
-		if (fread(&proxy, sizeof(netadr_t), 1, f) != 1)
+		if (fread(&cached, sizeof(cached), 1, f) != 1)
 			return -3;
 
-		if (proxy.type == NA_INVALID)
+		if (cached.type == NA_INVALID)
 			break;
+		if (cached.type != NA_IP)
+			return -3;
+		proxy.type = cached.type;
+		memcpy(proxy.ip, cached.ip, sizeof(proxy.ip));
+		proxy.port = cached.port;
 
 		if (fread(&buflen, sizeof(size_t), 1, f) != 1)
 			return -3;

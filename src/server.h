@@ -898,8 +898,9 @@ typedef enum {
 
 typedef struct
 {
-	unsigned	mask;
-	unsigned	compare;
+	netadr_t	address;
+	byte		mask[16];
+	unsigned	prefix; // IPv6 prefix length
 	int			level;
 	double		time; // for ban expiration
 	ipfiltertype_t type;
@@ -913,7 +914,7 @@ typedef enum {
 
 typedef struct
 {
-	byte		ip[4];
+	netadr_t	address;
 	double		time;
 	filtertype_t	type;
 } penfilter_t;

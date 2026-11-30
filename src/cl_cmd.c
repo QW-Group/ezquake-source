@@ -408,7 +408,7 @@ void CL_Packet_f(void) {
 		return;
 	}
 
-	if (!NET_StringToAdr(Cmd_Argv(1), &adr)) {
+	if (!NET_StringToGameAdr(Cmd_Argv(1), &adr)) {
 		Com_Printf("Bad address\n");
 		return;
 	}

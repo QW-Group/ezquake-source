@@ -58,6 +58,7 @@ CMDLINE_DEF(host_memory_kb, "-heapsize"),
 CMDLINE_DEF(host_memory_mb, "-mem"),
 
 CMDLINE_DEF(net_ipaddress, "-ip"),
+CMDLINE_DEF(net_ip6address, "-ip6"),
 CMDLINE_DEF(net_clientport, "-clientport"),
 CMDLINE_DEF(net_serverport, "-port"),
 

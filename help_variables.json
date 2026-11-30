@@ -20113,6 +20113,7 @@
       "type": "float"
     },
     "sv_getrealip": {
+      "desc": "Controls the direct UDP address check during signon. 0 disables the check, 1 attempts it, and 2 rejects clients when a required check fails.",
       "group-id": "43",
       "type": ""
     },
@@ -20351,6 +20352,11 @@
       "type": ""
     },
     "sv_serverip": {
+      "group-id": "43",
+      "type": "string"
+    },
+    "sv_serverip6": {
+      "desc": "IPv6 address clients use to answer the realip check, with an optional port in [address]:port form. Defaults to the bound IPv6 game address when usable. Set this when binding to :: and requiring realip checks.",
       "group-id": "43",
       "type": "string"
     },
