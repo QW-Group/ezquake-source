@@ -888,6 +888,7 @@ extern char			master_rcon_password[128];
 
 /* Map-latched entity capacity policy. */
 extern cvar_t sv_maxedicts;
+int SV_MapEdictCapacity(qbool map_loaded);
 qbool SV_EntityCapacityRequiresRD(void);
 
 extern	double	realtime; // not bounded in any way, changed at start of every frame, never reset
