@@ -392,7 +392,9 @@ static void Cmd_New_f (void)
 	//	sv_client->sendinfo = true;
 
 #ifdef SV_HAS_CSQC
-	if (sv.csqcchecksum && !(sv_client->fteprotocolextensions & FTE_PEXT_CSQC))
+	// A PR1 progs plays fine without its csprogs (the engine's HUD is drawn),
+	// so only PR2 mods nag.
+	if (sv.csqcchecksum && sv_vm && !(sv_client->fteprotocolextensions & FTE_PEXT_CSQC))
 	{
 		SV_ClientPrintf(sv_client, PRINT_HIGH, "\n\n\n\n"
 			"This server is using CSQC - you are missing out due to your choice of outdated client / protocol!\n"
@@ -5124,10 +5126,9 @@ done:
 		return;	// consumed the payload only (e.g. PR1 mod: CSQC off)
 
 	// PR2: fixed export. self=client, arg0=argcount; the mod pulls the event
-	// name via trap_Argv(0) and arg values via the qcrequestarg trap. The PR1
-	// CSEv_* branch was unreachable here - dispatch is only true when
-	// SV_CSQCActive() (sv_vm != NULL), PR1 calls come with dispatch=false and
-	// return above.
+	// name via trap_Argv(0) and arg values via the qcrequestarg trap. There
+	// is no PR1 CSEv_* branch: dispatch is only true for PR2 mods, PR1 calls
+	// come with dispatch=false and return above.
 	PR2_QCRequest(sv_client->edict, qcrequest_argc);
 }
 #endif
@@ -5513,13 +5514,14 @@ void SV_ExecuteClientMessage (client_t *cl)
 
 #ifdef SV_HAS_CSQC
 		case clcfte_qcrequest:
-			if (!SV_CSQCActive())
+			if (!SV_CSQCActive() || !sv_vm)
 			{
-				// PR1 mod (or CSQC not loaded): the payload must still be
-				// consumed or its bytes would re-parse as clc opcodes below.
-				// Swallow without dispatching, even for a client that still
-				// carries FTE_PEXT_CSQC from the PR2 map it connected on.
-				Con_DPrintf("client %s sent qcrequest but CSQC is not active\n", cl->name);
+				// CSQC not loaded, or a PR1 mod, which has no event handler:
+				// the payload must still be consumed or its bytes would
+				// re-parse as clc opcodes below. Swallow without dispatching,
+				// even for a client that still carries FTE_PEXT_CSQC from the
+				// PR2 map it connected on.
+				Con_DPrintf("client %s sent qcrequest but no PR2 mod handles it\n", cl->name);
 				SV_ReadQCRequest(false);
 				break;
 			}

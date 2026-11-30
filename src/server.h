@@ -194,7 +194,7 @@ void SV_FreeCSQCList (void);   // release the per-frame CSQC PVS entity list
 // sv_main.c
 extern cvar_t sv_csqcdebug;
 // sv_init.c
-qbool SV_CSQCActive (void);   // true if a PR2 mod (native/QVM) is loaded; PR1 (.dat) -> false
+qbool SV_CSQCActive (void);   // true for a PR2 mod (native/QVM), or PR1 progs with a csprogs loaded
 void SV_UpdateCSQCExtension (void); // set/clear FTE_PEXT_CSQC in svs.fteprotocolextensions by mod type
 // sv_send.c
 void SV_ClearQCStats (void);

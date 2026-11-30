@@ -1376,9 +1376,9 @@ static void SV_EmitCSQCUpdate (client_t *client, sizebuf_t *msg, int svcnumber, 
 		csqcmsgbuffer.cursize = 0;
 
 #ifdef USE_PR2
-		// CSQC requires a PR2 VM (SV_CSQCActive() == sv_vm != NULL), so there
-		// is no legacy PR1 path here. PR2_SendEntity sets
-		// self/other from its args and restores them, so nothing to do here.
+		// Only PR2 mods set sendentity, so there is no PR1 path here.
+		// PR2_SendEntity sets self/other from its args and restores them, so
+		// nothing to do here.
 		mod_result = PR2_SendEntity (ent, client->edict, (uint64_t)(bits >> SENDFLAGS_SHIFT));
 #else
 		mod_result = 0;
