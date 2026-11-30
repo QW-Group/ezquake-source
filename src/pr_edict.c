@@ -923,11 +923,6 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 		if (keyname[0] == '_')
 			continue;
 
-		if (!strcmp (keyname, "alpha"))
-		{
-			ent->xv.alpha = bound(0.0f, atof (com_token), 1.0f);
-			continue;
-		}
 		if (!strcmp(keyname, "colormod"))
 		{
 			float v[3];

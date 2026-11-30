@@ -1529,11 +1529,11 @@ void SV_CleanupEnts (void)
 #endif
 
 // Translucency as the entity writers send it: 0 is opaque, 1 to 254 are steps of 1/254.
-// 0, 1 and above, and NaN are opaque; negative values and those too small for a step
-// take the faintest one.
+// A progs' own .alpha field comes first. 0, 1 and above, and NaN are opaque; negative
+// values and those too small for a step take the faintest one.
 int SV_EdictTrans(edict_t *ent)
 {
-	float alpha = ent->xv.alpha;
+	float alpha = fofs_alpha ? EdictFieldFloat(ent, fofs_alpha) : ent->xv.alpha;
 
 	if (alpha == 0 || !(alpha < 1)) {
 		return 0;
