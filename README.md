@@ -62,8 +62,8 @@ If you want to make a clean installation of ezQuake you can do this by following
 
 ## Reverse QTV streaming
 
-The ezQuake server can initiate a stream to QTV-Go. Put the proxy's TCP
-listener address and the shared 64-digit hexadecimal key in a private local
+The ezQuake server can initiate a stream to QTV-Go. Put the proxy's
+address and the shared 64-digit hexadecimal key in a private local
 configuration file. In the combined client and server build, run
 `exec reverse.cfg` from the local console or use `+exec reverse.cfg` at
 startup. The automatically loaded `server.cfg` runs in the server command
@@ -86,6 +86,36 @@ disconnect. The UDP `status 32` query reports the stream using the proxy's
 public address.
 Set `qtv_reverse_address ""` to disable it. `qtv_streamport` and
 `qtv_maxstreams` control incoming QTV pulls.
+
+### Unix socket
+
+When ezQuake and QTV-Go run on the same POSIX host, they can use a Unix socket
+for the reverse connection. QTV-Go reads the socket path and shared key from
+`qtv.cfg` at startup.
+
+```cfg
+qtv_reverse_unix_socket "/var/run/qtv/reverse.sock"
+qtv_reverse_secret "<64 hexadecimal digits>"
+listen_address ":28000"
+address "proxy.example.net:28000"
+```
+
+Use a private `reverse.cfg` with the matching endpoint and key. Load it
+with `+exec reverse.cfg` when starting ezQuake.
+
+```cfg
+qtv_reverse_address "unix:/var/run/qtv/reverse.sock"
+qtv_reverse_secret "<64 hexadecimal digits>"
+```
+
+Create the socket directory before starting QTV-Go. It must belong to the
+account running QTV-Go, with group and other write permissions disabled. Mode
+`0700` works when both processes run as the same user. With separate accounts,
+grant ezQuake permission to traverse the directory and connect to the socket.
+
+Spectators still connect to QTV-Go over TCP. `listen_address` configures the
+TCP listener, and `address` gives the public `host:port` advertised to
+spectators.
 
 ## Compiling
 
