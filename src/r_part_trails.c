@@ -178,7 +178,10 @@ static qbool CL_ScriptedEntityTrail(centity_t *cent, const model_t *model, vec3_
 	if (!PScript_DynamicActive()) {
 		return false;
 	}
-	type = CL_ScriptedTrailType(model);
+	type = CL_EntityTrailEffect(dlkey);
+	if (type == P_INVALID) {
+		type = CL_ScriptedTrailType(model);
+	}
 	if (type == P_INVALID) {
 		return false;
 	}

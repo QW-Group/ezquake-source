@@ -1685,7 +1685,7 @@ void CL_LinkPacketEntities(void)
 
 		// Add trails
 		VectorCopy(ent.origin, cent->lerp_origin);
-		if ((model->flags & ~EF_ROTATE) || model->modhint || (model->traileffect != P_INVALID && PScript_DynamicActive())) {
+		if ((model->flags & ~EF_ROTATE) || model->modhint || ((model->traileffect != P_INVALID || CL_EntityTrailEffect(state->number) != P_INVALID) && PScript_DynamicActive())) {
 			CL_AddParticleTrail(&ent, cent, &cst_lt, state);
 		}
 

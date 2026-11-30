@@ -192,6 +192,8 @@ extern int fofs_visibility;
 extern int fofs_hide_players;
 extern int fofs_teleported;
 extern int fofs_alpha;
+extern int fofs_traileffectnum;
+extern int fofs_emiteffectnum;
 
 #define EdictFieldFloat(ed, fieldoffset) ((eval_t *)((byte *)(ed)->v + (fieldoffset)))->_float
 #define EdictFieldVector(ed, fieldoffset) ((eval_t *)((byte *)(ed)->v + (fieldoffset)))->vector

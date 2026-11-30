@@ -47,6 +47,8 @@ int fofs_visibility;
 int fofs_hide_players;
 int fofs_teleported;
 int fofs_alpha;
+int fofs_traileffectnum;
+int fofs_emiteffectnum;
 
 /*
 ================
@@ -546,8 +548,12 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	// PR2 mods set xv.alpha through their own extension field call.
 #ifdef USE_PR2
 	fofs_alpha = sv_vm ? 0 : ED_FindFieldOffset("alpha");
+	fofs_traileffectnum = sv_vm ? 0 : ED_FindFieldOffset("traileffectnum");
+	fofs_emiteffectnum = sv_vm ? 0 : ED_FindFieldOffset("emiteffectnum");
 #else
 	fofs_alpha = ED_FindFieldOffset("alpha");
+	fofs_traileffectnum = ED_FindFieldOffset("traileffectnum");
+	fofs_emiteffectnum = ED_FindFieldOffset("emiteffectnum");
 #endif
 
 #ifdef MVD_PEXT1_HIGHLAGTELEPORT
