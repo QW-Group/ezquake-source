@@ -72,6 +72,13 @@ build-server-only/Release/ezquakesv -basedir /path/to/quake -game ktx -progtype 
 Server commands can be entered on standard input. Use `quit` or send SIGTERM
 to stop the server.
 
+On Linux and macOS, add `-d` to run the server in the background. It stays in
+the current working directory and redirects stdin, stdout and stderr to
+`/dev/null`. The launcher exits before the server opens its port or loads the
+map. A `restart` keeps the detached process ID. Use SIGTERM to stop it. When
+running under a service manager such as systemd, omit `-d` so it can track the
+process and collect its output.
+
 On Windows, run the server presets from an x64 Visual Studio Developer
 Command Prompt. Install the Desktop development with C++ workload, CMake
 3.25 or newer, and Ninja. The preset builds the server dependencies with
