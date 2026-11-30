@@ -221,6 +221,9 @@ void PR1_SetString(string_t* address, char* s);
 void PR_SetTmpString(string_t* address, const char *s);
 
 void PR1_LoadProgs (void);
+#ifdef WITH_NQPROGS
+qbool PR1_NQProgsIsClosest(void);
+#endif
 void PR1_InitProg(void);
 void PR1_Init(void);
 

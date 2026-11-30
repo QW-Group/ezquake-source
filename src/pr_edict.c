@@ -1486,6 +1486,22 @@ int PR1VM_FindGlobal(pr1vm_t *vm, const char *name)
 }
 
 #ifndef CLIENTONLY
+#ifdef WITH_NQPROGS
+// True when progs.dat is the game code closest to the game directory. With QW game code there too,
+// QW wins in deathmatch unless the game directory was given with -game.
+qbool PR1_NQProgsIsClosest(void)
+{
+	if (!FS_FileInGameDir("progs.dat")) {
+		return false;
+	}
+	if (!FS_FileInGameDir(va("%s.dat", sv_progsname.string)) && !FS_FileInGameDir(va("%s.qvm", sv_progsname.string))
+		&& !FS_FileInGameDir("qwprogs.dat") && !FS_FileInGameDir("spprogs.dat")) {
+		return true;
+	}
+	return !deathmatch.value || FS_GameDirFromGameParm();
+}
+#endif
+
 void PR1_LoadProgs (void)
 {
 	int	i;
@@ -1507,6 +1523,12 @@ void PR1_LoadProgs (void)
 	// forced load of NQ progs.
 	if (!progs && Cvar_Value("sv_forcenqprogs") && (progs = (dprograms_t *)FS_LoadGameHunkFile (name, &filesize)))
 		pr_nqprogs = true;
+
+	if (!progs && PR1_NQProgsIsClosest())
+	{
+		progs = (dprograms_t *)FS_LoadGameHunkFile (name, &filesize);
+		pr_nqprogs = (progs != NULL);
+	}
 #endif
 
 	if (!progs)

@@ -2404,6 +2404,12 @@ qbool FS_FileInGameDir(const char *filename)
 	return false;
 }
 
+// True when the game directory was named with -game on the command line.
+qbool FS_GameDirFromGameParm(void)
+{
+	return COM_CheckParm(FS_GAME_ARGUMENT) != 0;
+}
+
 #ifdef WITH_ZIP
 typedef struct {
 	unsigned char ident1;

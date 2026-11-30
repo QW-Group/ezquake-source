@@ -445,6 +445,16 @@ void PR2_UnLoadProgs(void)
 //===========================================================================
 void PR2_LoadProgs(void)
 {
+#ifdef WITH_NQPROGS
+	// sv_progtype is not asked when a NetQuake progs.dat is the closest game code.
+	if (PR1_NQProgsIsClosest())
+	{
+		sv_vm = NULL;
+		PR1_LoadProgs ();
+		return;
+	}
+#endif
+
 	sv_vm = VM_Create(VM_GAME, sv_progsname.string, PR2_GameSystemCalls, sv_progtype.value );
 
 	if ( sv_vm )
