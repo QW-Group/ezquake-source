@@ -615,8 +615,11 @@ static qbool PScript_LoadSet(const char *name, qbool implicit, qbool warn)
 		return true;
 	}
 
-	// The importer reports a missing or unreadable file itself.
-	if (!implicit && (!strcmp(set->name, "effectinfo") || !strncmp(set->name, "effectinfo_", 11))) {
+	// The importer reports a missing or unreadable file itself. As in FTE, an
+	// effect name in the effectinfo namespace imports it too, which is how a
+	// server's particleeffectnum("effectinfo.txt") loads the mod's file; its
+	// effects stay in their own namespace either way.
+	if (!strcmp(set->name, "effectinfo") || !strncmp(set->name, "effectinfo_", 11)) {
 		set->found = PScript_ImportEffectInfo(set->name);
 		return set->found;
 	}

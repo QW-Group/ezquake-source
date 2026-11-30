@@ -162,6 +162,27 @@ const char *CL_ServerParticleEffectName(int index)
 	return cl_server_peffects[index].name;
 }
 
+// Resolves every server effect name not resolved since the particle sets last
+// changed, in index order: a name of the form "set.x" loads its set, so the
+// sets a mod precaches first (such as "effectinfo.txt") are there
+// before the plain names that use them are looked up, as in FTE.
+static void CL_ResolveServerParticleEffects(void)
+{
+	server_particle_effect_t *e;
+	int i;
+
+	for (i = 1; i < MAX_SERVER_PARTICLE_EFFECTS; i++) {
+		e = &cl_server_peffects[i];
+		if (e->name && e->refresh != pscript_refreshcount) {
+			e->type = PScript_FindParticleType(e->name);
+			e->refresh = pscript_refreshcount;
+			if (e->type == P_INVALID) {
+				Con_DPrintf("Server particle effect %d not found: %s\n", i, e->name);
+			}
+		}
+	}
+}
+
 int CL_ServerParticleEffectType(int index)
 {
 	server_particle_effect_t *e;
@@ -171,8 +192,7 @@ int CL_ServerParticleEffectType(int index)
 	}
 	e = &cl_server_peffects[index];
 	if (e->refresh != pscript_refreshcount) {
-		e->type = PScript_FindParticleType(e->name);
-		e->refresh = pscript_refreshcount;
+		CL_ResolveServerParticleEffects();
 	}
 	return e->type;
 }
