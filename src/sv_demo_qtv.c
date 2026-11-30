@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifndef _WIN32
 #include <poll.h>
+#include <sys/un.h>
 #endif
 
 static void SV_ReverseAddressChanged(cvar_t *var, char *value, qbool *cancel);
@@ -185,7 +186,7 @@ static struct {
 	qbool result_ready;
 	reverse_result_t result;
 	// The worker reads this configuration snapshot until it publishes its result.
-	char host[254];
+	char host[254]; // TCP host or absolute Unix socket path
 	char service[6];
 	byte secret[QTV_REVERSE_KEY_SIZE];
 } reverse_job;
@@ -228,6 +229,20 @@ static const char *SV_ReversePort(const char *address, qbool public_address)
 	return port + 1;
 }
 
+#ifndef _WIN32
+static const char *SV_ReverseUnixPath(const char *address)
+{
+	static const char prefix[] = "unix:";
+	const char *path;
+
+	if (strncmp(address, prefix, sizeof(prefix) - 1)) {
+		return NULL;
+	}
+	path = address + sizeof(prefix) - 1;
+	return path[0] == '/' && strlen(path) < sizeof(((struct sockaddr_un *)0)->sun_path) ? path : NULL;
+}
+#endif
+
 static mvddest_t *SV_ReverseDest(void)
 {
 	mvddest_t *d;
@@ -267,9 +282,19 @@ static void SV_ReverseAddressChanged(cvar_t *var, char *value, qbool *cancel)
 	const char *port;
 
 	if (*value) {
+		qbool valid;
+
 		port = SV_ReversePort(value, false);
-		if (!port || (size_t)(port - value) > sizeof(reverse_job.host)) {
-			Con_Printf("qtv_reverse_address expects an IPv4 address or hostname with a TCP port.\n");
+		valid = port && (size_t)(port - value) <= sizeof(reverse_job.host);
+#ifndef _WIN32
+		valid = valid || SV_ReverseUnixPath(value);
+#endif
+		if (!valid) {
+			Con_Printf("qtv_reverse_address expects an IPv4 address or hostname with a TCP port"
+#ifndef _WIN32
+			           ", or unix:/absolute/path within the platform socket path limit"
+#endif
+			           ".\n");
 			*cancel = true;
 			return;
 		}
@@ -435,7 +460,7 @@ static qbool SV_ReverseWait(socket_t sock, qbool writing, uint64_t deadline)
 	}
 }
 
-static qbool SV_ReverseConnect(socket_t sock, const struct addrinfo *address, uint64_t deadline)
+static qbool SV_ReverseConnect(socket_t sock, const struct sockaddr *address, socklen_t address_size, uint64_t deadline)
 {
 	unsigned long nonblocking = 1;
 	int error;
@@ -444,7 +469,7 @@ static qbool SV_ReverseConnect(socket_t sock, const struct addrinfo *address, ui
 	if (ioctlsocket(sock, FIONBIO, &nonblocking) == SOCKET_ERROR) {
 		return false;
 	}
-	if (connect(sock, address->ai_addr, address->ai_addrlen) == 0) {
+	if (connect(sock, address, address_size) == 0) {
 		return true;
 	}
 	error = qerrno;
@@ -469,6 +494,30 @@ static qbool SV_ReverseDiscarded(void)
 	return discard;
 }
 
+#ifndef _WIN32
+static const char *SV_ReverseDialUnix(reverse_result_t *result)
+{
+	struct sockaddr_un address = {0};
+	socket_t sock;
+
+	address.sun_family = AF_UNIX;
+	strlcpy(address.sun_path, reverse_job.host, sizeof(address.sun_path));
+	sock = Sys_OpenSocket(AF_UNIX, SOCK_STREAM, 0);
+	if (sock == INVALID_SOCKET) {
+		return "could not open the proxy Unix socket";
+	}
+	if (SV_ReverseDiscarded() ||
+	    !SV_ReverseConnect(sock, (const struct sockaddr *)&address, sizeof(address),
+	                       SV_ReverseClock() + QTV_REVERSE_TIMEOUT_MS)) {
+		closesocket(sock);
+		return "could not connect to the proxy Unix socket";
+	}
+	result->sock = sock;
+	result->peer.ss_family = AF_UNIX;
+	return NULL;
+}
+#endif
+
 static const char *SV_ReverseDial(reverse_result_t *result)
 {
 	struct addrinfo hints = {0};
@@ -476,6 +525,11 @@ static const char *SV_ReverseDial(reverse_result_t *result)
 	size_t remaining = 0;
 	uint64_t deadline;
 
+#ifndef _WIN32
+	if (reverse_job.host[0] == '/') {
+		return SV_ReverseDialUnix(result);
+	}
+#endif
 	hints.ai_family = AF_INET;
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_NUMERICSERV;
@@ -499,7 +553,8 @@ static const char *SV_ReverseDial(reverse_result_t *result)
 			continue;
 		}
 		// Share the remaining time so one silent address cannot starve the others.
-		if (SV_ReverseConnect(sock, address, now + max(1, (deadline - now) / remaining))) {
+		if (SV_ReverseConnect(sock, address->ai_addr, address->ai_addrlen,
+		                      now + max(1, (deadline - now) / remaining))) {
 			result->sock = sock;
 			memcpy(&result->peer, address->ai_addr, sizeof(struct sockaddr_in));
 			break;
@@ -736,13 +791,18 @@ static const char *SV_ReverseStartStream(const reverse_result_t *result, double 
 {
 	char begin[] = "QTVSV 1\nBEGIN\n\n";
 	mvddest_t *d;
-	netadr_t na;
+	netadr_t na = {0};
 
-	if (!TCP_Set_KEEPALIVE(result->sock)) {
-		closesocket(result->sock);
-		return "could not set TCP keepalive";
+	if (result->peer.ss_family == AF_INET) {
+		if (!TCP_Set_KEEPALIVE(result->sock)) {
+			closesocket(result->sock);
+			return "could not set TCP keepalive";
+		}
+		SockadrToNetadr(&result->peer, &na);
 	}
-	SockadrToNetadr(&result->peer, &na);
+	else {
+		na.type = NA_LOOPBACK;
+	}
 	d = SV_AllocStream(result->sock, na);
 	if (!d) {
 		closesocket(result->sock);
@@ -805,6 +865,9 @@ static void SV_ReverseCollect(double now)
 static void SV_ReversePoll(void)
 {
 	const char *address = qtv_reverse_address.string;
+#ifndef _WIN32
+	const char *path;
+#endif
 	const char *port;
 	size_t host_size;
 	double now;
@@ -836,14 +899,24 @@ static void SV_ReversePoll(void)
 		return;
 	}
 
-	port = SV_ReversePort(address, false);
-	if (!port || (size_t)(port - address) > sizeof(reverse_job.host)) {
-		return;
+#ifndef _WIN32
+	path = SV_ReverseUnixPath(address);
+	if (path) {
+		strlcpy(reverse_job.host, path, sizeof(reverse_job.host));
+		reverse_job.service[0] = '\0';
 	}
-	host_size = port - address - 1;
-	memcpy(reverse_job.host, address, host_size);
-	reverse_job.host[host_size] = '\0';
-	snprintf(reverse_job.service, sizeof(reverse_job.service), "%d", SV_ReverseNumber(port, 65535));
+	else
+#endif
+	{
+		port = SV_ReversePort(address, false);
+		if (!port || (size_t)(port - address) > sizeof(reverse_job.host)) {
+			return;
+		}
+		host_size = port - address - 1;
+		memcpy(reverse_job.host, address, host_size);
+		reverse_job.host[host_size] = '\0';
+		snprintf(reverse_job.service, sizeof(reverse_job.service), "%d", SV_ReverseNumber(port, 65535));
+	}
 	memcpy(reverse_job.secret, reverse.secret, sizeof(reverse_job.secret));
 	reverse_job.discard_result = false;
 	reverse_job.result_ready = false;
