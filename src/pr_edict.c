@@ -939,7 +939,7 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 		key = ED_FindField (keyname);
 		if (!key)
 		{
-			Con_Printf ("%s is not a field\n", keyname);
+			Con_DPrintf ("%s is not a field\n", keyname);
 			continue;
 		}
 
