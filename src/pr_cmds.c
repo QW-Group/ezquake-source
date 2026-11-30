@@ -2818,6 +2818,24 @@ static void PF_pointparticles(void)
 #endif
 }
 
+// void(vector org, float color, float colorlength) te_explosion2 = #427 (DP_TE_STANDARDEFFECTBUILTINS)
+// Goes through the same translation as an NQ progs' own TE_EXPLOSION2.
+static void PF_te_explosion2(void)
+{
+	byte data[3 * sizeof(float) + 2];
+	sizebuf_t msg;
+	float *org = G_VECTOR(OFS_PARM0);
+	int i;
+
+	SZ_Init(&msg, data, sizeof(data));
+	for (i = 0; i < 3; i++) {
+		MSG_WriteCoord(&msg, org[i]);
+	}
+	MSG_WriteByte(&msg, (int)G_FLOAT(OFS_PARM1) & 255);
+	MSG_WriteByte(&msg, (int)G_FLOAT(OFS_PARM2) & 255);
+	SV_SendNQExplosion2(msg.data);
+}
+
 /*
 ==============
 PF_checkextension
@@ -3003,6 +3021,7 @@ static struct { int num; builtin_t func; } ext_builtins[] =
 {335, PF_particleeffectnum},	// float(string effectname) particleeffectnum
 {336, PF_trailparticles},	// void(float effectnum, entity ent, vector start, vector end) trailparticles
 {337, PF_pointparticles},	// void(float effectnum, vector org, optional vector dir, optional float count) pointparticles
+{427, PF_te_explosion2},	// void(vector org, float color, float colorlength) te_explosion2
 {448, PF_cvar_string},	// string(string varname) cvar_string
 {531, PF_setpause},		//void(float pause) setpause
 {532, PF_precache_vwep_model},	// float(string model) precache_vwep_model = #532;
