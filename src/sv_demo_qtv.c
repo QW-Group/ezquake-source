@@ -553,7 +553,7 @@ static const char *SV_ReverseDial(reverse_result_t *result)
 			continue;
 		}
 		// Share the remaining time so one silent address cannot starve the others.
-		if (SV_ReverseConnect(sock, address->ai_addr, address->ai_addrlen,
+		if (SV_ReverseConnect(sock, address->ai_addr, (socklen_t)address->ai_addrlen,
 		                      now + max(1, (deadline - now) / remaining))) {
 			result->sock = sock;
 			memcpy(&result->peer, address->ai_addr, sizeof(struct sockaddr_in));
