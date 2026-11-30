@@ -242,7 +242,7 @@ jobs:
       run: tar -cf ezquakesv.tar ezquakesv
 
     - name: Archive build
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ matrix.product }}-${{ matrix.platform }}
         path: build-${{ matrix.configurePreset }}/Release/${{ matrix.artifact }}
@@ -260,13 +260,13 @@ jobs:
       uses: actions/checkout@v7
 
     - name: Download ARM64 Build
-      uses: actions/download-artifact@v7
+      uses: actions/download-artifact@v8
       with:
         name: ezQuake-macOS-arm64
         path: artifacts/arm64
 
     - name: Download Intel Build
-      uses: actions/download-artifact@v7
+      uses: actions/download-artifact@v8
       with:
         name: ezQuake-macOS-x64
         path: artifacts/x64
@@ -289,7 +289,7 @@ jobs:
           ezQuake-macOS-x64
 
     - name: Upload Build Artifact
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@v7
       with:
         name: ezQuake-macOS-universal
         path: ezQuake-macOS-universal.zip
@@ -301,14 +301,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download client artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
           pattern: '!ezquakesv-*'
 
       - name: Download server artifacts for GitHub Release
         if: github.event_name == 'release'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: server-artifacts
           pattern: 'ezquakesv-*'
