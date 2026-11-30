@@ -1056,6 +1056,8 @@ void SV_MulticastEx(vec3_t origin, int to, const char *cl_reliable_key);
 #ifdef SV_HAS_CSQC
 // dispatch a mod's CSQC multicast (svc_fte_cgamepacket) to CSQC clients only
 void SV_CSQCMulticast(vec3_t origin, int to);
+// send to clients that negotiated FTE_PEXT_CSQC (particle messages); rd may be NULL
+void SV_PextCSQCMulticast(vec3_t origin, int to, const sizebuf_t *legacy, const sizebuf_t *rd);
 #endif
 // Send a PHS rail effect using each recipient's wire format.
 void SV_RailTrail(vec3_t start, vec3_t end, int player, int color);
