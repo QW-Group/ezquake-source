@@ -147,6 +147,10 @@ typedef struct {
 	unsigned short  port;
 	byte            ip6[16];
 	unsigned int    scope_id;
+
+	// Local source for replies to a received server UDP packet. Ignored for address comparisons.
+	struct in6_addr reply_ip6;
+	unsigned int    reply_ifindex;
 } netadr_t;
 
 extern	netadr_t	net_local_sv_ipadr;

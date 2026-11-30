@@ -20,6 +20,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // net.c
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE // struct in6_pktinfo
+#endif
+#if defined(__APPLE__) && !defined(__APPLE_USE_RFC_3542)
+#define __APPLE_USE_RFC_3542 // IPV6_RECVPKTINFO
+#endif
+
 #ifdef SERVERONLY
 #include "qwsvdef.h"
 #else
@@ -34,8 +41,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define NET_ADDRSTRLEN (INET6_ADDRSTRLEN + sizeof("%4294967295") + sizeof("[]:65535"))
 
 static socket_t udp6_sockets[] = {INVALID_SOCKET, INVALID_SOCKET};
+static qbool udp6_server_pktinfo;
 
 #ifdef _WIN32
+#include <mswsock.h>
+
+static LPFN_WSARECVMSG net_wsarecvmsg;
 WSADATA winsockdata;
 #define EZ_TCP_WOULDBLOCK (WSAEWOULDBLOCK)
 #else
@@ -662,17 +673,96 @@ int sv_tcp_connection_count(void)
 
 //=============================================================================
 
+#ifdef _WIN32
+typedef WSACMSGHDR net_cmsghdr_t;
+#define NET_CMSG_LEN WSA_CMSG_LEN
+#define NET_CMSG_SPACE WSA_CMSG_SPACE
+#define NET_CMSG_FIRSTHDR WSA_CMSG_FIRSTHDR
+#define NET_CMSG_NXTHDR WSA_CMSG_NXTHDR
+#define NET_CMSG_DATA WSA_CMSG_DATA
+#else
+typedef struct cmsghdr net_cmsghdr_t;
+#define NET_CMSG_LEN CMSG_LEN
+#define NET_CMSG_SPACE CMSG_SPACE
+#define NET_CMSG_FIRSTHDR CMSG_FIRSTHDR
+#define NET_CMSG_NXTHDR CMSG_NXTHDR
+#define NET_CMSG_DATA CMSG_DATA
+#endif
+
+typedef union {
+	net_cmsghdr_t alignment;
+	unsigned char data[NET_CMSG_SPACE(sizeof(struct in6_pktinfo))];
+} net_pktinfo_control_t;
+
+static int NET_RecvIPv6Packet(socket_t socket, sizebuf_t *message, struct sockaddr_storage *from,
+                             struct in6_pktinfo *pktinfo)
+{
+	net_pktinfo_control_t control;
+	net_cmsghdr_t *cmsg;
+	int received;
+	int flags;
+#ifdef _WIN32
+	WSABUF payload = { (ULONG)message->maxsize, (char *)message->data };
+	WSAMSG msg = {0};
+	DWORD bytes;
+
+	msg.name = (struct sockaddr *)from;
+	msg.namelen = sizeof(*from);
+	msg.lpBuffers = &payload;
+	msg.dwBufferCount = 1;
+	msg.Control.buf = (char *)control.data;
+	msg.Control.len = sizeof(control.data);
+	if (net_wsarecvmsg(socket, &msg, &bytes, NULL, NULL) == SOCKET_ERROR) {
+		return SOCKET_ERROR;
+	}
+	received = (int)bytes;
+	flags = (int)msg.dwFlags;
+#else
+	struct iovec payload = { message->data, (size_t)message->maxsize };
+	struct msghdr msg = {0};
+
+	msg.msg_name = from;
+	msg.msg_namelen = sizeof(*from);
+	msg.msg_iov = &payload;
+	msg.msg_iovlen = 1;
+	msg.msg_control = control.data;
+	msg.msg_controllen = sizeof(control.data);
+	received = (int)recvmsg(socket, &msg, 0);
+	if (received == SOCKET_ERROR) {
+		return SOCKET_ERROR;
+	}
+	flags = msg.msg_flags;
+#endif
+
+	if (!(flags & MSG_CTRUNC)) {
+		for (cmsg = NET_CMSG_FIRSTHDR(&msg); cmsg; cmsg = NET_CMSG_NXTHDR(&msg, cmsg)) {
+			if (cmsg->cmsg_level == IPPROTO_IPV6 && cmsg->cmsg_type == IPV6_PKTINFO &&
+			    cmsg->cmsg_len >= NET_CMSG_LEN(sizeof(*pktinfo))) {
+				memcpy(pktinfo, NET_CMSG_DATA(cmsg), sizeof(*pktinfo));
+				break;
+			}
+		}
+	}
+	return received;
+}
+
 static qbool NET_ReadUDPPacket (socket_t socket, netadr_t *from_adr, sizebuf_t *message)
 {
 	int ret, err;
 	struct sockaddr_storage from = {0};
-	socklen_t fromlen;
+	struct in6_pktinfo pktinfo = {0};
 
 	if (socket == INVALID_SOCKET)
 		return false;
 
-	fromlen = sizeof(from);
-	ret = recvfrom (socket, (char *)message->data, message->maxsize, 0, (struct sockaddr *)&from, &fromlen);
+	if (udp6_server_pktinfo && socket == udp6_sockets[NS_SERVER]) {
+		ret = NET_RecvIPv6Packet(socket, message, &from, &pktinfo);
+	}
+	else {
+		socklen_t fromlen = sizeof(from);
+
+		ret = recvfrom(socket, (char *)message->data, message->maxsize, 0, (struct sockaddr *)&from, &fromlen);
+	}
 	SockadrToNetadr (&from, from_adr);
 
 	if (ret == -1)
@@ -694,7 +784,7 @@ static qbool NET_ReadUDPPacket (socket_t socket, netadr_t *from_adr, sizebuf_t *
 			return false;
 		}
 
-		Con_Printf ("NET_GetPacket: recvfrom: (%i): %s\n", err, strerror(err));
+		Con_Printf ("NET_GetPacket: UDP receive failed: (%i): %s\n", err, strerror(err));
 		return false;
 	}
 
@@ -704,6 +794,11 @@ static qbool NET_ReadUDPPacket (socket_t socket, netadr_t *from_adr, sizebuf_t *
 		return false;
 	}
 
+	if (from_adr->type == NA_IPV6 && pktinfo.ipi6_ifindex && !IN6_IS_ADDR_MULTICAST(&pktinfo.ipi6_addr)) {
+		// Copy the reply source with the peer address, including when it is saved in a netchan.
+		from_adr->reply_ip6 = pktinfo.ipi6_addr;
+		from_adr->reply_ifindex = pktinfo.ipi6_ifindex;
+	}
 	message->cursize = ret;
 
 	return ret;
@@ -1043,6 +1138,56 @@ qbool NET_SendTCPPacket_SV (netsrc_t netsrc, int length, void *data, netadr_t to
 }
 #endif
 
+static int NET_SendIPv6Packet(socket_t socket, int length, void *data, struct sockaddr_storage *addr,
+                              socklen_t addrlen, const netadr_t *to)
+{
+	net_pktinfo_control_t control = {0};
+	net_cmsghdr_t *cmsg;
+	struct in6_pktinfo pktinfo = {0};
+#ifdef _WIN32
+	WSABUF payload = { (ULONG)length, (char *)data };
+	WSAMSG msg = {0};
+	DWORD bytes;
+
+	msg.name = (struct sockaddr *)addr;
+	msg.namelen = addrlen;
+	msg.lpBuffers = &payload;
+	msg.dwBufferCount = 1;
+	msg.Control.buf = (char *)control.data;
+	msg.Control.len = sizeof(control.data);
+#else
+	struct iovec payload = { data, (size_t)length };
+	struct msghdr msg = {0};
+
+	msg.msg_name = addr;
+	msg.msg_namelen = addrlen;
+	msg.msg_iov = &payload;
+	msg.msg_iovlen = 1;
+	msg.msg_control = control.data;
+	msg.msg_controllen = sizeof(control.data);
+#endif
+
+	cmsg = NET_CMSG_FIRSTHDR(&msg);
+	cmsg->cmsg_level = IPPROTO_IPV6;
+	cmsg->cmsg_type = IPV6_PKTINFO;
+	cmsg->cmsg_len = NET_CMSG_LEN(sizeof(pktinfo));
+	pktinfo.ipi6_addr = to->reply_ip6;
+	// A link-local source needs its zone. For global addresses let the routing table pick the interface.
+	if (IN6_IS_ADDR_LINKLOCAL(&to->reply_ip6)) {
+		pktinfo.ipi6_ifindex = to->reply_ifindex;
+	}
+	memcpy(NET_CMSG_DATA(cmsg), &pktinfo, sizeof(pktinfo));
+
+#ifdef _WIN32
+	if (WSASendMsg(socket, &msg, 0, &bytes, NULL, NULL) == SOCKET_ERROR) {
+		return SOCKET_ERROR;
+	}
+	return (int)bytes;
+#else
+	return (int)sendmsg(socket, &msg, 0);
+#endif
+}
+
 qbool NET_SendUDPPacket (netsrc_t netsrc, int length, void *data, netadr_t to)
 {
 	struct sockaddr_storage addr;
@@ -1054,7 +1199,12 @@ qbool NET_SendUDPPacket (netsrc_t netsrc, int length, void *data, netadr_t to)
 		return false;
 
 	addrlen = NetadrToSockadr(&to, &addr);
-	ret = sendto(socket, data, length, 0, (struct sockaddr *)&addr, addrlen);
+	if (netsrc == NS_SERVER && to.type == NA_IPV6 && to.reply_ifindex) {
+		ret = NET_SendIPv6Packet(socket, length, data, &addr, addrlen, &to);
+	}
+	else {
+		ret = sendto(socket, data, length, 0, (struct sockaddr *)&addr, addrlen);
+	}
 	if (ret == -1)
 	{
 		int err = qerrno;
@@ -1062,7 +1212,7 @@ qbool NET_SendUDPPacket (netsrc_t netsrc, int length, void *data, netadr_t to)
 		if (err == EWOULDBLOCK || err == ECONNREFUSED || err == EADDRNOTAVAIL)
 			; // nothing
 		else
-			Con_Printf ("NET_SendPacket: sendto: (%i): %s %llu\n", err, strerror(err), (unsigned long long)socket);
+			Con_Printf ("NET_SendPacket: UDP send: (%i): %s %llu\n", err, strerror(err), (unsigned long long)socket);
 	}
 
 	return true;
@@ -1798,6 +1948,23 @@ void NET_InitServer_TCP(unsigned short int port)
 	}
 }
 
+static qbool NET_EnableIPv6PacketInfo(socket_t socket)
+{
+	int enable = 1;
+#ifdef _WIN32
+	GUID recvmsg_id = WSAID_WSARECVMSG;
+	DWORD bytes;
+
+	if (WSAIoctl(socket, SIO_GET_EXTENSION_FUNCTION_POINTER, &recvmsg_id, sizeof(recvmsg_id),
+	             &net_wsarecvmsg, sizeof(net_wsarecvmsg), &bytes, NULL, NULL) == SOCKET_ERROR) {
+		return false;
+	}
+	return setsockopt(socket, IPPROTO_IPV6, IPV6_PKTINFO, (const char *)&enable, sizeof(enable)) != SOCKET_ERROR;
+#else
+	return setsockopt(socket, IPPROTO_IPV6, IPV6_RECVPKTINFO, &enable, sizeof(enable)) != SOCKET_ERROR;
+#endif
+}
+
 void NET_InitServer (void)
 {
 	int port = PORT_SERVER;
@@ -1810,6 +1977,13 @@ void NET_InitServer (void)
 
 	if (svs.socketip == INVALID_SOCKET) {
 		NET_OpenGameUDP(port, &svs.socketip, &udp6_sockets[NS_SERVER]);
+		if (udp6_sockets[NS_SERVER] != INVALID_SOCKET) {
+			udp6_server_pktinfo = NET_EnableIPv6PacketInfo(udp6_sockets[NS_SERVER]);
+			if (!udp6_server_pktinfo) {
+				Con_Printf("Couldn't enable IPv6 packet information (%d). Use -ip6 with a specific address on multi-address servers.\n",
+				           qerrno);
+			}
+		}
 	}
 
 	if (svs.socketip != INVALID_SOCKET) {
@@ -1840,6 +2014,7 @@ void NET_CloseServer (void)
 {
 	NET_CloseUDPSocket(&svs.socketip);
 	NET_CloseUDPSocket(&udp6_sockets[NS_SERVER]);
+	udp6_server_pktinfo = false;
 
 	net_local_sv_ipadr.type = NA_LOOPBACK; // FIXME: why not NA_INVALID?
 
