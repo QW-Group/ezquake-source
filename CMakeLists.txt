@@ -314,11 +314,17 @@ check_dependency(Expat    "expat"      "EXPAT"              "expat::expat"      
 check_dependency(FreeType "freetype2"  "Freetype"           "Freetype::Freetype"           OPTIONAL)
 check_dependency(JPEG     "libjpeg"    "JPEG"               "JPEG::JPEG"                   REQUIRED)
 check_dependency(Jansson  "jansson"    "jansson"            "jansson::jansson"             REQUIRED)
+check_dependency(Opus     "opus"       "Opus"               "Opus::opus"                   OPTIONAL CONFIG)
 check_dependency(PNG      "libpng"     "PNG"                "PNG::PNG"                     REQUIRED)
 check_dependency(SDL2     "sdl2"       "SDL2"               "SDL2::SDL2-static"            REQUIRED)
 check_dependency(SndFile  "sndfile"    "SndFile"            "SndFile::sndfile"             REQUIRED)
 check_dependency(Speex    "speex"      "Speex"              "SPEEX::SPEEX"                 OPTIONAL)
 check_dependency(SpeexDSP "speexdsp"   "SpeexDSP"           "SPEEX::SPEEXDSP"              OPTIONAL)
+
+# Voice chat sends with Opus and plays Speex from older clients, so it needs all three
+if(HAVE_SPEEX AND HAVE_SPEEXDSP AND NOT HAVE_OPUS)
+    message(FATAL_ERROR "Opus not found: voice chat (Speex and SpeexDSP were found) needs it")
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     find_library(FRAMEWORK_APPKIT AppKit REQUIRED)
@@ -980,6 +986,7 @@ target_link_libraries(ezquake PRIVATE
 
         $<$<AND:$<BOOL:${HAVE_SPEEX}>,$<BOOL:${HAVE_SPEEXDSP}>>:Dep::Speex>
         $<$<AND:$<BOOL:${HAVE_SPEEX}>,$<BOOL:${HAVE_SPEEXDSP}>>:Dep::SpeexDSP>
+        $<$<AND:$<BOOL:${HAVE_SPEEX}>,$<BOOL:${HAVE_SPEEXDSP}>>:Dep::Opus>
 
         OpenGL::GL
         Threads::Threads
