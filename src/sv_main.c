@@ -3081,7 +3081,10 @@ static qbool SV_StunBindingPacket(void)
 	static const byte magic_cookie[4] = { 0x21, 0x12, 0xA4, 0x42 };
 	byte *data = net_message.data;
 	byte *port = (byte *) &net_from.port; // already network byte order
-	byte response[STUN_HEADER_SIZE + 12];
+	const qbool ipv6 = net_from.type == NA_IPV6;
+	const byte *address = ipv6 ? net_from.ip6 : net_from.ip;
+	const int address_size = ipv6 ? 16 : 4;
+	byte response[STUN_HEADER_SIZE + 8 + 16];
 	int len = net_message.cursize;
 	int pos, attr_len, i;
 
@@ -3089,8 +3092,9 @@ static qbool SV_StunBindingPacket(void)
 		return false;
 	}
 
-	// only IPv4 Binding requests whose length field matches the datagram
-	if (net_from.type != NA_IP || data[0] != 0x00 || data[1] != 0x01 || ((data[2] << 8) | data[3]) != len - STUN_HEADER_SIZE) {
+	// Only IP Binding requests whose length field matches the datagram.
+	if ((!ipv6 && net_from.type != NA_IP) || data[0] != 0x00 || data[1] != 0x01 ||
+	    ((data[2] << 8) | data[3]) != len - STUN_HEADER_SIZE) {
 		return true;
 	}
 
@@ -3112,20 +3116,21 @@ static qbool SV_StunBindingPacket(void)
 	response[0] = 0x01; // Binding success response
 	response[1] = 0x01;
 	response[2] = 0;
-	response[3] = 12;
+	response[3] = (byte)(8 + address_size);
 	response[20] = 0x00; // XOR-MAPPED-ADDRESS
 	response[21] = 0x20;
 	response[22] = 0;
-	response[23] = 8;
+	response[23] = (byte)(4 + address_size);
 	response[24] = 0;
-	response[25] = 0x01; // IPv4
+	response[25] = ipv6 ? 0x02 : 0x01;
 	response[26] = port[0] ^ magic_cookie[0];
 	response[27] = port[1] ^ magic_cookie[1];
-	for (i = 0; i < 4; i++) {
-		response[28 + i] = net_from.ip[i] ^ magic_cookie[i];
+	// Use the header's cookie for IPv4 and the following transaction ID for the rest of IPv6.
+	for (i = 0; i < address_size; i++) {
+		response[28 + i] = address[i] ^ data[4 + i];
 	}
 
-	NET_SendPacket(NS_SERVER, sizeof(response), response, net_from);
+	NET_SendPacket(NS_SERVER, STUN_HEADER_SIZE + 8 + address_size, response, net_from);
 	return true;
 }
 
