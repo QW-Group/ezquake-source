@@ -37,6 +37,7 @@ constructively.
 * Each commit should compile on its own so that `git bisect` remains usable.
 * Each commit should add value to future commits on its own to make reviews more
   readable (*"A, then B, then C which makes use of A + B"* type storytelling).
+* Prefix commit subject with category, check history for examples.
 * No free LLM advertisement via *Co-Authored-By* in commits or PR descriptions.
 * Make use of your LLM subscription or gamer GPU for a `/code-review` before opening a PR.
 
