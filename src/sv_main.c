@@ -2190,10 +2190,13 @@ static const char *SV_FilterString(const ipfilter_t *filter)
 	return ip;
 }
 
-static qbool SV_IsAnyIPv4Filter(const ipfilter_t *filter)
+static qbool SV_FilterMatchesAll(const ipfilter_t *filter)
 {
 	const byte any[4] = {0};
 
+	if (filter->address.type == NA_IPV6) {
+		return filter->prefix == 0;
+	}
 	return filter->address.type == NA_IP && !memcmp(filter->address.ip, any, sizeof(any));
 }
 
@@ -2207,7 +2210,8 @@ static void SV_AddIPVIP_f (void)
 	int		i, l;
 	ipfilter_t f;
 
-	if (!StringToFilter (Cmd_Argv(1), &f))
+	// Preserve legacy IPv4 VIP wildcards.
+	if (!StringToFilter (Cmd_Argv(1), &f) || (f.address.type == NA_IPV6 && SV_FilterMatchesAll(&f)))
 	{
 		Con_Printf ("Bad filter address: %s\n", Cmd_Argv(1));
 		return;
@@ -2325,7 +2329,7 @@ static void SV_AddIP_f (void)
 	ipfilter_t f;
 	ipfiltertype_t ipft = ipft_ban; // default is ban
 
-	if (!StringToFilter (Cmd_Argv(1), &f) || SV_IsAnyIPv4Filter(&f))
+	if (!StringToFilter (Cmd_Argv(1), &f) || SV_FilterMatchesAll(&f))
 	{
 		Con_Printf ("Bad filter address: %s\n", Cmd_Argv(1));
 		return;
@@ -2574,7 +2578,7 @@ qbool SV_CanAddBan (ipfilter_t *f)
 {
 	int i;
 
-	if (SV_IsAnyIPv4Filter(f))
+	if (SV_FilterMatchesAll(f))
 		return false;
 
 	for (i=0 ; i<numipfilters ; i++)
