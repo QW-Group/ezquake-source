@@ -135,7 +135,7 @@ typedef int socket_t;
 
 #define PORT_ANY ((unsigned short int)0xFFFF)
 
-typedef enum {NA_INVALID, NA_LOOPBACK, NA_IP} netadrtype_t;
+typedef enum {NA_INVALID, NA_LOOPBACK, NA_IP, NA_IPV6} netadrtype_t;
 
 typedef enum {NS_CLIENT, NS_SERVER} netsrc_t;
 
@@ -145,6 +145,12 @@ typedef struct {
 	byte            ip[4];
 
 	unsigned short  port;
+	byte            ip6[16];
+	unsigned int    scope_id;
+
+	// Local source for replies to a received server UDP packet. Ignored for address comparisons.
+	struct in6_addr reply_ip6;
+	unsigned int    reply_ifindex;
 } netadr_t;
 
 extern	netadr_t	net_local_sv_ipadr;
@@ -157,7 +163,7 @@ extern	sizebuf_t	net_message;
 #define MAX_UDP_PACKET (MAX_MSGLEN*2) // one more than msg + header
 
 // convert netadrt_t to sockaddr_storage.
-void	NetadrToSockadr (const netadr_t *a, struct sockaddr_storage *s);
+socklen_t NetadrToSockadr (const netadr_t *a, struct sockaddr_storage *s);
 // convert sockaddr_storage to netadrt_t.
 void	SockadrToNetadr (const struct sockaddr_storage *s, netadr_t *a);
 
@@ -165,12 +171,16 @@ void	SockadrToNetadr (const struct sockaddr_storage *s, netadr_t *a);
 qbool	NET_CompareAdr (const netadr_t a, const netadr_t b);
 // compare netart_t, ignore port.
 qbool	NET_CompareBaseAdr (const netadr_t a, const netadr_t b);
-// print netadr_t as string, xxx.xxx.xxx.xxx:xxxxx notation.
+// Both formatters return temporary strings in per-thread rings.
+// Format an address with its port.
 char	*NET_AdrToString (const netadr_t a);
-// print netadr_t as string, port skipped, xxx.xxx.xxx.xxx notation.
+// Format an address without its port.
 char	*NET_BaseAdrToString (const netadr_t a);
 // convert/resolve IP/DNS to netadr_t.
 qbool	NET_StringToAdr (const char *s, netadr_t *a);
+#ifndef SERVERONLY
+qbool	NET_StringToGameAdr (const char *s, netadr_t *a);
+#endif
 
 void	NET_Init (void);
 void	NET_Shutdown (void);
@@ -180,6 +190,7 @@ void	NET_CloseClient (void);
 #endif
 void	NET_InitServer (void);
 void	NET_CloseServer (void);
+qbool	NET_GetServerIPv6Endpoint(const char *configured, netadr_t peer, netadr_t *endpoint);
 qbool	NET_GetPacket (netsrc_t sock);
 void	NET_SendPacket (netsrc_t sock, int length, void *data, netadr_t to);
 

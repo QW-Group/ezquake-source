@@ -138,6 +138,7 @@ cvar_t	pausable = {"pausable", "0"};
 cvar_t	sv_maxrate = {"sv_maxrate", "0"};
 cvar_t	sv_getrealip = {"sv_getrealip", "1"};
 cvar_t	sv_serverip = {"sv_serverip", ""};
+cvar_t	sv_serverip6 = {"sv_serverip6", ""};
 cvar_t	sv_forcespec_onfull = {"sv_forcespec_onfull", "2"};
 cvar_t	sv_maxdownloadrate = {"sv_maxdownloadrate", "0"};
 cvar_t	sv_idlesleep = {"sv_idlesleep", "0"};
@@ -897,21 +898,16 @@ challenge, they must give a valid IP address.
 */
 static void SVC_GetChallenge (void)
 {
-	int oldestTime, oldest, i;
+	int oldest = 0, i;
 	char buf[256], *over;
-
-
-	oldest = 0;
-	oldestTime = 0x7fffffff;
 
 	// see if we already have a challenge for this ip
 	for (i = 0 ; i < MAX_CHALLENGES ; i++)
 	{
 		if (NET_CompareBaseAdr (net_from, svs.challenges[i].adr))
 			break;
-		if (svs.challenges[i].time < oldestTime)
-		{
-			oldestTime = svs.challenges[i].time;
+		if (svs.challenges[oldest].adr.type != NA_INVALID &&
+		    (svs.challenges[i].adr.type == NA_INVALID || svs.challenges[i].time < svs.challenges[oldest].time)) {
 			oldest = i;
 		}
 	}
@@ -1947,7 +1943,7 @@ static void SVC_IP(void)
 		return;
 
 	// don't override previously set ip
-	if (client->realip.ip[0])
+	if (client->realip.type == NA_IPV6 || client->realip.ip[0])
 		return;
 
 	client->realip = net_from;
@@ -2059,14 +2055,6 @@ If 0, then only addresses matching the list will be allowed.  This lets you easi
 */
 
 
-/*typedef struct
-{
-	unsigned	mask;
-	unsigned	compare;
-	int			level;
-} ipfilter_t;
-*/
-
 #define	MAX_IPFILTERS	1024
 
 ipfilter_t	ipfilters[MAX_IPFILTERS];
@@ -2089,44 +2077,127 @@ StringToFilter
 */
 qbool StringToFilter (char *s, ipfilter_t *f)
 {
-	char	num[128];
-	int		i, j;
-	byte	b[4];
-	byte	m[4];
+	size_t i;
 
-	for (i=0 ; i<4 ; i++)
-	{
-		b[i] = 0;
-		m[i] = 0;
-	}
+	memset(f, 0, sizeof(*f));
+	if (strchr(s, ':')) {
+		char address[INET6_ADDRSTRLEN];
+		const char *slash = strchr(s, '/');
+		const char *end = slash ? slash : s + strlen(s);
+		const char *zone = strchr(s, '%');
+		size_t length;
+		struct in6_addr ip;
+		unsigned long prefix = 128;
 
-	for (i=0 ; i<4 ; i++)
-	{
-		if (*s < '0' || *s > '9')
-		{
-			//Con_Printf ("Bad filter address: %s\n", s);
+		if (slash) {
+			const char *bits = slash + 1;
+
+			if (!*bits || strspn(bits, "0123456789") != strlen(bits)) {
+				return false;
+			}
+			prefix = strtoul(bits, NULL, 10);
+		}
+		// A copied link-local host address may carry a zone. Filters match on every link.
+		if (zone) {
+			const char *zone_id = zone + 1;
+
+			if (prefix != 128 || zone_id >= end ||
+			    zone_id + strcspn(zone_id, "%:/[] \t\r\n") != end) {
+				return false;
+			}
+			end = zone;
+		}
+		length = (size_t)(end - s);
+		if (length >= sizeof(address) || prefix > 128) {
 			return false;
 		}
-
-		j = 0;
-		while (*s >= '0' && *s <= '9')
-		{
-			num[j++] = *s++;
+		memcpy(address, s, length);
+		address[length] = 0;
+		if (inet_pton(AF_INET6, address, &ip) != 1 || IN6_IS_ADDR_V4MAPPED(&ip) ||
+		    (zone && !IN6_IS_ADDR_LINKLOCAL(&ip))) {
+			return false;
 		}
-		num[j] = 0;
-		b[i] = Q_atoi(num);
-		if (b[i] != 0)
-			m[i] = 255;
+		f->address.type = NA_IPV6;
+		f->prefix = (unsigned int)prefix;
+		for (i = 0; i < sizeof(f->mask); i++) {
+			int bits = bound(0, (int)prefix - (int)i * 8, 8);
 
-		if (!*s)
-			break;
-		s++;
+			f->mask[i] = (byte)(0xffu << (8 - bits));
+			f->address.ip6[i] = ip.s6_addr[i] & f->mask[i];
+		}
+		return true;
 	}
 
-	f->mask = *(unsigned *)m;
-	f->compare = *(unsigned *)b;
+	f->address.type = NA_IP;
+	for (i = 0; i < sizeof(f->address.ip); i++) {
+		char *end;
+		unsigned long octet;
 
+		if (*s < '0' || *s > '9') {
+			return false;
+		}
+		octet = strtoul(s, &end, 10);
+		if (octet > 255) {
+			return false;
+		}
+		f->address.ip[i] = (byte)octet;
+		f->mask[i] = octet ? 0xff : 0; // Preserve legacy IPv4 wildcards.
+		if (!*end) {
+			return true;
+		}
+		if (*end != '.') {
+			return false;
+		}
+		s = end + 1;
+	}
+	return false;
+}
+
+static qbool SV_SameIPFilter(const ipfilter_t *a, const ipfilter_t *b)
+{
+	return NET_CompareBaseAdr(a->address, b->address) && !memcmp(a->mask, b->mask, sizeof(a->mask));
+}
+
+static qbool SV_FilterMatches(const ipfilter_t *filter, const netadr_t *address)
+{
+	const qbool ipv6 = address->type == NA_IPV6;
+	const byte *ip = ipv6 ? address->ip6 : address->ip;
+	const byte *network = ipv6 ? filter->address.ip6 : filter->address.ip;
+	size_t length = ipv6 ? sizeof(address->ip6) : sizeof(address->ip);
+	size_t i;
+
+	if (filter->address.type != address->type) {
+		return false;
+	}
+	for (i = 0; i < length; i++) {
+		if ((ip[i] & filter->mask[i]) != network[i]) {
+			return false;
+		}
+	}
 	return true;
+}
+
+static const char *SV_FilterString(const ipfilter_t *filter)
+{
+	const char *ip = NET_BaseAdrToString(filter->address);
+
+	if (filter->address.type == NA_IPV6 && filter->prefix != 128) {
+		static char network[INET6_ADDRSTRLEN + sizeof("/128")];
+
+		snprintf(network, sizeof(network), "%s/%u", ip, filter->prefix);
+		return network;
+	}
+	return ip;
+}
+
+static qbool SV_FilterMatchesAll(const ipfilter_t *filter)
+{
+	const byte any[4] = {0};
+
+	if (filter->address.type == NA_IPV6) {
+		return filter->prefix == 0;
+	}
+	return filter->address.type == NA_IP && !memcmp(filter->address.ip, any, sizeof(any));
 }
 
 /*
@@ -2139,7 +2210,8 @@ static void SV_AddIPVIP_f (void)
 	int		i, l;
 	ipfilter_t f;
 
-	if (!StringToFilter (Cmd_Argv(1), &f))
+	// Preserve legacy IPv4 VIP wildcards.
+	if (!StringToFilter (Cmd_Argv(1), &f) || (f.address.type == NA_IPV6 && SV_FilterMatchesAll(&f)))
 	{
 		Con_Printf ("Bad filter address: %s\n", Cmd_Argv(1));
 		return;
@@ -2150,8 +2222,7 @@ static void SV_AddIPVIP_f (void)
 	if (l < 1) l = 1;
 
 	for (i=0 ; i<numipvips ; i++)
-		if (ipvip[i].compare == 0xffffffff || (ipvip[i].mask == f.mask
-		                                       && ipvip[i].compare == f.compare))
+		if (SV_SameIPFilter(&ipvip[i], &f))
 			break;		// free spot
 	if (i == numipvips)
 	{
@@ -2183,8 +2254,7 @@ static void SV_RemoveIPVIP_f (void)
 		return;
 	}
 	for (i=0 ; i<numipvips ; i++)
-		if (ipvip[i].mask == f.mask
-		        && ipvip[i].compare == f.compare)
+		if (SV_SameIPFilter(&ipvip[i], &f))
 		{
 			for (j=i+1 ; j<numipvips ; j++)
 				ipvip[j-1] = ipvip[j];
@@ -2203,13 +2273,11 @@ SV_ListIP_f
 static void SV_ListIPVIP_f (void)
 {
 	int		i;
-	byte	b[4];
 
 	Con_Printf ("VIP list:\n");
 	for (i=0 ; i<numipvips ; i++)
 	{
-		*(unsigned *)b = ipvip[i].compare;
-		Con_Printf ("%3i.%3i.%3i.%3i   level %d\n", b[0], b[1], b[2], b[3], ipvip[i].level);
+		Con_Printf("%s   level %d\n", SV_FilterString(&ipvip[i]), ipvip[i].level);
 	}
 }
 
@@ -2222,7 +2290,6 @@ static void SV_WriteIPVIP_f (void)
 {
 	FILE	*f;
 	char	name[MAX_OSPATH];
-	byte	b[4];
 	int		i;
 
 	snprintf (name, MAX_OSPATH, "%s/vip_ip.cfg", fs_gamedir);
@@ -2238,8 +2305,7 @@ static void SV_WriteIPVIP_f (void)
 
 	for (i=0 ; i<numipvips ; i++)
 	{
-		*(unsigned *)b = ipvip[i].compare;
-		fprintf (f, "vip_addip %i.%i.%i.%i %d\n", b[0], b[1], b[2], b[3], ipvip[i].level);
+		fprintf(f, "vip_addip %s %d\n", SV_FilterString(&ipvip[i]), ipvip[i].level);
 	}
 
 	fclose (f);
@@ -2263,7 +2329,7 @@ static void SV_AddIP_f (void)
 	ipfilter_t f;
 	ipfiltertype_t ipft = ipft_ban; // default is ban
 
-	if (!StringToFilter (Cmd_Argv(1), &f) || f.compare == 0)
+	if (!StringToFilter (Cmd_Argv(1), &f) || SV_FilterMatchesAll(&f))
 	{
 		Con_Printf ("Bad filter address: %s\n", Cmd_Argv(1));
 		return;
@@ -2293,8 +2359,7 @@ static void SV_AddIP_f (void)
 	f.type = ipft;
 
 	for (i=0 ; i<numipfilters ; i++)
-		if (ipfilters[i].compare == 0xffffffff || (ipfilters[i].mask == f.mask
-		        && ipfilters[i].compare == f.compare))
+		if (SV_SameIPFilter(&ipfilters[i], &f))
 			break;		// free spot
 	if (i == numipfilters)
 	{
@@ -2326,8 +2391,7 @@ static void SV_RemoveIP_f (void)
 	}
 
 	for (i=0 ; i<numipfilters ; i++)
-		if (ipfilters[i].mask == f.mask
-		        && ipfilters[i].compare == f.compare)
+		if (SV_SameIPFilter(&ipfilters[i], &f))
 		{
 			for (j=i+1 ; j<numipfilters ; j++)
 				ipfilters[j-1] = ipfilters[j];
@@ -2347,13 +2411,11 @@ static void SV_ListIP_f (void)
 {
 	time_t	long_time = time(NULL);
 	int		i;
-	byte	b[4];
 
 	Con_Printf ("Filter list:\n");
 	for (i=0 ; i<numipfilters ; i++)
 	{
-		*(unsigned *)b = ipfilters[i].compare;
-		Con_Printf ("%3i.%3i.%3i.%3i | ", b[0], b[1], b[2], b[3]);
+		Con_Printf("%s | ", SV_FilterString(&ipfilters[i]));
 		switch((int)ipfilters[i].type){
 			case ipft_ban:  Con_Printf (" ban"); break;
 			case ipft_safe: Con_Printf ("safe"); break;
@@ -2374,7 +2436,6 @@ static void SV_WriteIP_f (void)
 {
 	FILE	*f;
 	char	name[MAX_OSPATH], *s;
-	byte	b[4];
 	int		i;
 
 	snprintf (name, MAX_OSPATH, "%s/listip.cfg", fs_gamedir);
@@ -2394,8 +2455,7 @@ static void SV_WriteIP_f (void)
 		if(ipfilters[i].type != ipft_safe)
 			continue;
 
-		*(unsigned *)b = ipfilters[i].compare;
-		fprintf (f, "addip %i.%i.%i.%i safe %.0f\n", b[0], b[1], b[2], b[3], ipfilters[i].time);
+		fprintf(f, "addip %s safe %.0f\n", SV_FilterString(&ipfilters[i]), ipfilters[i].time);
 	}
 
 	for (i=0 ; i<numipfilters ; i++)
@@ -2404,12 +2464,11 @@ static void SV_WriteIP_f (void)
 			continue; // ignore safe, we already save it
 
 		switch((int)ipfilters[i].type){
-			case ipft_ban:  s = " ban"; break;
+			case ipft_ban:  s = "ban"; break;
 			case ipft_safe: s = "safe"; break;
 			default: s = "unkn"; break;
 		}
-		*(unsigned *)b = ipfilters[i].compare;
-		fprintf (f, "addip %i.%i.%i.%i %s %.0f\n", b[0], b[1], b[2], b[3], s, ipfilters[i].time);
+		fprintf(f, "addip %s %s %.0f\n", SV_FilterString(&ipfilters[i]), s, ipfilters[i].time);
 	}
 
 	fclose (f);
@@ -2443,12 +2502,9 @@ SV_FilterPacket
 qbool SV_FilterPacket (void)
 {
 	int		i;
-	unsigned	in;
-
-	in = *(unsigned *)net_from.ip;
 
 	for (i=0 ; i<numipfilters ; i++)
-		if ( ipfilters[i].type == ipft_ban && (in & ipfilters[i].mask) == ipfilters[i].compare )
+		if ( ipfilters[i].type == ipft_ban && SV_FilterMatches(&ipfilters[i], &net_from) )
 			return (int)filterban.value;
 
 	return !(int)filterban.value;
@@ -2462,15 +2518,13 @@ void Do_BanList(ipfiltertype_t ipft)
 {
 	time_t	long_time = time(NULL);
 	int		i;
-	byte	b[4];
 
 	for (i=0 ; i<numipfilters ; i++)
 	{
 		if (ipfilters[i].type != ipft)
 			continue;
 
-		*(unsigned *)b = ipfilters[i].compare;
-		Con_Printf ("%3i|%3i.%3i.%3i.%3i", i, b[0], b[1], b[2], b[3]);
+		Con_Printf("%3i|%s", i, SV_FilterString(&ipfilters[i]));
 		switch((int)ipfilters[i].type){
 			case ipft_ban:  Con_Printf ("| ban"); break;
 			case ipft_safe: Con_Printf ("|safe"); break;
@@ -2524,11 +2578,11 @@ qbool SV_CanAddBan (ipfilter_t *f)
 {
 	int i;
 
-	if (f->compare == 0)
+	if (SV_FilterMatchesAll(f))
 		return false;
 
 	for (i=0 ; i<numipfilters ; i++)
-		if (ipfilters[i].mask == f->mask && ipfilters[i].compare == f->compare && ipfilters[i].type == ipft_safe)
+		if (ipfilters[i].type == ipft_safe && SV_SameIPFilter(&ipfilters[i], f))
 			return false; // can't add filter f because present "safe" filter
 
 	return true;
@@ -2650,7 +2704,7 @@ void SV_Cmd_Ban_f(void)
 
 			SV_BroadcastPrintf (PRINT_HIGH, "%s was banned for %d%s%s\n", cl->name, t, arg2c, reason);
 
-			Cbuf_AddText(va("addip %s ban %s%.0lf\n", s, d ? "+" : "", d));
+			Cbuf_AddText(va("addip %s ban %s%.0lf\n", SV_FilterString(&f), d ? "+" : "", d));
 			Cbuf_AddText("writeip\n");
 			return;
 		}
@@ -2663,7 +2717,6 @@ void SV_Cmd_Banip_f(void)
 {
 	edict_t	*ent;
 	eval_t *val;
-	byte	b[4];
 	double		d;
 	int			c, t;
 	ipfilter_t  f;
@@ -2720,10 +2773,9 @@ void SV_Cmd_Banip_f(void)
 		return;
 	}
 
-	*(unsigned *)b = f.compare;
-	SV_BroadcastPrintf (PRINT_HIGH, "%3i.%3i.%3i.%3i was banned for %d%s\n", b[0], b[1], b[2], b[3], t, arg2c);
+	SV_BroadcastPrintf(PRINT_HIGH, "%s was banned for %d%s\n", SV_FilterString(&f), t, arg2c);
 
-	Cbuf_AddText(va("addip %i.%i.%i.%i ban %s%.0lf\n", b[0], b[1], b[2], b[3], d ? "+" : "", d));
+	Cbuf_AddText(va("addip %s ban %s%.0lf\n", SV_FilterString(&f), d ? "+" : "", d));
 	Cbuf_AddText("writeip\n");
 }
 
@@ -2731,7 +2783,6 @@ void SV_Cmd_Banremove_f(void)
 {
 	edict_t	*ent;
 	eval_t *val;
-	byte	b[4];
 	int		id;
 
 	// set up the edict
@@ -2766,8 +2817,7 @@ void SV_Cmd_Banremove_f(void)
 		return;
 	}
 
-	*(unsigned *)b = ipfilters[id].compare;
-	SV_BroadcastPrintf (PRINT_HIGH, "%3i.%3i.%3i.%3i was unbanned\n", b[0], b[1], b[2], b[3]);
+	SV_BroadcastPrintf(PRINT_HIGH, "%s was unbanned\n", SV_FilterString(&ipfilters[id]));
 
 	SV_RemoveBansIPFilter (id);
 	Cbuf_AddText("writeip\n");
@@ -2783,12 +2833,9 @@ SV_VIPbyIP
 int SV_VIPbyIP (netadr_t adr)
 {
 	int		i;
-	unsigned	in;
-
-	in = *(unsigned *)adr.ip;
 
 	for (i=0 ; i<numipvips ; i++)
-		if ( (in & ipvip[i].mask) == ipvip[i].compare)
+		if ( SV_FilterMatches(&ipvip[i], &adr))
 			return ipvip[i].level;
 
 	return 0;
@@ -2963,34 +3010,25 @@ static void SV_CleanIPList (void)
 	}
 }
 
-static qbool SV_IPCompare (byte *a, byte *b)
+static netadr_t SV_PenaltyAddress(const client_t *cl)
 {
-	int i;
-
-	for (i = 0; i < 1; i++)
-		if (((unsigned int *)a)[i] != ((unsigned int *)b)[i])
-			return false;
-
-	return true;
-}
-
-static void SV_IPCopy (byte *dest, byte *src)
-{
-	int i;
-
-	for (i = 0; i < 1; i++)
-		((unsigned int *)dest)[i] = ((unsigned int *)src)[i];
+	// Keep penalties tied to the peer when an IPv6 realip probe was skipped or failed.
+	if (cl->realip.type == NA_INVALID && cl->netchan.remote_address.type == NA_IPV6) {
+		return cl->netchan.remote_address;
+	}
+	return cl->realip;
 }
 
 void SV_SavePenaltyFilter (client_t *cl, filtertype_t type, double pentime)
 {
 	int i;
+	netadr_t address = SV_PenaltyAddress(cl);
 
 	if (pentime < curtime)   // no point
 		return;
 
 	for (i = 0; i < numpenfilters; i++)
-		if (SV_IPCompare (penfilters[i].ip, cl->realip.ip)	&& penfilters[i].type == type)
+		if (NET_CompareBaseAdr(penfilters[i].address, address) && penfilters[i].type == type)
 		{
 			return;
 		}
@@ -3000,7 +3038,7 @@ void SV_SavePenaltyFilter (client_t *cl, filtertype_t type, double pentime)
 		return;
 	}
 
-	SV_IPCopy (penfilters[numpenfilters].ip, cl->realip.ip);
+	penfilters[numpenfilters].address = address;
 	penfilters[numpenfilters].time = pentime;
 	penfilters[numpenfilters].type = type;
 	numpenfilters++;
@@ -3010,11 +3048,12 @@ double SV_RestorePenaltyFilter (client_t *cl, filtertype_t type)
 {
 	int i;
 	double time1 = 0.0;
+	netadr_t address = SV_PenaltyAddress(cl);
 
 	// search for existing penalty filter of same type
 	for (i = 0; i < numpenfilters; i++)
 	{
-		if (type == penfilters[i].type && SV_IPCompare (cl->realip.ip, penfilters[i].ip))
+		if (type == penfilters[i].type && NET_CompareBaseAdr(address, penfilters[i].address))
 		{
 			time1 = penfilters[i].time;
 			SV_RemoveIPFilter (i);
@@ -3046,7 +3085,10 @@ static qbool SV_StunBindingPacket(void)
 	static const byte magic_cookie[4] = { 0x21, 0x12, 0xA4, 0x42 };
 	byte *data = net_message.data;
 	byte *port = (byte *) &net_from.port; // already network byte order
-	byte response[STUN_HEADER_SIZE + 12];
+	const qbool ipv6 = net_from.type == NA_IPV6;
+	const byte *address = ipv6 ? net_from.ip6 : net_from.ip;
+	const int address_size = ipv6 ? 16 : 4;
+	byte response[STUN_HEADER_SIZE + 8 + 16];
 	int len = net_message.cursize;
 	int pos, attr_len, i;
 
@@ -3054,8 +3096,9 @@ static qbool SV_StunBindingPacket(void)
 		return false;
 	}
 
-	// only a Binding request whose length field matches the datagram
-	if (data[0] != 0x00 || data[1] != 0x01 || ((data[2] << 8) | data[3]) != len - STUN_HEADER_SIZE) {
+	// Only IP Binding requests whose length field matches the datagram.
+	if ((!ipv6 && net_from.type != NA_IP) || data[0] != 0x00 || data[1] != 0x01 ||
+	    ((data[2] << 8) | data[3]) != len - STUN_HEADER_SIZE) {
 		return true;
 	}
 
@@ -3077,20 +3120,21 @@ static qbool SV_StunBindingPacket(void)
 	response[0] = 0x01; // Binding success response
 	response[1] = 0x01;
 	response[2] = 0;
-	response[3] = 12;
+	response[3] = (byte)(8 + address_size);
 	response[20] = 0x00; // XOR-MAPPED-ADDRESS
 	response[21] = 0x20;
 	response[22] = 0;
-	response[23] = 8;
+	response[23] = (byte)(4 + address_size);
 	response[24] = 0;
-	response[25] = 0x01; // IPv4
+	response[25] = ipv6 ? 0x02 : 0x01;
 	response[26] = port[0] ^ magic_cookie[0];
 	response[27] = port[1] ^ magic_cookie[1];
-	for (i = 0; i < 4; i++) {
-		response[28 + i] = net_from.ip[i] ^ magic_cookie[i];
+	// Use the header's cookie for IPv4 and the following transaction ID for the rest of IPv6.
+	for (i = 0; i < address_size; i++) {
+		response[28 + i] = address[i] ^ data[4 + i];
 	}
 
-	NET_SendPacket(NS_SERVER, sizeof(response), response, net_from);
+	NET_SendPacket(NS_SERVER, STUN_HEADER_SIZE + 8 + address_size, response, net_from);
 	return true;
 }
 
@@ -3592,6 +3636,7 @@ void SV_InitLocal (void)
 	Cvar_Register (&sv_getrealip);
 	Cvar_Register (&sv_maxdownloadrate);
 	Cvar_Register (&sv_serverip);
+	Cvar_Register (&sv_serverip6);
 	Cvar_Register (&sv_forcespec_onfull);
 	Cvar_Register (&sv_idlesleep);
 

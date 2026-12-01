@@ -170,7 +170,7 @@ void SV_LoadAccounts(void)
 			Con_Printf("Error reading account data\n");
 			break;
 		}
-		if (StringToFilter(acc->login, &acc->address))
+		if (StringToFilter(acc->login, &acc->address) && acc->address.address.type == NA_IP)
 		{
 			strlcpy(acc->pass, acc->login, MAX_LOGINNAME);
 			acc->use = use_ip;
@@ -208,7 +208,7 @@ void SV_LoadAccounts(void)
 
 		for (i = 0, acc = accounts; i < num_accounts; i++, acc++)
 			if ((acc->use == use_log && !strncmp(acc->login, cl->login, CLIENT_LOGIN_LEN))
-				|| (acc->use == use_ip && !strcmp(acc->login, va("%d.%d.%d.%d", cl->realip.ip[0], cl->realip.ip[1], cl->realip.ip[2], cl->realip.ip[3]))))
+				|| (acc->use == use_ip && cl->realip.type != NA_IPV6 && !strcmp(acc->login, NET_BaseAdrToString(cl->realip))))
 				break;
 
 		if (i < num_accounts && acc->state == a_ok)
@@ -257,7 +257,7 @@ void SV_CreateAccount_f(void)
 		return;
 	}
 
-	if (StringToFilter(Cmd_Argv(1), &adr))
+	if (StringToFilter(Cmd_Argv(1), &adr) && adr.address.type == NA_IP)
 	{
 		use = use_ip;
 		if (Cmd_Argc() < 3)
@@ -605,8 +605,8 @@ qbool SV_Login(client_t* cl)
 	}
 
 	// check for account for ip
-	ip = va("%d.%d.%d.%d", cl->realip.ip[0], cl->realip.ip[1], cl->realip.ip[2], cl->realip.ip[3]);
-	if ((cl->logged = checklogin(ip, ip, use_ip)) > 0)
+	ip = NET_BaseAdrToString(cl->realip);
+	if (cl->realip.type != NA_IPV6 && (cl->logged = checklogin(ip, ip, use_ip)) > 0)
 	{
 		strlcpy(cl->login, accounts[cl->logged - 1].pass, CLIENT_LOGIN_LEN);
 		return true;

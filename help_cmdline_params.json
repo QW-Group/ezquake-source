@@ -92,7 +92,10 @@
     "description": "Sets the vertical resolution in pixels (`-height <pixels>`). Applies to `vid_height` (fullscreen) or `vid_win_height` (windowed, when `-window` is present). Should be paired with `-width`."
   },
   "-ip": {
-    "description": "Binds all network sockets to the specified local IP address rather than all interfaces (`-ip <address>`). Affects both UDP and TCP listen sockets (client and server). Default is `INADDR_ANY`."
+    "description": "Binds IPv4 sockets to the given interface (`-ip <address>`). For game UDP, specifying this option also disables the wildcard IPv6 listener unless `-ip6` is set."
+  },
+  "-ip6": {
+    "description": "Binds the IPv6 game UDP socket to the given address (`-ip6 <address>`). Use `-ip6 ::` to listen on all local IPv6 addresses, including when `-ip` is set. An explicit `-ip6` requires a working IPv6 socket. With neither bind flag, game UDP falls back to IPv4 if the IPv6 socket cannot be opened."
   },
   "-maxtmu2": {
     "description": "Caps the number of active texture units to 2 even if the hardware reports more. Use on older hardware where multitexturing with more than 2 TMUs causes rendering problems."

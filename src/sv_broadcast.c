@@ -266,7 +266,7 @@ static void SV_BroadcastQueryMaster(socket_t sock, netadr_t *naddr, netadr_t *se
 	const size_t header_size = sizeof(header);
 	const int addr_size = 6;
 	struct sockaddr_storage addr;
-	netadr_t new_addr;
+	netadr_t new_addr = {.type = NA_IP};
 	qbool exists = false;
 	char buf[1024*64] = {0};
 	char master[32];
@@ -358,8 +358,7 @@ static void SV_BroadcastQueryMaster(socket_t sock, netadr_t *naddr, netadr_t *se
 			continue;
 		}
 
-		memcpy(servers[*server_count].ip, &new_addr.ip, 4);
-		servers[*server_count].port = new_addr.port;
+		servers[*server_count] = new_addr;
 		(*server_count)++;
 	}
 }
@@ -542,7 +541,7 @@ void SVC_Broadcast(void)
 	char port[512];
 	int i = 0;
 
-	if (!sv_broadcast_enabled.value || Cmd_Argc() < 1)
+	if (net_from.type != NA_IP || !sv_broadcast_enabled.value || Cmd_Argc() < 1)
 	{
 		return;
 	}
