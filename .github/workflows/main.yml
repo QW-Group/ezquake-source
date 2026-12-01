@@ -69,22 +69,6 @@ jobs:
             artifact: ezquakesv.exe
             container: null
           - product: ezquakesv
-            platform: macOS-arm64
-            os: macos-latest
-            configurePreset: macos-arm64
-            buildPreset: macos-arm64-release
-            artifact: ezquakesv.tar
-            packages: *macos-packages
-            container: null
-          - product: ezquakesv
-            platform: macOS-x64
-            os: macos-latest
-            configurePreset: macos-x64
-            buildPreset: macos-x64-release
-            artifact: ezquakesv.tar
-            packages: *macos-packages
-            container: null
-          - product: ezquakesv
             platform: linux-x86_64
             os: ubuntu-latest
             configurePreset: dynamic
@@ -355,8 +339,8 @@ jobs:
             done;
           )
 
-          # Compress the POSIX build tarballs with their executable modes intact.
-          for platform in linux-x86_64 linux-arm64 linux-armhf linux-i686 macOS-arm64 macOS-x64; do
+          # Compress the Linux build tarballs with their executable modes intact.
+          for platform in linux-x86_64 linux-arm64 linux-armhf linux-i686; do
             target="ezquakesv-${platform}"
             gzip -9nc "server-artifacts/${target}/ezquakesv.tar" > "${dist_dir}/${target}.tar.gz"
           done
