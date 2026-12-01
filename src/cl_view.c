@@ -249,7 +249,8 @@ cshift_t	cshift_lava = { {255,80,0}, 150 };
 
 cvar_t		gl_cshiftpercent = {"gl_cshiftpercent", "100"};
 float		v_blend[4];		// rgba 0.0 - 1.0
-cvar_t		v_gamma = {"gl_gamma", "1.0"};
+static void V_GammaChanged(cvar_t *var, char *value, qbool *cancel);
+cvar_t		v_gamma = {"gl_gamma", "1.0", 0, V_GammaChanged};
 cvar_t		v_contrast = {"gl_contrast", "1.0"};
 
 void V_ParseDamage (void)
@@ -316,6 +317,22 @@ void V_ParseDamage (void)
 // disconnect -->
 qbool flashed = false; // it should be used for f_flashout tirgger
 extern cvar_t v_gamma, v_contrast;
+static qbool tf_flash_changing_gamma;
+
+static void V_GammaChanged(cvar_t *var, char *value, qbool *cancel)
+{
+	extern cvar_t vid_software_palette;
+	const char *palette;
+
+	if (!host_everything_loaded || tf_flash_changing_gamma) {
+		return;
+	}
+
+	palette = vid_software_palette.latchedString ? vid_software_palette.latchedString : vid_software_palette.string;
+	if (Q_atoi(palette) == 0) {
+		Com_Printf("%s has no effect unless %s is 1 (hardware gamma is no longer supported).\n", var->name, vid_software_palette.name);
+	}
+}
 
 void V_TF_FlashSettings(qbool flashed)
 {
@@ -335,7 +352,9 @@ void V_TF_FlashSettings(qbool flashed)
 		old_contrast = v_contrast.value;
 
 		// set MTFL flash settings	
+		tf_flash_changing_gamma = true;
 		Cvar_SetValue(&v_gamma, MTFL_FLASH_GAMMA);
+		tf_flash_changing_gamma = false;
 		Cvar_SetValue(&v_contrast, MTFL_FLASH_CONTRAST);
 
 		// made gamma&contrast read only
@@ -344,7 +363,9 @@ void V_TF_FlashSettings(qbool flashed)
 	}
 	else {
 		// restore old settings
+		tf_flash_changing_gamma = true;
 		Cvar_SetValue(&v_gamma, old_gamma);
+		tf_flash_changing_gamma = false;
 		Cvar_SetValue(&v_contrast, old_contrast);
 	}
 }
