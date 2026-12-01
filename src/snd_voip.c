@@ -70,6 +70,7 @@ static cvar_t cl_voip_showmeter_x = { "cl_voip_showmeter_x", "0" };             
 static cvar_t cl_voip_showmeter_y = { "cl_voip_showmeter_y", "0" };                    // vertical coordinate
 static cvar_t cl_voip_codec = { "cl_voip_codec", "1", CVAR_NOTFROMSERVER };            // 0: speex, 1: opus
 static cvar_t cl_voip_bitrate = { "cl_voip_bitrate", "24000", CVAR_NOTFROMSERVER };    // Opus bits per second
+static cvar_t cl_voip_test = { "cl_voip_test", "0", CVAR_NOTFROMSERVER };              // Hear your own voice locally
 
 static float voicevolumemod = 1; // voice volume modifier.
 
@@ -507,6 +508,9 @@ void S_Voip_Parse (void)
 
 	sender &= MAX_CLIENTS - 1;
 
+	if (cl_voip_test.integer && sender == cl.playernum) {
+		return;	/*heard locally already*/
+	}
 	S_Voip_Decode (sender, codec, gen, seq, data, bytes);
 }
 
@@ -541,9 +545,10 @@ static void S_Voip_UpdateOpusBitrate(void)
 	}
 }
 
-// The packets S_Voip_Transmit kept, a message each with the codec in the generation byte
+// The packets S_Voip_Transmit kept, a message each with the codec in the generation byte (buf NULL: none),
+// and played back here too under cl_voip_test
 static void S_Voip_SendOpus(unsigned char clc, sizebuf_t *buf, unsigned char seq,
-	const unsigned char *packets, unsigned int bytes)
+	unsigned char *packets, unsigned int bytes)
 {
 	unsigned int pos, len;
 
@@ -552,8 +557,15 @@ static void S_Voip_SendOpus(unsigned char clc, sizebuf_t *buf, unsigned char seq
 		if (!len) {
 			continue;
 		}
-		if (buf->maxsize - buf->cursize < (int)len + 5) {
-			return;
+		if (cl_voip_test.integer) {
+			S_Voip_Decode(cl.playernum & (MAX_CLIENTS - 1), VOIP_OPUS, voice.generation & 0x0f, seq,
+				packets + pos + 2, len);
+		}
+		if (buf && buf->maxsize - buf->cursize < (int)len + 5) {
+			buf = NULL; // full: the rest isn't sent
+		}
+		if (!buf) {
+			continue;
 		}
 		MSG_WriteByte(buf, clc);
 		MSG_WriteByte(buf, (VOIP_OPUS << 4) | (voice.generation & 0x0f));
@@ -576,10 +588,12 @@ void S_Voip_Transmit (unsigned char clc, sizebuf_t *buf)
 	unsigned int minroom;//in bytes, left in outbuf for another frame
 	float level, f;
 	float micamp = cl_voip_micamp.value;
-	qbool voipsendenable = (cl_voip_play.integer && (cls.fteprotocolextensions2 & FTE_PEXT2_VOICECHAT));
+	qbool canwrite = buf && cl_voip_play.integer && (cls.fteprotocolextensions2 & FTE_PEXT2_VOICECHAT);
+	qbool voipsendenable = canwrite || cl_voip_test.integer;
 
 	if (!voipsendenable) {
-		S_Capture_Shutdown();
+		if (voice.inited)	/*called every frame while disconnected: nothing to free most of the time*/
+			S_Capture_Shutdown();
 		return;
 	}
 
@@ -704,10 +718,14 @@ void S_Voip_Transmit (unsigned char clc, sizebuf_t *buf)
 	}
 
 	if (voice.enccodec == VOIP_OPUS) {
-		S_Voip_SendOpus (clc, buf, initseq, outbuf, outpos);
+		S_Voip_SendOpus (clc, canwrite ? buf : NULL, initseq, outbuf, outpos);
 		outpos = 0;	/*sent as packets of their own*/
 	}
-	if (outpos && buf->maxsize - buf->cursize >= outpos + 4) {
+	if (outpos && cl_voip_test.integer) {
+		S_Voip_Decode (cl.playernum & (MAX_CLIENTS - 1), VOIP_SPEEX_OLD, voice.generation & 0x0f, initseq,
+			outbuf, outpos);
+	}
+	if (outpos && canwrite && buf->maxsize - buf->cursize >= outpos + 4) {
 		MSG_WriteByte (buf, clc);
 		MSG_WriteByte (buf, (voice.generation & 0x0f)); /*gonna leave that nibble clear here... in this version, the client will ignore packets with those bits set. can use them for codec or something*/
 		MSG_WriteByte (buf, initseq);
@@ -788,6 +806,7 @@ void S_Voip_RegisterCvars (void)
 	Cvar_Register (&cl_voip_showmeter_y);
 	Cvar_Register (&cl_voip_codec);
 	Cvar_Register (&cl_voip_bitrate);
+	Cvar_Register (&cl_voip_test);
 
 	Cmd_AddCommand ("+voip", S_Voip_Enable_f);
 	Cmd_AddCommand ("-voip", S_Voip_Disable_f);
