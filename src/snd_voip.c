@@ -29,6 +29,20 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <speex/speex.h>
 #include <speex/speex_preprocess.h>
+#include <opus.h>
+
+// Codec ids as FTE numbers them, in bits 4-6 of the generation byte
+#define VOIP_SPEEX_OLD 0
+#define VOIP_OPUS 2
+
+#define VOIP_OPUS_RATE 48000
+#define VOIP_OPUS_FRAME 960 // 20 ms, what we send
+#define VOIP_OPUS_MAX_FRAME 5760 // 120 ms, the longest an Opus packet decodes to
+#define VOIP_OPUS_SEQ_STEP (VOIP_OPUS_RATE / 400) // FTE counts the sequence in 2.5 ms steps
+#define VOIP_OPUS_MAX_CONCEAL 24 // lost steps (60 ms) covered by concealment
+#define VOIP_OPUS_MIN_BITRATE 6000
+#define VOIP_OPUS_MAX_BITRATE 64000
+#define VOIP_OPUS_MAX_PACKET (VOIP_OPUS_MAX_BITRATE / 400) // bytes in a 20 ms frame at the highest bitrate
 
 // FTEQW type and naming compatibility
 // it's not really necessary, simple find & replace would do the job too
@@ -53,6 +67,8 @@ static cvar_t cl_voip_demorecord = { "cl_voip_demorecord", "1" };               
 static cvar_t cl_voip_showmeter = { "cl_voip_showmeter", "1" };                        // Show speech volume above the hud.  0 = hide, 1=when transmitting, 2=even when voice-activation not triggered
 static cvar_t cl_voip_showmeter_x = { "cl_voip_showmeter_x", "0" };                    // horizontal coordinate
 static cvar_t cl_voip_showmeter_y = { "cl_voip_showmeter_y", "0" };                    // vertical coordinate
+static cvar_t cl_voip_codec = { "cl_voip_codec", "1", CVAR_NOTFROMSERVER };            // 0: speex, 1: opus
+static cvar_t cl_voip_bitrate = { "cl_voip_bitrate", "24000", CVAR_NOTFROMSERVER };    // Opus bits per second
 
 static float voicevolumemod = 1; // voice volume modifier.
 
@@ -75,11 +91,21 @@ static struct
 		void *decoder[MAX_CLIENTS];
 	} speex;
 
+	struct {
+		OpusEncoder *encoder;
+		int bitrate;	/*bitrate the encoder was last set to*/
+		OpusDecoder *decoder[MAX_CLIENTS];	/*created when that player first sends opus*/
+	} opus;
+
 	unsigned char decseq[MAX_CLIENTS];	/*sender's sequence, to detect+cover minor packetloss*/
 	unsigned char decgen[MAX_CLIENTS];	/*last generation. if it changes, we flush the decoder to reset packet loss*/
 	float decamp[MAX_CLIENTS];	/*amplify them by this*/
+	unsigned char deccodec[MAX_CLIENTS];	/*codec of the last packet. if it changes, the decoder starts over too*/
 	float lastspoke[MAX_CLIENTS];	/*time when they're no longer considered talking. if future, they're talking*/
 
+	int enccodec;	/*codec we capture and send with*/
+	unsigned int encsamplerate;
+	unsigned int encframesize;
 	SpeexPreprocessState *preproc;	/*denoises and levels the capture, at the codec's rate and frame size*/
 
 	unsigned char capturebuf[32768]; /*pending data*/
@@ -138,6 +164,28 @@ static void S_Voip_ShutdownSpeex (void)
 	}
 }
 
+static qbool S_Voip_InitOpus (void)
+{
+	voice.opus.encoder = opus_encoder_create (VOIP_OPUS_RATE, 1, OPUS_APPLICATION_VOIP, NULL);
+	if (!voice.opus.encoder) {
+		Com_Printf ("voip: couldn't create the Opus encoder\n");
+		return false;
+	}
+	return true;
+}
+
+static void S_Voip_ShutdownOpus (void)
+{
+	int i;
+
+	if (voice.opus.encoder)
+		opus_encoder_destroy (voice.opus.encoder);
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		if (voice.opus.decoder[i])
+			opus_decoder_destroy (voice.opus.decoder[i]);
+	}
+}
+
 // Sets up the codecs the first time voice is used; false if they couldn't be
 static qbool S_Voip_Init (void)
 {
@@ -149,8 +197,26 @@ static qbool S_Voip_Init (void)
 
 	for (i = 0; i < MAX_CLIENTS; i++)
 		voice.decamp[i] = 1;
-	voice.loaded = S_Voip_InitSpeex ();
+	voice.loaded = S_Voip_InitSpeex () && S_Voip_InitOpus ();
 	return voice.loaded;
+}
+
+// The codec to send with, as its id on the wire
+static int S_Voip_Codec(void)
+{
+	return cl_voip_codec.integer == 1 ? VOIP_OPUS : VOIP_SPEEX_OLD;
+}
+
+static void S_Voip_Amplify(short *pcm, unsigned int samples, float amp)
+{
+	unsigned int i;
+
+	if (amp == 1) {
+		return;
+	}
+	for (i = 0; i < samples; i++) {
+		pcm[i] = bound(-32768, pcm[i] * amp, 32767);
+	}
 }
 
 static int S_CaptureDriverInit (int sampleRate)
@@ -251,13 +317,17 @@ static void S_Voip_OpenCapture (void)
 {
 	int on = 1;
 
-	voice.preproc = speex_preprocess_state_init (voice.speex.framesize, voice.speex.samplerate);
+	voice.enccodec = S_Voip_Codec ();
+	voice.encsamplerate = voice.enccodec == VOIP_OPUS ? VOIP_OPUS_RATE : voice.speex.samplerate;
+	voice.encframesize = voice.enccodec == VOIP_OPUS ? VOIP_OPUS_FRAME : voice.speex.framesize;
+
+	voice.preproc = speex_preprocess_state_init (voice.encframesize, voice.encsamplerate);
 	if (!voice.preproc)
 		return;
 	speex_preprocess_ctl (voice.preproc, SPEEX_PREPROCESS_SET_DENOISE, &on);
 	speex_preprocess_ctl (voice.preproc, SPEEX_PREPROCESS_SET_AGC, &on);
 
-	voice.driverctx = (void*)(intptr_t)S_CaptureDriverInit (voice.speex.samplerate);
+	voice.driverctx = (void*)(intptr_t)S_CaptureDriverInit (voice.encsamplerate);
 	if (!voice.driverctx) {
 		speex_preprocess_state_destroy (voice.preproc);
 		voice.preproc = NULL;
@@ -290,16 +360,16 @@ static void S_Voip_DecodeSpeex(unsigned int sender, unsigned char gen, unsigned 
 	unsigned char *start;
 	short decodebuf[1024];
 	unsigned int decodesamps, len, newseq, drops;
-	unsigned int i;
 
 	decodesamps = 0;
 	newseq = 0;
 	drops = 0;
 	start = data;
 
-	if (voice.decgen[sender] != gen) {
+	if (voice.decgen[sender] != gen || voice.deccodec[sender] != VOIP_SPEEX_OLD) {
 		speex_bits_reset (&voice.speex.decbits[sender]);
 		voice.decgen[sender] = gen;
+		voice.deccodec[sender] = VOIP_SPEEX_OLD;
 		voice.decseq[sender] = seq;
 	}
 
@@ -323,10 +393,7 @@ static void S_Voip_DecodeSpeex(unsigned int sender, unsigned char gen, unsigned 
 			speex_decode_int (voice.speex.decoder[sender], &voice.speex.decbits[sender], decodebuf + decodesamps);
 			newseq++;
 		}
-		if (amp != 1) {
-			for (i = decodesamps; i < decodesamps + voice.speex.framesize; i++)
-				decodebuf[i] *= amp;
-		}
+		S_Voip_Amplify (decodebuf + decodesamps, voice.speex.framesize, amp);
 		decodesamps += voice.speex.framesize;
 	}
 	voice.decseq[sender] += newseq;
@@ -339,6 +406,71 @@ static void S_Voip_DecodeSpeex(unsigned int sender, unsigned char gen, unsigned 
 	}
 }
 
+// One Opus packet, as FTE sends them: seq counts 2.5 ms steps, a gap is covered by concealment
+static void S_Voip_DecodeOpus(unsigned int sender, unsigned char gen, unsigned char seq,
+	const unsigned char *data, int bytes, float amp)
+{
+	short pcm[VOIP_OPUS_MAX_FRAME];
+	unsigned char missing;
+	int samples;
+
+	if (bytes <= 0) {
+		return;
+	}
+	if (!voice.opus.decoder[sender] && !(voice.opus.decoder[sender] = opus_decoder_create(VOIP_OPUS_RATE, 1, NULL))) {
+		return;
+	}
+
+	if (voice.decgen[sender] != gen || voice.deccodec[sender] != VOIP_OPUS) {
+		opus_decoder_ctl(voice.opus.decoder[sender], OPUS_RESET_STATE);
+		voice.decgen[sender] = gen;
+		voice.deccodec[sender] = VOIP_OPUS;
+		voice.decseq[sender] = seq;
+	}
+
+	missing = seq - voice.decseq[sender];
+	if (missing > 256 - VOIP_OPUS_MAX_CONCEAL) { // just behind what was played: late
+		return;
+	}
+	if (missing > 0 && missing <= VOIP_OPUS_MAX_CONCEAL) {
+		samples = opus_decode(voice.opus.decoder[sender], NULL, 0, pcm, missing * VOIP_OPUS_SEQ_STEP, 0);
+		if (samples > 0) {
+			S_Voip_Amplify(pcm, samples, amp);
+			S_RawAudio(sender, (byte *)pcm, VOIP_OPUS_RATE, samples, 1, 2);
+		}
+		Con_DPrintf("%.1f ms of voice lost\n", missing * 2.5f);
+	}
+	// a longer gap isn't covered: play on from here
+
+	samples = opus_decode(voice.opus.decoder[sender], data, bytes, pcm, VOIP_OPUS_MAX_FRAME, 0);
+	if (samples <= 0) {
+		return;
+	}
+	S_Voip_Amplify(pcm, samples, amp);
+	S_RawAudio(sender, (byte *)pcm, VOIP_OPUS_RATE, samples, 1, 2);
+	voice.decseq[sender] = seq + samples / VOIP_OPUS_SEQ_STEP;
+}
+
+// A voice packet from sender played back, whichever codec it is in
+static void S_Voip_Decode(unsigned int sender, unsigned char codec, unsigned char gen, unsigned char seq,
+	unsigned char *data, int bytes)
+{
+	float amp = voice.decamp[sender];
+
+	if (codec != VOIP_SPEEX_OLD && codec != VOIP_OPUS) {
+		Com_DPrintf("skip voip codec %d\n", codec);
+		return;
+	}
+
+	voice.lastspoke[sender] = cls.realtime + 0.5;
+	if (codec == VOIP_OPUS) {
+		S_Voip_DecodeOpus(sender, gen, seq, data, bytes, amp);
+	}
+	else {
+		S_Voip_DecodeSpeex(sender, gen, seq, data, bytes, amp);
+	}
+}
+
 // Called when data is received from server
 // TODO: store the voip data and then process in the main S_Update() call
 void S_Voip_Parse (void)
@@ -346,14 +478,16 @@ void S_Voip_Parse (void)
 	unsigned int sender;
 	int bytes;
 	unsigned char data[1024];
-	unsigned char seq, gen;
+	unsigned char seq, gen, codec;
 
 	sender = MSG_ReadByte ();
 	gen = MSG_ReadByte ();
+	codec = gen >> 4;
+	gen &= 0x0f;
 	seq = MSG_ReadByte ();
 	bytes = MSG_ReadShort ();
 
-	if (bytes > sizeof (data) || !cl_voip_play.integer || !S_Voip_Init () || (gen & 0xf0)) {
+	if (bytes > sizeof (data) || !cl_voip_play.integer || !S_Voip_Init ()) {
 		Com_DPrintf ("skip data: %d\n", bytes);
 		MSG_ReadSkip (bytes);
 		return;
@@ -362,8 +496,7 @@ void S_Voip_Parse (void)
 
 	sender &= MAX_CLIENTS - 1;
 
-	voice.lastspoke[sender] = cls.realtime + 0.5;
-	S_Voip_DecodeSpeex (sender, gen, seq, data, bytes, voice.decamp[sender]);
+	S_Voip_Decode (sender, codec, gen, seq, data, bytes);
 }
 
 // One Speex frame of the capture into out, behind a length byte; returns the bytes used
@@ -373,6 +506,50 @@ static unsigned int S_Voip_EncodeSpeex(short *pcm, unsigned char *out, unsigned 
 	speex_encode_int (voice.speex.encoder, pcm, &voice.speex.encbits);
 	out[0] = speex_bits_write (&voice.speex.encbits, (char *)out + 1, outsize - 1);
 	return 1 + out[0];
+}
+
+// One Opus frame of the capture into out, behind a two-byte length (0: it failed); returns the bytes used
+static unsigned int S_Voip_EncodeOpus(const short *pcm, unsigned char *out, unsigned int outsize)
+{
+	int len = opus_encode(voice.opus.encoder, pcm, VOIP_OPUS_FRAME, out + 2, outsize - 2);
+
+	len = max(len, 0);
+	out[0] = len & 0xff;
+	out[1] = len >> 8;
+	return 2 + len;
+}
+
+// cl_voip_bitrate given to the Opus encoder when it changed
+static void S_Voip_UpdateOpusBitrate(void)
+{
+	int bitrate = bound(VOIP_OPUS_MIN_BITRATE, cl_voip_bitrate.integer, VOIP_OPUS_MAX_BITRATE);
+
+	if (voice.opus.bitrate != bitrate) {
+		voice.opus.bitrate = bitrate;
+		opus_encoder_ctl(voice.opus.encoder, OPUS_SET_BITRATE(bitrate));
+	}
+}
+
+// The packets S_Voip_Transmit kept, a message each with the codec in the generation byte
+static void S_Voip_SendOpus(unsigned char clc, sizebuf_t *buf, unsigned char seq,
+	const unsigned char *packets, unsigned int bytes)
+{
+	unsigned int pos, len;
+
+	for (pos = 0; pos + 2 <= bytes; pos += 2 + len, seq += VOIP_OPUS_FRAME / VOIP_OPUS_SEQ_STEP) {
+		len = packets[pos] | (packets[pos + 1] << 8);
+		if (!len) {
+			continue;
+		}
+		if (buf->maxsize - buf->cursize < (int)len + 5) {
+			return;
+		}
+		MSG_WriteByte(buf, clc);
+		MSG_WriteByte(buf, (VOIP_OPUS << 4) | (voice.generation & 0x0f));
+		MSG_WriteByte(buf, seq);
+		MSG_WriteShort(buf, len);
+		SZ_Write(buf, packets + pos + 2, len);
+	}
 }
 
 // Called just prior to sending command to server
@@ -385,6 +562,7 @@ void S_Voip_Transmit (unsigned char clc, sizebuf_t *buf)
 	unsigned char initseq;//in frames
 	unsigned int i;
 	unsigned int samps;
+	unsigned int minroom;//in bytes, left in outbuf for another frame
 	float level, f;
 	float micamp = cl_voip_micamp.value;
 	qbool voipsendenable = (cl_voip_play.integer && (cls.fteprotocolextensions2 & FTE_PEXT2_VOICECHAT));
@@ -395,6 +573,14 @@ void S_Voip_Transmit (unsigned char clc, sizebuf_t *buf)
 	}
 
 	voipsendenable = cl_voip_send.integer > 0;
+
+	if (voice.driverctx && voice.enccodec != S_Voip_Codec ()) {
+		/*the codec changed: capture again at its rate*/
+		S_Voip_CloseCapture ();
+		voice.capturepos = 0;
+		voice.wantsend = false;
+		voicevolumemod = 1;
+	}
 
 	if (!voice.driverctx) {
 		voice.voiplevel = -1;
@@ -427,6 +613,7 @@ void S_Voip_Transmit (unsigned char clc, sizebuf_t *buf)
 			voice.generation++;
 			voice.encsequence = 0;
 			speex_bits_reset (&voice.speex.encbits);
+			opus_encoder_ctl (voice.opus.encoder, OPUS_RESET_STATE);
 		}
 		else {
 			voice.capturepos += S_CaptureDriverUpdate (voice.driverctx, (unsigned char*)voice.capturebuf + voice.capturepos, 1, sizeof (voice.capturebuf) - voice.capturepos);
@@ -436,32 +623,45 @@ void S_Voip_Transmit (unsigned char clc, sizebuf_t *buf)
 		voicevolumemod = cl_voip_capturingvol.value;
 	}
 
-	voice.capturepos += S_CaptureDriverUpdate (voice.driverctx, (unsigned char*)voice.capturebuf + voice.capturepos, voice.speex.framesize * 2, sizeof (voice.capturebuf) - voice.capturepos);
-	if (!voice.wantsend && voice.capturepos < voice.speex.framesize * 2) {
+	voice.capturepos += S_CaptureDriverUpdate (voice.driverctx, (unsigned char*)voice.capturebuf + voice.capturepos, voice.encframesize * 2, sizeof (voice.capturebuf) - voice.capturepos);
+	if (!voice.wantsend && voice.capturepos < voice.encframesize * 2) {
 		voice.voiplevel = -1;
 		voice.capturepos = 0;
 		voicevolumemod = 1;
 		return;
 	}
 
+	minroom = 64;
+	if (voice.enccodec == VOIP_OPUS) {
+		S_Voip_UpdateOpusBitrate ();
+		minroom = 2 + VOIP_OPUS_MAX_PACKET;
+	}
+
 	initseq = voice.encsequence;
 	level = 0;
 	samps = 0;
-	for (encpos = 0, outpos = 0; voice.capturepos - encpos >= voice.speex.framesize * 2 && sizeof (outbuf) - outpos > 64; voice.encsequence++) {
+	for (encpos = 0, outpos = 0; voice.capturepos - encpos >= voice.encframesize * 2 && sizeof (outbuf) - outpos > minroom; encpos += voice.encframesize * 2) {
 		start = (short*)(voice.capturebuf + encpos);
 
 		speex_preprocess_run (voice.preproc, start);
 
-		for (i = 0; i < voice.speex.framesize; i++) {
+		for (i = 0; i < voice.encframesize; i++) {
 			f = start[i] * micamp;
-			start[i] = f;
+			start[i] = bound (-32768, f, 32767);
 			f = (float)abs(start[i]);
 			level += f*f;
 		}
-		samps += voice.speex.framesize;
+		samps += voice.encframesize;
 
-		outpos += S_Voip_EncodeSpeex (start, outbuf + outpos, sizeof (outbuf) - outpos);
-		encpos += voice.speex.framesize * 2;
+		if (voice.enccodec == VOIP_OPUS) {
+			/*one packet a message, as FTE sends them: kept here and sent by S_Voip_SendOpus*/
+			outpos += S_Voip_EncodeOpus (start, outbuf + outpos, sizeof (outbuf) - outpos);
+			voice.encsequence += VOIP_OPUS_FRAME / VOIP_OPUS_SEQ_STEP;
+		}
+		else {
+			outpos += S_Voip_EncodeSpeex (start, outbuf + outpos, sizeof (outbuf) - outpos);
+			voice.encsequence++;
+		}
 	}
 
 	if (samps) {
@@ -481,17 +681,21 @@ void S_Voip_Transmit (unsigned char clc, sizebuf_t *buf)
 			}
 		}
 		else {
-			voice.keeps = voice.speex.samplerate * cl_voip_vad_delay.value;
+			voice.keeps = voice.encsamplerate * cl_voip_vad_delay.value;
 		}
 
 		if (outpos) {
-			if (voice.dumps > voice.speex.samplerate / 4) {
+			if (voice.dumps > voice.encsamplerate / 4) {
 				voice.generation++;
 			}
 			voice.dumps = 0;
 		}
 	}
 
+	if (voice.enccodec == VOIP_OPUS) {
+		S_Voip_SendOpus (clc, buf, initseq, outbuf, outpos);
+		outpos = 0;	/*sent as packets of their own*/
+	}
 	if (outpos && buf->maxsize - buf->cursize >= outpos + 4) {
 		MSG_WriteByte (buf, clc);
 		MSG_WriteByte (buf, (voice.generation & 0x0f)); /*gonna leave that nibble clear here... in this version, the client will ignore packets with those bits set. can use them for codec or something*/
@@ -550,6 +754,8 @@ void S_Voip_RegisterCvars (void)
 	Cvar_Register (&cl_voip_showmeter);
 	Cvar_Register (&cl_voip_showmeter_x);
 	Cvar_Register (&cl_voip_showmeter_y);
+	Cvar_Register (&cl_voip_codec);
+	Cvar_Register (&cl_voip_bitrate);
 
 	Cmd_AddCommand ("+voip", S_Voip_Enable_f);
 	Cmd_AddCommand ("-voip", S_Voip_Disable_f);
@@ -597,6 +803,7 @@ void S_Capture_Shutdown(void)
 {
 	S_Voip_CloseCapture ();
 	S_Voip_ShutdownSpeex ();
+	S_Voip_ShutdownOpus ();
 	memset(&voice, 0, sizeof(voice));
 }
 
