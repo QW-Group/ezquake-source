@@ -107,6 +107,12 @@ static const char *SV_AccountKey(const char *name)
 	return SV_ParseIPv6AccountAddress(name, &filter) ? SV_FilterString(&filter) : name;
 }
 
+static qbool SV_HasIPv4RealIP(const client_t *cl)
+{
+	// Signon can set the IPv4 type even when the realip probe was skipped.
+	return cl->realip.type == NA_IP && cl->realip.ip[0] != 0;
+}
+
 static int SV_FindIPv6Account(const netadr_t *address)
 {
 	int i, best = -1;
@@ -418,7 +424,7 @@ void SV_LoadAccounts(void)
 		if (had_ipv6_account[cl - svs.clients]) {
 			i = SV_FindIPv6Account(&cl->realip);
 		} else {
-			const char *ipv4 = cl->realip.type != NA_IPV6 ? NET_BaseAdrToString(cl->realip) : NULL;
+			const char *ipv4 = SV_HasIPv4RealIP(cl) ? NET_BaseAdrToString(cl->realip) : NULL;
 
 			for (i = 0; i < num_accounts; i++) {
 				acc = &accounts[i];
@@ -867,7 +873,7 @@ qbool SV_Login(client_t* cl)
 			}
 			cl->logged = i + 1;
 		}
-	} else {
+	} else if (SV_HasIPv4RealIP(cl)) {
 		char *ip = NET_BaseAdrToString(cl->realip);
 
 		cl->logged = checklogin(ip, ip, use_ip);
