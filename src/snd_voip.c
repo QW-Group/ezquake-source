@@ -66,18 +66,21 @@ static struct
 	qbool inited;
 	qbool loaded;
 
-	SpeexBits encbits;
-	void *encoder;
-	SpeexPreprocessState *preproc;
-	unsigned int framesize;
-	unsigned int samplerate;
+	struct {
+		SpeexBits encbits;
+		void *encoder;
+		unsigned int framesize;
+		unsigned int samplerate;
+		SpeexBits decbits[MAX_CLIENTS];
+		void *decoder[MAX_CLIENTS];
+	} speex;
 
-	SpeexBits decbits[MAX_CLIENTS];
-	void *decoder[MAX_CLIENTS];
 	unsigned char decseq[MAX_CLIENTS];	/*sender's sequence, to detect+cover minor packetloss*/
-	unsigned char decgen[MAX_CLIENTS];	/*last generation. if it changes, we flush speex to reset packet loss*/
+	unsigned char decgen[MAX_CLIENTS];	/*last generation. if it changes, we flush the decoder to reset packet loss*/
 	float decamp[MAX_CLIENTS];	/*amplify them by this*/
 	float lastspoke[MAX_CLIENTS];	/*time when they're no longer considered talking. if future, they're talking*/
+
+	SpeexPreprocessState *preproc;	/*denoises and levels the capture, at the codec's rate and frame size*/
 
 	unsigned char capturebuf[32768]; /*pending data*/
 	unsigned int capturepos;/*amount of pending data*/
@@ -89,43 +92,65 @@ static struct
 	unsigned int keeps;	/*for vad_delay*/
 
 	void *driverctx;	/*capture driver context*/
-} s_speex;
+} voice;
 
-static qbool S_Speex_Init (void)
+static qbool S_Voip_InitSpeex (void)
 {
 	int i;
-	const SpeexMode *mode;
-	if (s_speex.inited)
-		return s_speex.loaded;
-	s_speex.inited = true;
+	const SpeexMode *mode = speex_lib_get_mode (SPEEX_MODEID_NB);
 
-	mode = speex_lib_get_mode (SPEEX_MODEID_NB);
-	speex_bits_init (&s_speex.encbits);
-	speex_bits_reset (&s_speex.encbits);
+	speex_bits_init (&voice.speex.encbits);
+	speex_bits_reset (&voice.speex.encbits);
 
-	s_speex.encoder = speex_encoder_init (mode);
+	voice.speex.encoder = speex_encoder_init (mode);
+	if (!voice.speex.encoder) {
+		Com_Printf ("voip: couldn't create the Speex encoder\n");
+		return false;
+	}
 
-	speex_encoder_ctl (s_speex.encoder, SPEEX_GET_FRAME_SIZE, &s_speex.framesize);
-	speex_encoder_ctl (s_speex.encoder, SPEEX_GET_SAMPLING_RATE, &s_speex.samplerate);
-	s_speex.samplerate = 11025;
-	speex_encoder_ctl (s_speex.encoder, SPEEX_SET_SAMPLING_RATE, &s_speex.samplerate);
-
-	s_speex.preproc = speex_preprocess_state_init (s_speex.framesize, s_speex.samplerate);
-
-	i = 1;
-	speex_preprocess_ctl (s_speex.preproc, SPEEX_PREPROCESS_SET_DENOISE, &i);
-
-	i = 1;
-	speex_preprocess_ctl (s_speex.preproc, SPEEX_PREPROCESS_SET_AGC, &i);
+	speex_encoder_ctl (voice.speex.encoder, SPEEX_GET_FRAME_SIZE, &voice.speex.framesize);
+	voice.speex.samplerate = 11025;
+	speex_encoder_ctl (voice.speex.encoder, SPEEX_SET_SAMPLING_RATE, &voice.speex.samplerate);
 
 	for (i = 0; i < MAX_CLIENTS; i++) {
-		speex_bits_init (&s_speex.decbits[i]);
-		speex_bits_reset (&s_speex.decbits[i]);
-		s_speex.decoder[i] = speex_decoder_init (mode);
-		s_speex.decamp[i] = 1;
+		speex_bits_init (&voice.speex.decbits[i]);
+		speex_bits_reset (&voice.speex.decbits[i]);
+		voice.speex.decoder[i] = speex_decoder_init (mode);
+		if (!voice.speex.decoder[i]) {
+			Com_Printf ("voip: couldn't create the Speex decoder\n");
+			return false;
+		}
 	}
-	s_speex.loaded = true;
-	return s_speex.loaded;
+	return true;
+}
+
+static void S_Voip_ShutdownSpeex (void)
+{
+	int i;
+
+	if (voice.speex.encoder)
+		speex_encoder_destroy (voice.speex.encoder);
+	speex_bits_destroy (&voice.speex.encbits);
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		if (voice.speex.decoder[i])
+			speex_decoder_destroy (voice.speex.decoder[i]);
+		speex_bits_destroy (&voice.speex.decbits[i]);
+	}
+}
+
+// Sets up the codecs the first time voice is used; false if they couldn't be
+static qbool S_Voip_Init (void)
+{
+	int i;
+
+	if (voice.inited)
+		return voice.loaded;
+	voice.inited = true;
+
+	for (i = 0; i < MAX_CLIENTS; i++)
+		voice.decamp[i] = 1;
+	voice.loaded = S_Voip_InitSpeex ();
+	return voice.loaded;
 }
 
 static int S_CaptureDriverInit (int sampleRate)
@@ -221,6 +246,35 @@ static unsigned int S_CaptureDriverUpdate (void* driverContext, unsigned char* b
 	return 0;
 }
 
+// Opens the microphone, and the preprocessor that denoises and levels it, at the codec's rate and frame size
+static void S_Voip_OpenCapture (void)
+{
+	int on = 1;
+
+	voice.preproc = speex_preprocess_state_init (voice.speex.framesize, voice.speex.samplerate);
+	if (!voice.preproc)
+		return;
+	speex_preprocess_ctl (voice.preproc, SPEEX_PREPROCESS_SET_DENOISE, &on);
+	speex_preprocess_ctl (voice.preproc, SPEEX_PREPROCESS_SET_AGC, &on);
+
+	voice.driverctx = (void*)(intptr_t)S_CaptureDriverInit (voice.speex.samplerate);
+	if (!voice.driverctx) {
+		speex_preprocess_state_destroy (voice.preproc);
+		voice.preproc = NULL;
+	}
+}
+
+// Closes what S_Voip_OpenCapture opened
+static void S_Voip_CloseCapture (void)
+{
+	S_CaptureDriverShutdown (voice.driverctx);
+	voice.driverctx = NULL;
+	if (voice.preproc) {
+		speex_preprocess_state_destroy (voice.preproc);
+		voice.preproc = NULL;
+	}
+}
+
 typedef struct voip_data_s {
 	unsigned int sender;
 	unsigned char gen;
@@ -229,25 +283,77 @@ typedef struct voip_data_s {
 	unsigned char data[1024];
 } voip_data_t;
 
+// One Speex message: each frame behind a length byte, seq counts frames, a gap is filled in by the decoder
+static void S_Voip_DecodeSpeex(unsigned int sender, unsigned char gen, unsigned char seq,
+	unsigned char *data, int bytes, float amp)
+{
+	unsigned char *start;
+	short decodebuf[1024];
+	unsigned int decodesamps, len, newseq, drops;
+	unsigned int i;
+
+	decodesamps = 0;
+	newseq = 0;
+	drops = 0;
+	start = data;
+
+	if (voice.decgen[sender] != gen) {
+		speex_bits_reset (&voice.speex.decbits[sender]);
+		voice.decgen[sender] = gen;
+		voice.decseq[sender] = seq;
+	}
+
+	while (bytes > 0) {
+		if (decodesamps + voice.speex.framesize > sizeof (decodebuf) / sizeof (decodebuf[0])) {
+			S_RawAudio (sender, (byte*)decodebuf, voice.speex.samplerate, decodesamps, 1, 2);
+			decodesamps = 0;
+		}
+
+		if (voice.decseq[sender] != seq) {
+			speex_decode_int (voice.speex.decoder[sender], NULL, decodebuf + decodesamps);
+			voice.decseq[sender]++;
+			drops++;
+		}
+		else {
+			bytes--;
+			len = *start++;
+			speex_bits_read_from (&voice.speex.decbits[sender], (char *)start, len);
+			bytes -= len;
+			start += len;
+			speex_decode_int (voice.speex.decoder[sender], &voice.speex.decbits[sender], decodebuf + decodesamps);
+			newseq++;
+		}
+		if (amp != 1) {
+			for (i = decodesamps; i < decodesamps + voice.speex.framesize; i++)
+				decodebuf[i] *= amp;
+		}
+		decodesamps += voice.speex.framesize;
+	}
+	voice.decseq[sender] += newseq;
+
+	if (drops)
+		Con_DPrintf ("%i dropped audio frames\n", drops);
+
+	if (decodesamps > 0) {
+		S_RawAudio (sender, (byte*)decodebuf, voice.speex.samplerate, decodesamps, 1, 2);
+	}
+}
+
 // Called when data is received from server
 // TODO: store the voip data and then process in the main S_Update() call
 void S_Voip_Parse (void)
 {
 	unsigned int sender;
 	int bytes;
-	unsigned char data[1024], *start;
-	short decodebuf[1024];
-	unsigned int decodesamps, len, newseq, drops;
+	unsigned char data[1024];
 	unsigned char seq, gen;
-	float amp = 1;
-	unsigned int i;
 
 	sender = MSG_ReadByte ();
 	gen = MSG_ReadByte ();
 	seq = MSG_ReadByte ();
 	bytes = MSG_ReadShort ();
 
-	if (bytes > sizeof (data) || !cl_voip_play.integer || !S_Speex_Init () || (gen & 0xf0)) {
+	if (bytes > sizeof (data) || !cl_voip_play.integer || !S_Voip_Init () || (gen & 0xf0)) {
 		Com_DPrintf ("skip data: %d\n", bytes);
 		MSG_ReadSkip (bytes);
 		return;
@@ -256,54 +362,17 @@ void S_Voip_Parse (void)
 
 	sender &= MAX_CLIENTS - 1;
 
-	amp = s_speex.decamp[sender];
+	voice.lastspoke[sender] = cls.realtime + 0.5;
+	S_Voip_DecodeSpeex (sender, gen, seq, data, bytes, voice.decamp[sender]);
+}
 
-	decodesamps = 0;
-	newseq = 0;
-	drops = 0;
-	start = data;
-
-	s_speex.lastspoke[sender] = cls.realtime + 0.5;
-	if (s_speex.decgen[sender] != gen) {
-		speex_bits_reset (&s_speex.decbits[sender]);
-		s_speex.decgen[sender] = gen;
-		s_speex.decseq[sender] = seq;
-	}
-
-	while (bytes > 0) {
-		if (decodesamps + s_speex.framesize > sizeof (decodebuf) / sizeof (decodebuf[0])) {
-			S_RawAudio (sender, (byte*)decodebuf, s_speex.samplerate, decodesamps, 1, 2);
-			decodesamps = 0;
-		}
-
-		if (s_speex.decseq[sender] != seq) {
-			speex_decode_int (s_speex.decoder[sender], NULL, decodebuf + decodesamps);
-			s_speex.decseq[sender]++;
-			drops++;
-		}
-		else {
-			bytes--;
-			len = *start++;
-			speex_bits_read_from (&s_speex.decbits[sender], (char *)start, len);
-			bytes -= len;
-			start += len;
-			speex_decode_int (s_speex.decoder[sender], &s_speex.decbits[sender], decodebuf + decodesamps);
-			newseq++;
-		}
-		if (amp != 1) {
-			for (i = decodesamps; i < decodesamps + s_speex.framesize; i++)
-				decodebuf[i] *= amp;
-		}
-		decodesamps += s_speex.framesize;
-	}
-	s_speex.decseq[sender] += newseq;
-
-	if (drops)
-		Con_DPrintf ("%i dropped audio frames\n", drops);
-
-	if (decodesamps > 0) {
-		S_RawAudio (sender, (byte*)decodebuf, s_speex.samplerate, decodesamps, 1, 2);
-	}
+// One Speex frame of the capture into out, behind a length byte; returns the bytes used
+static unsigned int S_Voip_EncodeSpeex(short *pcm, unsigned char *out, unsigned int outsize)
+{
+	speex_bits_reset (&voice.speex.encbits);
+	speex_encode_int (voice.speex.encoder, pcm, &voice.speex.encbits);
+	out[0] = speex_bits_write (&voice.speex.encbits, (char *)out + 1, outsize - 1);
+	return 1 + out[0];
 }
 
 // Called just prior to sending command to server
@@ -327,116 +396,113 @@ void S_Voip_Transmit (unsigned char clc, sizebuf_t *buf)
 
 	voipsendenable = cl_voip_send.integer > 0;
 
-	if (!s_speex.driverctx) {
-		s_speex.voiplevel = -1;
+	if (!voice.driverctx) {
+		voice.voiplevel = -1;
 		/*only init the first time capturing is requested*/
 		if (!voipsendenable)
 			return;
 
-		/*see if we can init speex...*/
-		if (!S_Speex_Init ())
+		/*see if we can init the codecs...*/
+		if (!S_Voip_Init ())
 			return;
 
-		s_speex.driverctx = (void*)(intptr_t)S_CaptureDriverInit (s_speex.samplerate);
+		S_Voip_OpenCapture ();
 	}
 
 	/*couldn't init a driver?*/
-	if (!s_speex.driverctx) {
+	if (!voice.driverctx) {
 		return;
 	}
 
-	if (!voipsendenable && s_speex.wantsend) {
-		s_speex.wantsend = false;
-		s_speex.capturepos += S_CaptureDriverUpdate (s_speex.driverctx, (unsigned char*)s_speex.capturebuf + s_speex.capturepos, 1, sizeof (s_speex.capturebuf) - s_speex.capturepos);
-		S_CaptureDriverStop (s_speex.driverctx);
+	if (!voipsendenable && voice.wantsend) {
+		voice.wantsend = false;
+		voice.capturepos += S_CaptureDriverUpdate (voice.driverctx, (unsigned char*)voice.capturebuf + voice.capturepos, 1, sizeof (voice.capturebuf) - voice.capturepos);
+		S_CaptureDriverStop (voice.driverctx);
 		/*note: we still grab audio to flush everything that was captured while it was active*/
 	}
-	else if (voipsendenable && !s_speex.wantsend) {
-		s_speex.wantsend = true;
-		if (!s_speex.capturepos) {	/*if we were actually still sending, it was probably only off for a single frame, in which case don't reset it*/
-			s_speex.dumps = 0;
-			s_speex.generation++;
-			s_speex.encsequence = 0;
-			speex_bits_reset (&s_speex.encbits);
+	else if (voipsendenable && !voice.wantsend) {
+		voice.wantsend = true;
+		if (!voice.capturepos) {	/*if we were actually still sending, it was probably only off for a single frame, in which case don't reset it*/
+			voice.dumps = 0;
+			voice.generation++;
+			voice.encsequence = 0;
+			speex_bits_reset (&voice.speex.encbits);
 		}
 		else {
-			s_speex.capturepos += S_CaptureDriverUpdate (s_speex.driverctx, (unsigned char*)s_speex.capturebuf + s_speex.capturepos, 1, sizeof (s_speex.capturebuf) - s_speex.capturepos);
+			voice.capturepos += S_CaptureDriverUpdate (voice.driverctx, (unsigned char*)voice.capturebuf + voice.capturepos, 1, sizeof (voice.capturebuf) - voice.capturepos);
 		}
-		S_CaptureDriverStart (s_speex.driverctx);
+		S_CaptureDriverStart (voice.driverctx);
 
 		voicevolumemod = cl_voip_capturingvol.value;
 	}
 
-	s_speex.capturepos += S_CaptureDriverUpdate (s_speex.driverctx, (unsigned char*)s_speex.capturebuf + s_speex.capturepos, s_speex.framesize * 2, sizeof (s_speex.capturebuf) - s_speex.capturepos);
-	if (!s_speex.wantsend && s_speex.capturepos < s_speex.framesize * 2) {
-		s_speex.voiplevel = -1;
-		s_speex.capturepos = 0;
+	voice.capturepos += S_CaptureDriverUpdate (voice.driverctx, (unsigned char*)voice.capturebuf + voice.capturepos, voice.speex.framesize * 2, sizeof (voice.capturebuf) - voice.capturepos);
+	if (!voice.wantsend && voice.capturepos < voice.speex.framesize * 2) {
+		voice.voiplevel = -1;
+		voice.capturepos = 0;
 		voicevolumemod = 1;
 		return;
 	}
 
-	initseq = s_speex.encsequence;
+	initseq = voice.encsequence;
 	level = 0;
 	samps = 0;
-	for (encpos = 0, outpos = 0; s_speex.capturepos - encpos >= s_speex.framesize * 2 && sizeof (outbuf) - outpos > 64; s_speex.encsequence++) {
-		start = (short*)(s_speex.capturebuf + encpos);
+	for (encpos = 0, outpos = 0; voice.capturepos - encpos >= voice.speex.framesize * 2 && sizeof (outbuf) - outpos > 64; voice.encsequence++) {
+		start = (short*)(voice.capturebuf + encpos);
 
-		speex_preprocess_run (s_speex.preproc, start);
+		speex_preprocess_run (voice.preproc, start);
 
-		for (i = 0; i < s_speex.framesize; i++) {
+		for (i = 0; i < voice.speex.framesize; i++) {
 			f = start[i] * micamp;
 			start[i] = f;
 			f = (float)abs(start[i]);
 			level += f*f;
 		}
-		samps += s_speex.framesize;
+		samps += voice.speex.framesize;
 
-		speex_bits_reset (&s_speex.encbits);
-		speex_encode_int (s_speex.encoder, start, &s_speex.encbits);
-		outbuf[outpos] = speex_bits_write (&s_speex.encbits, (char *)outbuf + outpos + 1, sizeof (outbuf) - (outpos + 1));
-		outpos += 1 + outbuf[outpos];
-		encpos += s_speex.framesize * 2;
+		outpos += S_Voip_EncodeSpeex (start, outbuf + outpos, sizeof (outbuf) - outpos);
+		encpos += voice.speex.framesize * 2;
 	}
 
 	if (samps) {
 		float nl = (3000 * level) / (32767.0f * 32767 * samps);
 
-		s_speex.voiplevel = (s_speex.voiplevel * 7 + nl) / 8;
-		if (s_speex.voiplevel < cl_voip_vad_threshhold.integer && !(cl_voip_send.integer & 2)) {
+		voice.voiplevel = (voice.voiplevel * 7 + nl) / 8;
+		if (voice.voiplevel < cl_voip_vad_threshhold.integer && !(cl_voip_send.integer & 2)) {
 			/*try and dump it, it was too quiet, and they're not pressing +voip*/
-			if (s_speex.keeps > samps) {
+			if (voice.keeps > samps) {
 				/*but not instantly*/
-				s_speex.keeps -= samps;
+				voice.keeps -= samps;
 			}
 			else {
 				outpos = 0;
-				s_speex.dumps += samps;
-				s_speex.keeps = 0;
+				voice.dumps += samps;
+				voice.keeps = 0;
 			}
 		}
 		else {
-			s_speex.keeps = s_speex.samplerate * cl_voip_vad_delay.value;
+			voice.keeps = voice.speex.samplerate * cl_voip_vad_delay.value;
 		}
 
 		if (outpos) {
-			if (s_speex.dumps > s_speex.samplerate / 4) {
-				s_speex.generation++;
+			if (voice.dumps > voice.speex.samplerate / 4) {
+				voice.generation++;
 			}
-			s_speex.dumps = 0;
+			voice.dumps = 0;
 		}
 	}
 
 	if (outpos && buf->maxsize - buf->cursize >= outpos + 4) {
 		MSG_WriteByte (buf, clc);
-		MSG_WriteByte (buf, (s_speex.generation & 0x0f)); /*gonna leave that nibble clear here... in this version, the client will ignore packets with those bits set. can use them for codec or something*/
+		MSG_WriteByte (buf, (voice.generation & 0x0f)); /*gonna leave that nibble clear here... in this version, the client will ignore packets with those bits set. can use them for codec or something*/
 		MSG_WriteByte (buf, initseq);
 		MSG_WriteShort (buf, outpos);
 		SZ_Write (buf, outbuf, outpos);
 	}
 
 	/*remove sent data*/
-	memmove (s_speex.capturebuf, s_speex.capturebuf + encpos, s_speex.capturepos - encpos);
-	s_speex.capturepos -= encpos;
+	memmove (voice.capturebuf, voice.capturebuf + encpos, voice.capturepos - encpos);
+	voice.capturepos -= encpos;
 }
 
 // Called when VOIP playback is toggled - pass stop/start to server
@@ -499,11 +565,11 @@ int S_Voip_Loudness(void)
 {
 	qbool ignorevad = cl_voip_showmeter.integer == 2;
 
-	if (s_speex.voiplevel > 100)
+	if (voice.voiplevel > 100)
 		return 100;
-	if (!s_speex.driverctx || (!ignorevad && s_speex.dumps))
+	if (!voice.driverctx || (!ignorevad && voice.dumps))
 		return -1;
-	return s_speex.voiplevel;
+	return voice.voiplevel;
 }
 
 qbool S_Voip_ShowMeter (int* x, int* y)
@@ -521,16 +587,17 @@ qbool S_Voip_Speaking(unsigned int plno)
 	}
 
 	if (plno == cl.playernum) {
-		return s_speex.voiplevel >= cl_voip_vad_threshhold.integer || (cl_voip_send.integer & 2);
+		return voice.voiplevel >= cl_voip_vad_threshhold.integer || (cl_voip_send.integer & 2);
 	}
 
-	return plno < MAX_CLIENTS && s_speex.lastspoke[plno] > cls.realtime;
+	return plno < MAX_CLIENTS && voice.lastspoke[plno] > cls.realtime;
 }
 
 void S_Capture_Shutdown(void)
 {
-	S_CaptureDriverShutdown (s_speex.driverctx);
-	memset(&s_speex, 0, sizeof(s_speex));
+	S_Voip_CloseCapture ();
+	S_Voip_ShutdownSpeex ();
+	memset(&voice, 0, sizeof(voice));
 }
 
 #endif
