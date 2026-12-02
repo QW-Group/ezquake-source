@@ -154,7 +154,6 @@ typedef struct {
 } netadr_t;
 
 extern	netadr_t	net_local_sv_ipadr;
-extern	netadr_t	net_local_sv_tcpipadr;
 extern	netadr_t	net_local_cl_ipadr;
 
 extern	netadr_t	net_from; // address of who sent the packet
@@ -202,18 +201,19 @@ qbool	NET_Sleep(int msec, qbool stdinissocket);
 // GETER: return port of UDP server socket.
 int		NET_UDPSVPort (void);
 
-// GETER: return client/server UDP/TCP socket.
-socket_t	NET_GetSocket(netsrc_t netsrc, qbool tcp);
-
-// open server TCP socket.
-void	NET_InitServer_TCP(unsigned short int port);
+#ifndef CLIENTONLY
+#define NET_TCP_LISTENERS 2
+socket_t NET_GetTCPListenSocket(int index);
+qbool NET_HasTCPListenSocket(void);
+qbool NET_TCPListenSocketMissing(void);
+void NET_OpenServer_TCP(unsigned short port);
+void NET_InitServer_TCP(unsigned short port);
+#endif
 
 // UTILITY: set KEEPALIVE option on TCP socket (useful for faster timeout detection).
 qbool 	TCP_Set_KEEPALIVE(socket_t sock);
 // UTILITY: open TCP socket for remove address (useful for client connection).
 socket_t	TCP_OpenStream (netadr_t remoteaddr);
-// UTILITY: open TCP listen socket (useful for server).
-socket_t	TCP_OpenListenSocket (unsigned short int port);
 // UTILITY: open UDP listen socket (useful for server).
 socket_t	UDP_OpenSocket (unsigned short int port);
 //============================================================================

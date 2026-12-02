@@ -100,7 +100,7 @@ static cvar_t net_tcp_timeout = { "net_tcp_timeout", "2000" };
 
 #ifndef CLIENTONLY
 netadr_t	net_local_sv_ipadr;
-netadr_t	net_local_sv_tcpipadr;
+static socket_t tcp_listeners[NET_TCP_LISTENERS] = {INVALID_SOCKET, INVALID_SOCKET};
 
 cvar_t		sv_local_addr = {"sv_local_addr", "", CVAR_ROM};
 #endif
@@ -286,7 +286,7 @@ int NET_UDPSVPort (void)
 }
 #endif
 
-socket_t NET_GetSocket(netsrc_t netsrc, qbool tcp)
+static socket_t NET_GetIPv4Socket(netsrc_t netsrc)
 {
 	if (netsrc == NS_SERVER)
 	{
@@ -294,7 +294,7 @@ socket_t NET_GetSocket(netsrc_t netsrc, qbool tcp)
 		Sys_Error("NET_GetPacket: Bad netsrc");
 		return INVALID_SOCKET;
 #else
-		return tcp ? svs.sockettcp : svs.socketip;
+		return svs.socketip;
 #endif
 	}
 	else
@@ -303,7 +303,7 @@ socket_t NET_GetSocket(netsrc_t netsrc, qbool tcp)
 		Sys_Error("NET_GetPacket: Bad netsrc");
 		return INVALID_SOCKET;
 #else
-		return tcp ? cls.sockettcp : cls.socketip;
+		return cls.socketip;
 #endif
 	}
 }
@@ -807,7 +807,7 @@ static qbool NET_ReadUDPPacket (socket_t socket, netadr_t *from_adr, sizebuf_t *
 static qbool NET_GetUDPPacket (netsrc_t netsrc, netadr_t *from, sizebuf_t *message)
 {
 	static qbool prefer_ipv6[2];
-	socket_t ipv4 = NET_GetSocket(netsrc, false);
+	socket_t ipv4 = NET_GetIPv4Socket(netsrc);
 	socket_t ipv6 = udp6_sockets[netsrc];
 
 	if (ipv6 == INVALID_SOCKET) {
@@ -1193,7 +1193,7 @@ qbool NET_SendUDPPacket (netsrc_t netsrc, int length, void *data, netadr_t to)
 	struct sockaddr_storage addr;
 	socklen_t addrlen;
 	int ret;
-	socket_t socket = to.type == NA_IPV6 ? udp6_sockets[netsrc] : NET_GetSocket(netsrc, false);
+	socket_t socket = to.type == NA_IPV6 ? udp6_sockets[netsrc] : NET_GetIPv4Socket(netsrc);
 
 	if (socket == INVALID_SOCKET)
 		return false;
@@ -1422,15 +1422,36 @@ socket_t TCP_OpenStream (netadr_t remoteaddr)
 	return newsocket;
 }
 
-socket_t TCP_OpenListenSocket (unsigned short int port)
+#ifndef CLIENTONLY
+static socket_t TCP_OpenListenSocket(socket_t game_socket, unsigned short port)
 {
 	socket_t newsocket;
-	struct sockaddr_in address = { 0 };
+	struct sockaddr_storage address = {0};
+	socklen_t address_size = sizeof(address);
 	unsigned long nonblocking = true;
-	int i;
+	int ipv6_only = 1;
 
-	if ((newsocket = Sys_OpenSocket(PF_INET, SOCK_STREAM, IPPROTO_TCP)) == INVALID_SOCKET) {
+	// Match the game socket's interface and scope, and use the QTV port.
+	if (getsockname(game_socket, (struct sockaddr *)&address, &address_size) == SOCKET_ERROR) {
+		Con_Printf("TCP_OpenListenSocket: getsockname: %d\n", qerrno);
+		return INVALID_SOCKET;
+	}
+	if (address.ss_family == AF_INET6) {
+		((struct sockaddr_in6 *)&address)->sin6_port = htons(port);
+	}
+	else {
+		((struct sockaddr_in *)&address)->sin_port = htons(port);
+	}
+
+	if ((newsocket = Sys_OpenSocket(address.ss_family, SOCK_STREAM, IPPROTO_TCP)) == INVALID_SOCKET) {
 		Con_Printf ("TCP_OpenListenSocket: socket: (%i): %s\n", qerrno, strerror(qerrno));
+		return INVALID_SOCKET;
+	}
+
+	if (address.ss_family == AF_INET6 &&
+	    setsockopt(newsocket, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&ipv6_only, sizeof(ipv6_only)) == SOCKET_ERROR) {
+		Con_Printf("TCP_OpenListenSocket: IPV6_V6ONLY: %d\n", qerrno);
+		closesocket(newsocket);
 		return INVALID_SOCKET;
 	}
 
@@ -1461,28 +1482,7 @@ socket_t TCP_OpenListenSocket (unsigned short int port)
 		return INVALID_SOCKET;
 	}
 
-#ifdef __APPLE__
-	address.sin_len = sizeof(address); // apple are special...
-#endif
-	address.sin_family = AF_INET;
-
-	// check for interface binding option
-	if ((i = COM_CheckParm(NET_IP_ARGUMENT)) != 0 && i < COM_Argc()) {
-		address.sin_addr.s_addr = inet_addr(COM_Argv(i+1));
-		Con_DPrintf ("Binding to IP Interface Address of %s\n", inet_ntoa(address.sin_addr));
-	}
-	else {
-		address.sin_addr.s_addr = INADDR_ANY;
-	}
-	
-	if (port == PORT_ANY) {
-		address.sin_port = 0;
-	}
-	else {
-		address.sin_port = htons(port);
-	}
-
-	if (bind (newsocket, (void *)&address, sizeof(address)) == -1) {
+	if (bind(newsocket, (const struct sockaddr *)&address, address_size) == SOCKET_ERROR) {
 		Con_Printf ("TCP_OpenListenSocket: bind: (%i): %s\n", qerrno, strerror(qerrno));
 		closesocket(newsocket);
 		return INVALID_SOCKET;
@@ -1502,6 +1502,7 @@ socket_t TCP_OpenListenSocket (unsigned short int port)
 
 	return newsocket;
 }
+#endif
 
 static socket_t UDP_BindSocket(const struct sockaddr *address, socklen_t address_size, qbool optional)
 {
@@ -1762,9 +1763,6 @@ void NET_Init (void)
 	Cvar_Register (&sv_local_addr);
 
 	svs.socketip = INVALID_SOCKET;
-// TCPCONNECT -->
-	svs.sockettcp = INVALID_SOCKET;
-// <--TCPCONNECT
 #endif
 
 #ifdef SERVERONLY
@@ -1916,35 +1914,65 @@ void CL_ClearQueuedPackets(void)
 #endif
 
 #ifndef CLIENTONLY
-//
-// Open server TCP port.
-// NOTE: Zero port will actually close already opened port.
-//
-void NET_InitServer_TCP(unsigned short int port)
+socket_t NET_GetTCPListenSocket(int index)
 {
-	// close socket first.
-	if (svs.sockettcp != INVALID_SOCKET)
-	{
-		Con_Printf("Server TCP port closed\n");
-		closesocket(svs.sockettcp);
-		svs.sockettcp = INVALID_SOCKET;
-		net_local_sv_tcpipadr.type = NA_INVALID;
+	return tcp_listeners[index];
+}
+
+qbool NET_HasTCPListenSocket(void)
+{
+	return tcp_listeners[0] != INVALID_SOCKET || tcp_listeners[1] != INVALID_SOCKET;
+}
+
+static socket_t NET_TCPGameSocket(int index)
+{
+	return index == 0 ? svs.socketip : udp6_sockets[NS_SERVER];
+}
+
+qbool NET_TCPListenSocketMissing(void)
+{
+	int i;
+
+	for (i = 0; i < NET_TCP_LISTENERS; i++) {
+		if (tcp_listeners[i] == INVALID_SOCKET && NET_TCPGameSocket(i) != INVALID_SOCKET) {
+			return true;
+		}
 	}
+	return false;
+}
 
-	if (port)
-	{
-		svs.sockettcp = TCP_OpenListenSocket (port);
+void NET_OpenServer_TCP(unsigned short port)
+{
+	int i;
 
-		if (svs.sockettcp != INVALID_SOCKET)
-		{
-			// get local address.
-			NET_GetLocalAddress (svs.sockettcp, &net_local_sv_tcpipadr);
-			Con_Printf("Opening server TCP port %u\n", (unsigned int)port);
+	for (i = 0; i < NET_TCP_LISTENERS; i++) {
+		socket_t game_socket = NET_TCPGameSocket(i);
+
+		if (tcp_listeners[i] == INVALID_SOCKET && game_socket != INVALID_SOCKET) {
+			tcp_listeners[i] = TCP_OpenListenSocket(game_socket, port);
+			Con_Printf("%s server TCP port %u (IPv%d)\n",
+			           tcp_listeners[i] != INVALID_SOCKET ? "Opening" : "Failed to open",
+			           (unsigned int)port, i == 0 ? 4 : 6);
 		}
-		else
-		{
-			Con_Printf("Failed to open server TCP port %u\n", (unsigned int)port);
+	}
+}
+
+// Changing the port closes both listeners. A zero port disables them.
+void NET_InitServer_TCP(unsigned short port)
+{
+	int i;
+
+	if (NET_HasTCPListenSocket()) {
+		Con_Printf("Server TCP port closed\n");
+	}
+	for (i = 0; i < NET_TCP_LISTENERS; i++) {
+		if (tcp_listeners[i] != INVALID_SOCKET) {
+			closesocket(tcp_listeners[i]);
+			tcp_listeners[i] = INVALID_SOCKET;
 		}
+	}
+	if (port) {
+		NET_OpenServer_TCP(port);
 	}
 }
 
