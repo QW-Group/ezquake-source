@@ -485,7 +485,7 @@ char 		*com_args_original;
 com_tokentype_t com_tokentype;
 
 //Parse a token out of a string
-const char* COM_ParseEx(const char *data, qbool curlybraces)
+static const char* COM_ParseText(const char *data, qbool curlybraces, qbool blockcomments)
 {
 	unsigned char c;
 	int len;
@@ -512,6 +512,16 @@ const char* COM_ParseEx(const char *data, qbool curlybraces)
 		if (c == '/' && data[1] == '/') {
 			while (*data && *data != '\n') {
 				data++;
+			}
+		}
+		// skip /* */ comments
+		else if (blockcomments && c == '/' && data[1] == '*') {
+			data += 2;
+			while (*data && !(*data == '*' && data[1] == '/')) {
+				data++;
+			}
+			if (*data) {
+				data += 2;
 			}
 		}
 		else {
@@ -573,9 +583,16 @@ const char* COM_ParseEx(const char *data, qbool curlybraces)
 	return data;
 }
 
+// Command text: an argument may begin with /*
+const char* COM_ParseEx(const char *data, qbool curlybraces)
+{
+	return COM_ParseText(data, curlybraces, false);
+}
+
+// Data files, entity data among them
 const char* COM_Parse(const char* data)
 {
-	return COM_ParseEx(data, false);
+	return COM_ParseText(data, false, true);
 }
 
 #define DEFAULT_PUNCTUATION "(,{})(\':;=!><&|+"
