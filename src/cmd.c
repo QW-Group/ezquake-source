@@ -64,7 +64,7 @@ cvar_t cl_curlybraces = {"cl_curlybraces", "0"};
 				"on_matchstart,on_observe,on_observe_ctf,on_observe_ffa,on_spec_enter," \
 				"on_spec_enter_ctf,on_spec_enter_ffa,on_spec_matchend,on_spec_matchstart," \
 				"on_unadmin,packet,play,rate,reconnect,say,sinfoset,skin,skins,team,tempalias," \
-				"track,wait"
+				"track,v_cshift,wait"
 
 #ifndef SERVERONLY
 static void OnChange_remote_capabilities(cvar_t *var, char *string, qbool *cancel);
