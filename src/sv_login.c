@@ -21,6 +21,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifndef CLIENTONLY
 #include "qwsvdef.h"
+#include <errno.h>
+#include <limits.h>
 
 #ifdef WEBSITE_LOGIN_SUPPORT
 #undef WEBSITE_LOGIN_SUPPORT
@@ -33,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define MAX_ACCOUNTS 1000
 #define MAX_FAILURES 10
 #define MAX_LOGINNAME (DIGEST_SIZE * 2 + 1)
+#define MAX_ACCOUNTNAME (INET6_ADDRSTRLEN + sizeof("/128"))
 #define ACC_FILE "accounts"
 #define ACC_DIR "users"
 
@@ -62,7 +65,7 @@ typedef enum { use_log, use_ip } quse_t;
 
 typedef struct
 {
-	char        login[MAX_LOGINNAME];
+	char        login[MAX_ACCOUNTNAME];
 	char        pass[MAX_LOGINNAME];
 	int         failures;
 	int         inuse;
@@ -73,6 +76,84 @@ typedef struct
 
 static account_t accounts[MAX_ACCOUNTS];
 static int       num_accounts = 0;
+
+static qbool SV_ParseIPv6AccountAddress(const char *name, ipfilter_t *filter)
+{
+	char address[MAX_ACCOUNTNAME];
+
+	if (!strchr(name, ':') || strchr(name, '%')) {
+		return false;
+	}
+	if (*name == '[') {
+		const char *end = strchr(name, ']');
+		int length;
+
+		if (!end || (end[1] && end[1] != '/')) {
+			return false;
+		}
+		length = snprintf(address, sizeof(address), "%.*s%s", (int)(end - name - 1), name + 1, end + 1);
+		if (length < 0 || (size_t)length >= sizeof(address)) {
+			return false;
+		}
+		name = address;
+	}
+	return StringToFilter(name, filter) && filter->address.type == NA_IPV6 && filter->prefix > 0;
+}
+
+static const char *SV_AccountKey(const char *name)
+{
+	ipfilter_t filter;
+
+	return SV_ParseIPv6AccountAddress(name, &filter) ? SV_FilterString(&filter) : name;
+}
+
+static qbool SV_HasIPv4RealIP(const client_t *cl)
+{
+	// Signon can set the IPv4 type even when the realip probe was skipped.
+	return cl->realip.type == NA_IP && cl->realip.ip[0] != 0;
+}
+
+static int SV_FindIPv6Account(const netadr_t *address)
+{
+	int i, best = -1;
+
+	if (address->type != NA_IPV6) {
+		return -1;
+	}
+	for (i = 0; i < num_accounts; i++) {
+		const account_t *acc = &accounts[i];
+
+		if (acc->state != a_free && acc->use == use_ip && SV_FilterMatches(&acc->address, address) &&
+		    (best < 0 || acc->address.prefix > accounts[best].address.prefix)) {
+			best = i;
+		}
+	}
+	return best;
+}
+
+static qbool SV_DropIPv6AccountClients(int index, qbool check_overlaps)
+{
+	int i;
+
+	if (accounts[index].use != use_ip || accounts[index].address.address.type != NA_IPV6) {
+		return false;
+	}
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		client_t *cl = &svs.clients[i];
+		const account_t *account;
+
+		if (cl->state < cs_connected || cl->logged <= 0 || cl->logged > num_accounts || cl->logged_in_via_web) {
+			continue;
+		}
+		account = &accounts[cl->logged - 1];
+		if (cl->logged == index + 1 ||
+		    (check_overlaps && account->use == use_ip && account->address.address.type == NA_IPV6 &&
+		     SV_FindIPv6Account(&cl->realip) == index)) {
+			SV_DropClient(cl);
+		}
+	}
+	return true;
+}
 
 static qbool validAcc(char* acc)
 {
@@ -130,6 +211,146 @@ static void WriteAccounts(void)
 	FS_FlushFSHash();
 }
 
+#define ACCOUNT_LINE_SIZE 256
+
+static const char account_whitespace[] = " \t\r\n\v\f";
+
+typedef struct {
+	char text[ACCOUNT_LINE_SIZE];
+	const char *end;
+} account_field_t;
+
+static qbool SV_ReadAccountLine(FILE *f, char *line)
+{
+	if (!fgets(line, ACCOUNT_LINE_SIZE, f)) {
+		return false;
+	}
+	if (!strchr(line, '\n') && !feof(f)) {
+		int ch;
+
+		while ((ch = fgetc(f)) != '\n' && ch != EOF) {
+		}
+		Con_Printf("Account line is too long\n");
+		*line = '\0';
+	}
+	return true;
+}
+
+static int SV_ScanAccountFields(const char *line, account_field_t *fields, int capacity)
+{
+	int count;
+
+	for (count = 0; count < capacity; count++) {
+		size_t length;
+
+		line += strspn(line, account_whitespace);
+		length = strcspn(line, account_whitespace);
+		if (!length) {
+			break;
+		}
+		memcpy(fields[count].text, line, length);
+		fields[count].text[length] = '\0';
+		line += length;
+		fields[count].end = line;
+	}
+	return count;
+}
+
+static qbool SV_ParseAccountNumber(const char *text, long min, long max, long *number)
+{
+	char *end;
+
+	errno = 0;
+	*number = strtol(text, &end, 10);
+	return end != text && !*end && errno != ERANGE && *number >= min && *number <= max;
+}
+
+// Returns the number of fields consumed, 0 for an invalid record, or -1 if incomplete.
+static int SV_ParseAccountFields(const account_field_t *fields, int count, account_t *acc)
+{
+	const char *name = fields[0].text;
+	ipfilter_t filter;
+	qbool ipv4, ipv6, has_failures;
+	long state, failures = 0;
+
+	if (count < 3) {
+		return -1;
+	}
+	if (strlen(fields[1].text) >= MAX_LOGINNAME || !SV_ParseAccountNumber(fields[2].text, a_free, a_blocked, &state)) {
+		return 0;
+	}
+
+	// Legacy IPv4 records are identified by their address, even with a trailing field.
+	ipv4 = strlen(name) < MAX_LOGINNAME && StringToFilter(name, &filter) && filter.address.type == NA_IP;
+	has_failures = count == 4 && SV_ParseAccountNumber(fields[3].text, 0, INT_MAX - 1, &failures);
+	ipv6 = !ipv4 && !has_failures && SV_ParseIPv6AccountAddress(name, &filter);
+	if (!ipv4 && !ipv6 && !has_failures) {
+		return count == 3 ? -1 : 0;
+	}
+	if (!ipv6 && strlen(name) >= MAX_LOGINNAME) {
+		return 0;
+	}
+
+	if (acc) {
+		if (ipv4 || ipv6) {
+			acc->use = use_ip;
+			acc->address = filter;
+		}
+		strlcpy(acc->login, ipv6 ? SV_FilterString(&filter) : name, sizeof(acc->login));
+		strlcpy(acc->pass, fields[1].text, sizeof(acc->pass));
+		acc->state = (acc_state_t)state;
+		acc->failures = ipv4 || ipv6 ? 0 : (int)failures;
+	}
+	// An older writer could put an extra state field at the end of an IPv4 row.
+	if (ipv4 && has_failures && failures <= a_blocked &&
+	    !fields[3].end[strspn(fields[3].end, account_whitespace)]) {
+		return 4;
+	}
+	return ipv4 || ipv6 ? 3 : 4;
+}
+
+static qbool SV_ReadAccount(FILE *f, char *line, account_t *acc)
+{
+	account_field_t fields[4];
+	int count = SV_ScanAccountFields(line, fields, 4);
+	int used;
+	char continuation[ACCOUNT_LINE_SIZE];
+	fpos_t next_line;
+
+	if (!count) {
+		*line = '\0';
+		return true;
+	}
+	used = SV_ParseAccountFields(fields, count, acc);
+	if (used < 0) {
+		if (fgetpos(f, &next_line) != 0) {
+			return false;
+		}
+		while (used < 0 && SV_ReadAccountLine(f, continuation)) {
+			account_field_t next[4];
+			int available = SV_ScanAccountFields(continuation, next, 4);
+			int take = min(available, 4 - count);
+
+			// A complete record on the next line takes precedence over a continuation.
+			if (SV_ParseAccountFields(next, available, NULL) > 0) {
+				break;
+			}
+			memcpy(fields + count, next, take * sizeof(*fields));
+			count += take;
+			used = SV_ParseAccountFields(fields, count, acc);
+		}
+		if (used <= 0) {
+			fsetpos(f, &next_line);
+		}
+	}
+	if (used <= 0) {
+		return false;
+	}
+	// Continue with the next record, which may start on the same line.
+	memmove(line, fields[used - 1].end, strlen(fields[used - 1].end) + 1);
+	return true;
+}
+
 /*
 =================
 SV_LoadAccounts
@@ -137,10 +358,11 @@ SV_LoadAccounts
 loads account list from disk
 =================
 */
-qbool StringToFilter(char* s, ipfilter_t* f);
 void SV_LoadAccounts(void)
 {
 	int i;
+	char line[ACCOUNT_LINE_SIZE] = "";
+	qbool had_ipv6_account[MAX_CLIENTS] = {0};
 	FILE* f;
 	account_t* acc = accounts;
 	client_t* cl;
@@ -162,31 +384,24 @@ void SV_LoadAccounts(void)
 		return;
 	}
 
-	while (!feof(f))
+	// Retain the login method when account indices are reassigned on a map change.
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		cl = &svs.clients[i];
+		if (cl->state >= cs_connected && cl->realip.type == NA_IPV6 &&
+		    cl->logged > 0 && cl->logged <= num_accounts && !cl->logged_in_via_web) {
+			had_ipv6_account[i] = accounts[cl->logged - 1].use == use_ip;
+		}
+	}
+
+	while (acc < accounts + MAX_ACCOUNTS && (*line || SV_ReadAccountLine(f, line)))
 	{
 		memset(acc, 0, sizeof(account_t));
-		// cap %s reads at MAX_LOGINNAME-1 (40); login/pass are char[MAX_LOGINNAME]
-		if (fscanf(f, "%40s", acc->login) != 1) {
+		if (!SV_ReadAccount(f, line, acc)) {
 			Con_Printf("Error reading account data\n");
-			break;
+			*line = '\0';
+			continue;
 		}
-		if (StringToFilter(acc->login, &acc->address) && acc->address.address.type == NA_IP)
-		{
-			strlcpy(acc->pass, acc->login, MAX_LOGINNAME);
-			acc->use = use_ip;
-			if (fscanf(f, "%40s %d\n", acc->pass, (int*)&acc->state) != 2) {
-				Con_Printf("Error reading account data\n");
-				break;
-			}
-		}
-		else {
-			if (fscanf(f, "%40s %d %d\n", acc->pass, (int*)&acc->state, &acc->failures) != 3) {
-				Con_Printf("Error reading account data\n");
-				break;
-			}
-		}
-
-		if (acc->state != a_free) // lol?
+		if (acc->state != a_free)
 			acc++;
 	}
 
@@ -206,13 +421,23 @@ void SV_LoadAccounts(void)
 		if (cl->logged_in_via_web)
 			continue;
 
-		for (i = 0, acc = accounts; i < num_accounts; i++, acc++)
-			if ((acc->use == use_log && !strncmp(acc->login, cl->login, CLIENT_LOGIN_LEN))
-				|| (acc->use == use_ip && cl->realip.type != NA_IPV6 && !strcmp(acc->login, NET_BaseAdrToString(cl->realip))))
-				break;
+		if (had_ipv6_account[cl - svs.clients]) {
+			i = SV_FindIPv6Account(&cl->realip);
+		} else {
+			const char *ipv4 = SV_HasIPv4RealIP(cl) ? NET_BaseAdrToString(cl->realip) : NULL;
 
-		if (i < num_accounts && acc->state == a_ok)
+			for (i = 0; i < num_accounts; i++) {
+				acc = &accounts[i];
+				if ((acc->use == use_log && !strncmp(acc->login, cl->login, CLIENT_LOGIN_LEN)) ||
+				    (acc->use == use_ip && ipv4 && !strcmp(acc->login, ipv4))) {
+					break;
+				}
+			}
+		}
+
+		if (i >= 0 && i < num_accounts && accounts[i].state == a_ok)
 		{
+			acc = &accounts[i];
 			// login again if possible
 			if (!acc->inuse || acc->use == use_ip)
 			{
@@ -244,6 +469,7 @@ void SV_CreateAccount_f(void)
 	int i, spot, c;
 	ipfilter_t adr;
 	quse_t use;
+	const char *name = Cmd_Argv(1);
 
 	if (Cmd_Argc() < 2)
 	{
@@ -257,13 +483,22 @@ void SV_CreateAccount_f(void)
 		return;
 	}
 
-	if (StringToFilter(Cmd_Argv(1), &adr) && adr.address.type == NA_IP)
+	if (SV_ParseIPv6AccountAddress(name, &adr) || (StringToFilter(name, &adr) && adr.address.type == NA_IP))
 	{
 		use = use_ip;
 		if (Cmd_Argc() < 3)
 		{
 			Con_Printf("usage: acc_create <address> <username>\nmaximum %d characters for username\n", MAX_LOGINNAME - 1); //bliP; address typo
 			return;
+		}
+		if (adr.address.type == NA_IPV6) {
+			const char *alias = Cmd_Argv(2);
+
+			if (Cmd_Argc() != 3 || !*alias || strlen(alias) >= MAX_LOGINNAME || strpbrk(alias, " \t\r\n\v\f")) {
+				Con_Printf("usage: acc_create <IPv6 address[/prefix]> <username>\n");
+				return;
+			}
+			name = SV_FilterString(&adr);
 		}
 	}
 	else
@@ -293,7 +528,7 @@ void SV_CreateAccount_f(void)
 			continue;
 		}
 
-		if (!strcasecmp(accounts[i].login, Cmd_Argv(1)) ||
+		if (!strcasecmp(accounts[i].login, name) ||
 			(use == use_ip && !strcasecmp(accounts[i].login, Cmd_Argv(2))))
 			break;
 
@@ -311,7 +546,8 @@ void SV_CreateAccount_f(void)
 
 	// create an account
 	num_accounts++;
-	strlcpy(accounts[spot].login, Cmd_Argv(1), MAX_LOGINNAME);
+	memset(&accounts[spot], 0, sizeof(accounts[spot]));
+	strlcpy(accounts[spot].login, name, use == use_ip && adr.address.type == NA_IPV6 ? MAX_ACCOUNTNAME : MAX_LOGINNAME);
 	if (Cmd_Argc() == 3)
 		i = 2;
 	else
@@ -321,6 +557,9 @@ void SV_CreateAccount_f(void)
 
 	accounts[spot].state = a_ok;
 	accounts[spot].use = use;
+	if (use == use_ip) {
+		accounts[spot].address = adr;
+	}
 
 	Con_Printf("login %s created\n", Cmd_Argv(1));
 	WriteAccounts();
@@ -337,6 +576,7 @@ removes the login
 void SV_RemoveAccount_f(void)
 {
 	int i, c, j;
+	const char *name = SV_AccountKey(Cmd_Argv(1));
 
 	if (Cmd_Argc() < 2)
 	{
@@ -349,9 +589,9 @@ void SV_RemoveAccount_f(void)
 		if (accounts[i].state == a_free)
 			continue;
 
-		if (!strcasecmp(accounts[i].login, Cmd_Argv(1))) {
+		if (!strcasecmp(accounts[i].login, name)) {
 			// Logout anyone using this login
-			if ((int)sv_login.value == 1) {
+			if (!SV_DropIPv6AccountClients(i, false) && (int)sv_login.value == 1) {
 				// Mandatory web logins, or using local files
 				if (LoginMustHaveLocalAccount()) {
 					for (j = 0; j < MAX_CLIENTS; ++j) {
@@ -361,6 +601,19 @@ void SV_RemoveAccount_f(void)
 							SV_Logout(cl);
 							SV_DropClient(cl);
 						}
+					}
+				}
+			}
+
+			// Clear references to the deleted account before its slot can be reused.
+			for (j = 0; j < MAX_CLIENTS; ++j) {
+				client_t *cl = &svs.clients[j];
+
+				if (cl->logged == i + 1) {
+					if (cl->logged_in_via_web || cl->state < cs_connected) {
+						cl->logged = 0;
+					} else {
+						SV_Logout(cl);
 					}
 				}
 			}
@@ -414,7 +667,9 @@ void SV_ListAccount_f(void)
 	{
 		if (accounts[i].state != a_free)
 		{
-			Con_Printf("%.16s %s\n", accounts[i].login, accounts[i].state == a_ok ? "" : "blocked");
+			int width = accounts[i].address.address.type == NA_IPV6 ? MAX_ACCOUNTNAME - 1 : 16;
+
+			Con_Printf("%.*s %s\n", width, accounts[i].login, accounts[i].state == a_ok ? "" : "blocked");
 			c++;
 		}
 	}
@@ -432,18 +687,22 @@ blocks/unblocks an account
 void SV_blockAccount(qbool block)
 {
 	int i, j;
+	const char *name = SV_AccountKey(Cmd_Argv(1));
 
 	for (i = 0; i < num_accounts; i++)
 	{
 		if (accounts[i].state == a_free)
 			continue;
 
-		if (!strcasecmp(accounts[i].login, Cmd_Argv(1)))
+		if (!strcasecmp(accounts[i].login, name))
 		{
 			if (block) {
 				accounts[i].state = a_blocked;
 				Con_Printf("account %s blocked\n", Cmd_Argv(1));
 
+				if (SV_DropIPv6AccountClients(i, true)) {
+					return;
+				}
 				for (j = 0; j < MAX_CLIENTS; ++j) {
 					if (!strcasecmp(svs.clients[j].login, accounts[i].login)) {
 						SV_DropClient(&svs.clients[j]);
@@ -579,7 +838,6 @@ called on connect after cmd new is issued
 qbool SV_Login(client_t* cl)
 {
 	extern cvar_t sv_registrationinfo;
-	char* ip;
 
 	// is sv_login is disabled, login is not necessery
 	if (!(int)sv_login.value) {
@@ -605,8 +863,22 @@ qbool SV_Login(client_t* cl)
 	}
 
 	// check for account for ip
-	ip = NET_BaseAdrToString(cl->realip);
-	if (cl->realip.type != NA_IPV6 && (cl->logged = checklogin(ip, ip, use_ip)) > 0)
+	if (cl->realip.type == NA_IPV6) {
+		int i = SV_FindIPv6Account(&cl->realip);
+
+		if (i >= 0 && accounts[i].state == a_ok) {
+			if (LoginMustHaveLocalAccount()) {
+				accounts[i].failures = 0;
+				accounts[i].inuse++;
+			}
+			cl->logged = i + 1;
+		}
+	} else if (SV_HasIPv4RealIP(cl)) {
+		char *ip = NET_BaseAdrToString(cl->realip);
+
+		cl->logged = checklogin(ip, ip, use_ip);
+	}
+	if (cl->logged > 0)
 	{
 		strlcpy(cl->login, accounts[cl->logged - 1].pass, CLIENT_LOGIN_LEN);
 		return true;

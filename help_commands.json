@@ -159,7 +159,8 @@
     "system-generated": true
   },
   "acc_create": {
-    "system-generated": true
+    "description": "Creates a local password account or an IP account. An IPv6 account matches the verified realip and accepts an exact address or a CIDR prefix from /1 to /128. The most specific matching IPv6 account takes precedence. IPv6 entries are saved in canonical form. Keep a copy of the accounts file before adding IPv6 entries if you may need to run an older server.",
+    "syntax": "<login> [<password>] | <address[/prefix]> <username>"
   },
   "acc_list": {
     "system-generated": true

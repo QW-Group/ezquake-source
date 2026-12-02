@@ -2069,7 +2069,7 @@ cvar_t	filterban = {"filterban", "1"};
 StringToFilter
 =================
 */
-qbool StringToFilter (char *s, ipfilter_t *f)
+qbool StringToFilter (const char *s, ipfilter_t *f)
 {
 	size_t i;
 
@@ -2152,7 +2152,7 @@ static qbool SV_SameIPFilter(const ipfilter_t *a, const ipfilter_t *b)
 	return NET_CompareBaseAdr(a->address, b->address) && !memcmp(a->mask, b->mask, sizeof(a->mask));
 }
 
-static qbool SV_FilterMatches(const ipfilter_t *filter, const netadr_t *address)
+qbool SV_FilterMatches(const ipfilter_t *filter, const netadr_t *address)
 {
 	const qbool ipv6 = address->type == NA_IPV6;
 	const byte *ip = ipv6 ? address->ip6 : address->ip;
@@ -2171,7 +2171,7 @@ static qbool SV_FilterMatches(const ipfilter_t *filter, const netadr_t *address)
 	return true;
 }
 
-static const char *SV_FilterString(const ipfilter_t *filter)
+const char *SV_FilterString(const ipfilter_t *filter)
 {
 	const char *ip = NET_BaseAdrToString(filter->address);
 

@@ -907,6 +907,10 @@ typedef struct
 	ipfiltertype_t type;
 } ipfilter_t;
 
+qbool StringToFilter(const char *text, ipfilter_t *filter);
+qbool SV_FilterMatches(const ipfilter_t *filter, const netadr_t *address);
+const char *SV_FilterString(const ipfilter_t *filter);
+
 //bliP: penalty filters ->
 typedef enum {
 	ft_mute,
