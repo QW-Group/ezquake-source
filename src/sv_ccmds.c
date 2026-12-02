@@ -21,6 +21,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifndef CLIENTONLY
 #include "qwsvdef.h"
+#ifndef SERVERONLY
+#include "config_manager.h"
+#endif
 
 cvar_t	sv_cheats = {"sv_cheats", "0"};
 qbool	sv_allow_cheats = false;
@@ -1688,6 +1691,10 @@ Sets the gamedir and path to a different directory.
 void SV_Gamedir_f (void)
 {
 	char			*dir;
+#ifndef SERVERONLY
+	char			old_gamedir[sizeof(com_gamedirfile)];
+	qbool			old_rc;
+#endif
 
 	if (Cmd_Argc() == 1)
 	{
@@ -1709,10 +1716,23 @@ void SV_Gamedir_f (void)
 		Con_Printf ("you must disconnect before changing gamedir\n");
 		return;
 	}
+	old_rc = FS_FileInGameDir("quake.rc");
+	strlcpy(old_gamedir, com_gamedirfile, sizeof(old_gamedir));
 #endif
 
 	if (FS_SetGamedir(dir, false)) {
 		Info_SetValueForStarKey (svs.info, "*gamedir", dir, svs.info_size);
+#ifndef SERVERONLY
+		if (strcmp(old_gamedir, com_gamedirfile) && (old_rc || FS_FileInGameDir("quake.rc"))) {
+			// The server's own config runs while a map is being loaded, so the config is not reloaded there.
+			if (cbuf_current == &cbuf_server) {
+				Cfg_ExecuteModRC();
+			}
+			else {
+				Cfg_ReloadForGameDir();
+			}
+		}
+#endif
 	}
 }
 

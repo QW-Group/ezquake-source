@@ -735,14 +735,10 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 		NQP_Reset ();
 	}
 
+#ifdef WITH_NQPROGS
 	if (pr_nqprogs)
-	{
-		// register the cvars that NetQuake provides for mod use
-		const char **var, *nqcvars[] = {"gamecfg", "scratch1", "scratch2", "scratch3", "scratch4",
-			"saved1", "saved2", "saved3", "saved4", "savedgamecfg", "temp1", NULL};
-		for (var = nqcvars; *var; var++)
-			Cvar_Create((char *)/*stupid const warning*/ *var, "0", 0);
-	}
+		PR1_RegisterNQCvars();
+#endif
 
 	// run the frame start qc function to let progs check cvars
 	if (!pr_nqprogs)

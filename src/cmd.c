@@ -269,6 +269,22 @@ void Cbuf_InsertText (const char *text)
 	Cbuf_InsertTextEx (&cbuf_main, text);
 }
 
+// Empties the main buffer and returns a Q_malloc'ed copy of the text it held, NULL when it was empty.
+char *Cbuf_TakeText(void)
+{
+	size_t len = cbuf_main.text_end - cbuf_main.text_start;
+	char *text;
+
+	if (!len) {
+		return NULL;
+	}
+	text = (char *)Q_malloc(len + 1);
+	memcpy(text, cbuf_main.text_buf + cbuf_main.text_start, len);
+	text[len] = 0;
+	cbuf_main.text_start = cbuf_main.text_end = (cbuf_main.maxsize >> 1);
+	return text;
+}
+
 void Cbuf_Execute (void)
 {
 	Cbuf_ExecuteEx (&cbuf_main);

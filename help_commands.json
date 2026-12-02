@@ -705,7 +705,7 @@
   },
   "gamedir": {
     "description": "Specifies the directory where the QWPROGS.DAT file is found and other additional files such as maps, models, sound, and skins for Quake modifications.",
-    "remarks": "This command can be specified while a game is in progress, after the current map ends this command will take effect."
+    "remarks": "This command can be specified while a game is in progress, after the current map ends this command will take effect.\nEntering or leaving a game directory that has its own quake.rc loads the config again and then runs that quake.rc."
   },
   "gamma": {
     "description": "Legacy alias for the cvar `gl_gamma`. Gamma applied to the rendered framebuffer (range 0.3 to 3) when `vid_software_palette` is 1. Prefer `gl_gamma` in new configs."

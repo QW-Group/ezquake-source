@@ -66,6 +66,10 @@ void Cbuf_InsertText (const char *text);
 // inserted at the beginning of the buffer, before any remaining unexecuted
 // commands.
 
+char *Cbuf_TakeText(void);
+// empties the main buffer and returns its text (Q_malloc'ed, the caller
+// frees it), or NULL when nothing was waiting.
+
 void Cbuf_Execute (void);
 // Pulls off \n terminated lines of text from the command buffer and sends
 // them through Cmd_ExecuteString.  Stops when the buffer is empty.

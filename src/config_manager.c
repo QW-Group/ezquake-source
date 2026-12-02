@@ -29,6 +29,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gl_model.h"
 #include "vfs.h"
 #include "csqc_client.h"
+#ifndef CLIENTONLY
+#include "server.h"
+#endif
 
 char *Key_KeynumToString (int keynum);
 
@@ -770,6 +773,61 @@ void Cfg_ExecuteDefaultConfig(void)
 	VFS_CLOSE(file);
 }
 
+// Runs the quake.rc of the game directory without its default.cfg and config.cfg, and without an exec
+// of an autoexec.cfg that does not exist. True when it queued an exec of autoexec.cfg.
+qbool Cfg_ExecuteModRC(void)
+{
+	static const char *legacy_configs[] = {"default.cfg", "config.cfg", NULL};
+	char *rc, *line, *next;
+	const char *args, **name;
+	qbool skip, autoexec = false;
+	vfsfile_t *vf;
+
+	if (!FS_FileInGameDir("quake.rc")) {
+		return false;
+	}
+	rc = (char *)FS_LoadGameConfig("quake.rc", NULL);
+	if (!rc) {
+		return false;
+	}
+
+#if defined(WITH_NQPROGS) && !defined(CLIENTONLY)
+	PR1_RegisterNQCvars();
+#endif
+	// it sets cvars of other engines
+	Cbuf_AddText("cl_warncmd 0\n");
+	for (line = rc; line && *line; line = next) {
+		next = strchr(line, '\n');
+		if (next) {
+			*next++ = 0;
+		}
+
+		args = COM_Parse(line);
+		skip = false;
+		if (args && !strcasecmp(com_token, "exec") && COM_Parse(args)) {
+			for (name = legacy_configs; *name && !skip; name++) {
+				skip = !strcasecmp(com_token, *name);
+			}
+			if (!strcasecmp(com_token, "autoexec.cfg")) {
+				if ((vf = FS_OpenGameConfig("autoexec.cfg", NULL))) {
+					VFS_CLOSE(vf);
+					autoexec = true;
+				}
+				else {
+					skip = true;
+				}
+			}
+		}
+		if (!skip) {
+			Cbuf_AddText(line);
+			Cbuf_AddText("\n");
+		}
+	}
+	Cbuf_AddText("cl_warncmd 1\n");
+	Q_free(rc);
+	return autoexec;
+}
+
 static void ResetConfigs(qbool explicit_reset, qbool read_legacy_configs)
 {
 	vfsfile_t *v;
@@ -1026,6 +1084,10 @@ qbool LoadCfg(FILE *f)
 	return true;
 }
 
+// The config file the last load used, and whether it came from the home directory.
+static char cfg_loaded_name[MAX_PATH];
+static qbool cfg_loaded_from_home;
+
 /*
 	example how it works
 	
@@ -1036,21 +1098,16 @@ qbool LoadCfg(FILE *f)
 	quakedir/ezquake/configs/testcfg.cfg
 	built-in ezquake config
 */
-void LoadConfig_f(void)
+static qbool Cfg_LoadConfig(const char *name, qbool use_home)
 {
 	FILE	*f = NULL;
 	char	filename[MAX_PATH] = {0},
 			fullname[MAX_PATH] = {0},
-			fullname_moddefault[MAX_PATH] = {0},
-			*arg1;
-	int		use_home;
+			fullname_moddefault[MAX_PATH] = {0};
 
-	arg1 = COM_SkipPathWritable(Cmd_Argv(1));
-
-	snprintf(filename, sizeof(filename) - 4, "%s", arg1[0] ? arg1 : MAIN_CONFIG_FILENAME); // use config.cfg if no params was specified
+	snprintf(filename, sizeof(filename) - 4, "%s", name[0] ? name : MAIN_CONFIG_FILENAME); // use config.cfg if no params was specified
 
 	COM_ForceExtensionEx (filename, ".cfg", sizeof (filename));
-	use_home = cfg_use_home.integer || !host_everything_loaded;
 
 	// home
 	snprintf(fullname, sizeof(fullname), "%s/%s%s", com_homedir, (strcmp(com_gamedirfile, "qw") == 0) ? "" : va("%s/", com_gamedirfile), filename);
@@ -1083,8 +1140,10 @@ void LoadConfig_f(void)
 
 	if (f == NULL) {
 		Com_Printf("Couldn't load %s %s\n", filename, (cfg_use_gamedir.integer) ? "(using gamedir search)" : "(not using gamedir search)");
-		return;
+		return false;
 	}
+	strlcpy(cfg_loaded_name, filename, sizeof(cfg_loaded_name));
+	cfg_loaded_from_home = use_home;
 
 	con_suppress = true;
 	ResetConfigs(false, true);
@@ -1110,6 +1169,32 @@ void LoadConfig_f(void)
 	Cbuf_AddText ("f_cfgload\n");
 
 	Cbuf_AddText ("cl_warncmd 1\n");
+	return true;
+}
+
+void LoadConfig_f(void)
+{
+	Cfg_LoadConfig(COM_SkipPathWritable(Cmd_Argv(1)), cfg_use_home.integer || !host_everything_loaded);
+}
+
+// Loads the config again and runs the game directory's quake.rc before the commands that were
+// queued behind the caller.
+void Cfg_ReloadForGameDir(void)
+{
+	char *pending = Cbuf_TakeText();
+
+	if (!Cfg_LoadConfig(cfg_loaded_name, cfg_use_home.integer || cfg_loaded_from_home)) {
+		// without a saved config, the defaults replace what the old game directory set up
+		con_suppress = true;
+		ResetConfigs(false, true);
+		con_suppress = false;
+	}
+	Cbuf_Execute();
+	Cfg_ExecuteModRC();
+	if (pending) {
+		Cbuf_AddText(pending);
+		Q_free(pending);
+	}
 }
 
 void DumpHUD_f(void)
