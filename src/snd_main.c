@@ -532,8 +532,15 @@ static sfx_t *S_FindName (char *name)
 			return &known_sfx[i];
 	}
 
-	if (num_sfx == MAX_SFX)
-		Sys_Error ("S_FindName: out of sfx_t");
+	if (num_sfx == MAX_SFX) {
+		static qbool warned;
+
+		if (!warned) {
+			Com_Printf ("S_FindName: no room for %s, %d sounds are known\n", name, MAX_SFX);
+			warned = true;
+		}
+		return NULL;
+	}
 
 	sfx = &known_sfx[i];
 	strlcpy (sfx->name, name, sizeof (sfx->name));
