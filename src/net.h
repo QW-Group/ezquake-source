@@ -286,6 +286,7 @@ typedef struct {
 
 void Netchan_Init (void);
 qbool Netchan_Transmit (netchan_t *chan, int length, byte *data);
+int Netchan_UnreliableRoom (const netchan_t *chan);
 void Netchan_OutOfBand (netsrc_t sock, netadr_t adr, int length, byte *data);
 void Netchan_OutOfBandPrint (netsrc_t sock, netadr_t adr, char *format, ...);
 qbool Netchan_Process (netchan_t *chan);
