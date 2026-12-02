@@ -1270,7 +1270,8 @@ static qbool Cmd_LegacyCommand (void)
 	}
 
 	recursive = true;
-	Cmd_ExecuteString(text);
+	// In the buffer of the old name, so that the new one gets the checks of that buffer.
+	Cmd_ExecuteStringEx(cbuf_current, text);
 	recursive = false;
 
 	return true;
