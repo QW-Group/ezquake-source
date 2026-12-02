@@ -1013,6 +1013,24 @@ void PF_tokenize (void)
 	G_FLOAT(OFS_RETURN) = Cmd_ArgcEx(&pr1_tokencontext);
 }
 
+// void(entity e, string s) clientcommand = #440
+// Runs a command that SV_ParseClientCommand did not handle itself.
+static void PF_clientcommand(void)
+{
+	int entnum = G_EDICTNUM(OFS_PARM0);
+	client_t *client;
+
+	if (entnum < 1 || entnum > MAX_CLIENTS) {
+		PR_RunError("PF_clientcommand: entity is not a client");
+	}
+	client = &svs.clients[entnum - 1];
+	if (client->state != cs_connected && client->state != cs_spawned) {
+		Con_Printf("PF_clientcommand: client is not active\n");
+		return;
+	}
+	SV_ExecuteUserCommandFromProgs(client, PF_VarString(1));
+}
+
 /*
 =================
 PF_argc
@@ -2854,6 +2872,7 @@ static void PF_checkextension (void)
 		"DP_QC_TRACEBOX",			// http://wiki.quakesrc.org/index.php/DP_QC_TRACEBOX
 		"DP_REGISTERCVAR",			// http://wiki.quakesrc.org/index.php/DP_REGISTERCVAR
 		"FTE_CALLTIMEOFDAY",        // http://wiki.quakesrc.org/index.php/FTE_CALLTIMEOFDAY
+		"KRIMZON_SV_PARSECLIENTCOMMAND",
 		"QSG_CVARSTRING",			// http://wiki.quakesrc.org/index.php/QSG_CVARSTRING
 		"ZQ_CLIENTCOMMAND",			// http://wiki.quakesrc.org/index.php/ZQ_CLIENTCOMMAND
 		"ZQ_ITEMS2",                // http://wiki.quakesrc.org/index.php/ZQ_ITEMS2
@@ -3022,7 +3041,11 @@ static struct { int num; builtin_t func; } ext_builtins[] =
 {336, PF_trailparticles},	// void(float effectnum, entity ent, vector start, vector end) trailparticles
 {337, PF_pointparticles},	// void(float effectnum, vector org, optional vector dir, optional float count) pointparticles
 {427, PF_te_explosion2},	// void(vector org, float color, float colorlength) te_explosion2
+{440, PF_clientcommand},	// void(entity e, string s) clientcommand
+{441, PF_tokenize},		// float(string s) tokenize
+{442, PF_argv},			// string(float n) argv
 {448, PF_cvar_string},	// string(string varname) cvar_string
+{514, PF_tokenize},		// float(string s) tokenize_console
 {531, PF_setpause},		//void(float pause) setpause
 {532, PF_precache_vwep_model},	// float(string model) precache_vwep_model = #532;
 };

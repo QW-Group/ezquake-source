@@ -3642,12 +3642,16 @@ static ucmd_t ucmds[] =
 	{NULL, NULL}
 };
 
-static qbool SV_ExecutePRCommand (void)
+static qbool SV_ExecutePRCommand (char *s)
 {
 	pr_global_struct->time = sv.time;
 	pr_global_struct->self = EDICT_TO_PROG(sv_player);
+	if (PR1_ParseClientCmd(s))
+		return true;
 	return PR_ClientCmd();
 }
+
+static qbool sv_usercmd_from_progs;
 
 /*
 ==================
@@ -3661,6 +3665,19 @@ static void SV_ExecuteUserCommand (char *s)
 	Cmd_TokenizeString (s);
 	sv_player = sv_client->edict;
 
+	// a command the progs handed back is not offered to them again
+	if (sv_usercmd_from_progs)
+	{
+		for (u=ucmds ; u->name ; u++) {
+			if (!strcmp (Cmd_Argv(0), u->name) ) {
+				u->func();
+				return;
+			}
+		}
+		Con_Printf("Bad user command: %s\n", Cmd_Argv(0));
+		return;
+	}
+
 	SV_BeginRedirect (RD_CLIENT);
 
 	for (u=ucmds ; u->name ; u++) {
@@ -3673,7 +3690,7 @@ static void SV_ExecuteUserCommand (char *s)
 		}
 	}
 
-	if (SV_ExecutePRCommand())
+	if (SV_ExecutePRCommand(s))
 		goto out;
 
 	if (u->name)
@@ -3683,6 +3700,20 @@ static void SV_ExecuteUserCommand (char *s)
 
 out:
 	SV_EndRedirect ();
+}
+
+// The clientcommand builtin: a command that the progs let through for the client.
+void SV_ExecuteUserCommandFromProgs(client_t *client, char *s)
+{
+	client_t *old_client = sv_client;
+	edict_t *old_player = sv_player;
+
+	sv_client = client;
+	sv_usercmd_from_progs = true;
+	SV_ExecuteUserCommand(s);
+	sv_usercmd_from_progs = false;
+	sv_client = old_client;
+	sv_player = old_player;
 }
 
 /*

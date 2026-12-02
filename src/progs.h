@@ -180,6 +180,7 @@ extern func_t mod_UserInfo_Changed, mod_localinfoChanged;
 extern func_t mod_ChatMessage;
 extern func_t mod_SpectatorConnect, mod_SpectatorDisconnect, mod_SpectatorThink;
 extern func_t GE_ClientCommand, GE_PausedTic, GE_ShouldPause;
+extern func_t mod_ParseClientCommand;
 
 extern int fofs_items2; // ZQ_ITEMS2 extension
 extern int fofs_vw_index;	// ZQ_VWEP
@@ -232,6 +233,7 @@ void PR1_GameClientPostThink(int spec);
 qbool PR1_ClientSay(int isTeamSay, char *message);
 void PR1_PausedTic(float duration);
 qbool PR1_ClientCmd(void);
+qbool PR1_ParseClientCmd(const char *text);
 
 #define PR1_GameSetChangeParms() PR_ExecuteProgram(PR_GLOBAL(SetChangeParms))
 #define PR1_GameSetNewParms() PR_ExecuteProgram(PR_GLOBAL(SetNewParms))

@@ -614,6 +614,7 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	mod_UserCmd = ED_FindFunctionOffset ("UserCmd");
 	mod_localinfoChanged = ED_FindFunctionOffset ("localinfoChanged");
 	GE_ClientCommand = ED_FindFunctionOffset ("GE_ClientCommand");
+	mod_ParseClientCommand = ED_FindFunctionOffset ("SV_ParseClientCommand");
 	GE_PausedTic = ED_FindFunctionOffset ("GE_PausedTic");
 	GE_ShouldPause = ED_FindFunctionOffset ("GE_ShouldPause");
 

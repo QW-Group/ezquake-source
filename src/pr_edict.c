@@ -78,6 +78,7 @@ static gefv_cache	gefvCache[GEFV_CACHESIZE] = {{NULL, ""}, {NULL, ""}};
 
 func_t mod_SpectatorConnect, mod_SpectatorThink, mod_SpectatorDisconnect;
 func_t GE_ClientCommand, GE_PausedTic, GE_ShouldPause;
+func_t mod_ParseClientCommand;
 
 func_t mod_ConsoleCmd, mod_UserCmd;
 func_t mod_UserInfo_Changed, mod_localinfoChanged;
@@ -1070,6 +1071,27 @@ qbool PR_ConsoleCmd(void)
 	}
 
 	return false;
+}
+
+// KRIMZON_SV_PARSECLIENTCOMMAND: the progs get the whole command and hand the ones they do not want
+// back through the clientcommand builtin.
+qbool PR1_ParseClientCmd(const char *text)
+{
+	static char text_copy[1024];
+
+#ifdef USE_PR2
+	if (sv_vm) {
+		return false;
+	}
+#endif
+	if (!mod_ParseClientCommand) {
+		return false;
+	}
+
+	strlcpy(text_copy, text, sizeof(text_copy));
+	PR1_SetString(&((int *)pr_globals)[OFS_PARM0], text_copy);
+	PR_ExecuteProgram(mod_ParseClientCommand);
+	return true;
 }
 
 qbool PR1_ClientCmd(void)

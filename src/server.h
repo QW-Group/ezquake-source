@@ -1107,6 +1107,7 @@ void SV_FindModelNumbers (void);
 //
 qbool SV_CheckClientMapSupport(client_t *client);
 void SV_ExecuteClientMessage (client_t *cl);
+void SV_ExecuteUserCommandFromProgs(client_t *client, char *s);
 void SV_UserInit (void);
 void SV_TogglePause (const char *msg, int bit);
 void ProcessUserInfoChange (client_t* sv_client, const char* key, const char* old_value);
