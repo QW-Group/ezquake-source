@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "crc.h"
 #include "gl_texture.h"
 #include "r_trace.h"
+#include "vfs.h"
 
 static void R_LoadTextureData(gltexture_t* glt, int width, int height, byte *data, int mode, int bpp);
 
@@ -410,6 +411,26 @@ byte* R_LoadImagePixels(const char *filename, int matchwidth, int matchheight, i
 	}
 
 	return NULL;
+}
+
+// True when the image that R_LoadImagePixels would load for filename comes from the game directory.
+qbool R_ImageInGameDir(const char *filename)
+{
+	char basename[MAX_QPATH], name[MAX_QPATH];
+	size_t i;
+
+	COM_StripExtension(filename, basename, sizeof(basename));
+	snprintf(name, sizeof(name), "%s.link", basename);
+	if (FS_FileInGameDir(name)) {
+		return true;
+	}
+	for (i = 0; i < sizeof(image_load_formats) / sizeof(image_load_formats[0]); ++i) {
+		snprintf(name, sizeof(name), "%s.%s", basename, image_load_formats[i].extension);
+		if (FS_FileInGameDir(name)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 texture_ref R_LoadTexturePixels(byte *data, const char *identifier, int width, int height, int mode)

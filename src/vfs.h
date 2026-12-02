@@ -148,5 +148,6 @@ typedef enum
 
 void FS_FlushFSHash(void);
 int FS_FLocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc);
+qbool FS_FileInGameDir(const char *filename);
 
 #endif /* __VFS_H__ */

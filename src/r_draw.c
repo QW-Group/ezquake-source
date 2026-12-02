@@ -35,6 +35,7 @@ $Id: gl_draw.c,v 1.104 2007-10-18 05:28:23 dkure Exp $
 #include "r_state.h"
 #include "r_trace.h"
 #include "r_renderer.h"
+#include "vfs.h"
 
 void CachePics_Init(void);
 void Draw_InitCharset(void);
@@ -416,6 +417,7 @@ mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
 	mpic_t *pic_24bit;
 	qpic_t *dat;
 	int lmp_len = 0;
+	qbool lmp_only;
 
 	// Check if the picture was already cached, if so inc refcount.
 	if ((fpic = CachePic_Find(path, true))) {
@@ -454,9 +456,12 @@ mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
 		}
 	}
 
+	// A lmp that a mod brings is not replaced by an image that was made for the base game's lmp.
+	lmp_only = dat && strcmp(com_gamedirfile, "qw") && FS_FileInGameDir(lmp_path) && !R_ImageInGameDir(path);
+
 	// Try loading the 24-bit picture.
 	// If that fails load the data for the lmp instead.
-	if ((pic_24bit = R_LoadPicImage(path, NULL, 0, 0, TEX_ALPHA))) {
+	if (!lmp_only && (pic_24bit = R_LoadPicImage(path, NULL, 0, 0, TEX_ALPHA))) {
 		// Only use the lmp-data if there was one.
 		if (dat) {
 			pic_24bit->width = dat->width;
