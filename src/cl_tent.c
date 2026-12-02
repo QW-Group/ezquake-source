@@ -61,6 +61,10 @@ typedef struct explosion_s
 	vec3_t origin;
 	float start;
 	model_t *model;
+	int firstframe;
+	int numframes; // 0 = through the model's last frame
+	float framerate;
+	qbool fade;
 } explosion_t;
 
 
@@ -100,9 +104,84 @@ void CL_InitTEntsCvar(void)
 	Cvar_ResetCurrentGroup();
 }
 
+// Particle effects the server numbered with svc_fte_precache; [0] is unused.
+#define MAX_SERVER_PARTICLE_EFFECTS 1024
+
+typedef struct {
+	char *name;
+	int type;  // scripted effect type, valid while refresh is pscript_refreshcount
+	int refresh;
+} server_particle_effect_t;
+
+static server_particle_effect_t cl_server_peffects[MAX_SERVER_PARTICLE_EFFECTS];
+
+static void CL_ClearServerParticleEffects(void)
+{
+	int i;
+
+	for (i = 1; i < MAX_SERVER_PARTICLE_EFFECTS; i++) {
+		Q_free(cl_server_peffects[i].name);
+	}
+	memset(cl_server_peffects, 0, sizeof(cl_server_peffects));
+}
+
+void CL_SetServerParticleEffect(int index, const char *name)
+{
+	server_particle_effect_t *e;
+
+	if (index < 1 || index >= MAX_SERVER_PARTICLE_EFFECTS || !name || !name[0]) {
+		return;
+	}
+	e = &cl_server_peffects[index];
+	Q_free(e->name);
+	e->name = Q_strdup(name);
+	e->type = P_INVALID;
+	e->refresh = 0;
+}
+
+int CL_FindServerParticleEffect(const char *name)
+{
+	int i;
+
+	if (!name || !name[0]) {
+		return 0;
+	}
+	for (i = 1; i < MAX_SERVER_PARTICLE_EFFECTS; i++) {
+		if (cl_server_peffects[i].name && !strcmp(cl_server_peffects[i].name, name)) {
+			return i;
+		}
+	}
+	return 0;
+}
+
+const char *CL_ServerParticleEffectName(int index)
+{
+	if (index < 1 || index >= MAX_SERVER_PARTICLE_EFFECTS) {
+		return NULL;
+	}
+	return cl_server_peffects[index].name;
+}
+
+int CL_ServerParticleEffectType(int index)
+{
+	server_particle_effect_t *e;
+
+	if (index < 1 || index >= MAX_SERVER_PARTICLE_EFFECTS || !cl_server_peffects[index].name) {
+		return P_INVALID;
+	}
+	e = &cl_server_peffects[index];
+	if (e->refresh != pscript_refreshcount) {
+		e->type = PScript_FindParticleType(e->name);
+		e->refresh = pscript_refreshcount;
+	}
+	return e->type;
+}
+
 void CL_ClearTEnts(void) 
 {
 	int i;
+
+	CL_ClearServerParticleEffects();
 
 	cl_explo_mod = cl_bolt1_mod = cl_bolt2_mod = cl_bolt3_mod = cl_beam_mod = NULL;
 
@@ -397,6 +476,63 @@ void CL_ExplosionSprite(vec3_t pos)
 	if (!cl_explo_mod)
 		cl_explo_mod = Mod_CustomModel(custom_model_explosion, true);
 	ex->model = cl_explo_mod;
+	ex->firstframe = 0;
+	ex->numframes = 0;
+	ex->framerate = 10;
+	ex->fade = false;
+}
+
+void CL_ModelEffect(vec3_t org, model_t *model, int startframe, int framecount, float framerate)
+{
+	explosion_t *ex;
+
+	// The rate must be positive for the effect to end and finite for it to have a frame.
+	if (!model || !(framerate > 0) || !isfinite(framerate)) {
+		return;
+	}
+	if (startframe < 0 || startframe >= model->numframes || framecount < 0) {
+		return;
+	}
+	if (framecount > model->numframes - startframe) {
+		framecount = 0;
+	}
+
+	ex = CL_AllocExplosion();
+	VectorCopy(org, ex->origin);
+	ex->start = cl.time;
+	ex->model = model;
+	ex->firstframe = startframe;
+	ex->numframes = framecount;
+	ex->framerate = framerate;
+	ex->fade = (model->type != mod_sprite);
+}
+
+void CL_ParseEffect(qbool effect2)
+{
+	vec3_t org;
+	int modelindex, startframe, framecount, framerate;
+
+	org[0] = MSG_ReadCoord();
+	org[1] = MSG_ReadCoord();
+	org[2] = MSG_ReadCoord();
+	if (effect2) {
+		modelindex = (unsigned short)MSG_ReadShort();
+		startframe = (unsigned short)MSG_ReadShort();
+	}
+	else {
+		modelindex = MSG_ReadByte();
+		startframe = MSG_ReadByte();
+	}
+	framecount = MSG_ReadByte();
+	framerate = MSG_ReadByte();
+
+	if (msg_badread || CL_Demo_SkipMessage(true)) {
+		return;
+	}
+	if (modelindex >= MAX_MODELS) {
+		return;
+	}
+	CL_ModelEffect(org, cl.model_precache[modelindex], startframe, framecount, framerate);
 }
 
 /* dir may be NULL. Returns true when the effect ran, so the caller skips its own particles. */
@@ -898,10 +1034,10 @@ qbool CL_TE_ParticleBox(int type, vec3_t mins, vec3_t maxs, vec3_t dir, int coun
 {
 	switch (type) {
 		case TEDP_BLOODSHOWER:
-			return PScript_RunParticleCube(PScript_FindParticleType("te_bloodshower"), mins, maxs, dir, count, 0, false);
+			return PScript_RunParticleCube(PScript_FindParticleType("te_bloodshower"), mins, maxs, dir, NULL, count, 0, false);
 
 		case TEDP_PARTICLECUBE:
-			return PScript_RunParticleCube(P_INVALID, mins, maxs, dir, count, color, gravity);
+			return PScript_RunParticleCube(P_INVALID, mins, maxs, dir, NULL, count, color, gravity);
 
 		case TEDP_PARTICLERAIN:
 			return PScript_RunParticleWeather(mins, maxs, dir, count, color, "rain");
@@ -1304,6 +1440,84 @@ void CL_ParseTEnt (void)
 	temp_entities.count = (temp_entities.count + 1 >= MAX_TEMP_ENTITIES) ? 0 : temp_entities.count + 1;
 }
 
+// Runs a scripted trail, keeping key, when given, to the trail of that type.
+static qbool CL_ServerParticleTrail(vec3_t start, vec3_t end, int type, int dlkey, trailkey_t *key, int *keytype)
+{
+	if (type == P_INVALID) {
+		return false;
+	}
+	if (key) {
+		PScript_MatchTrailstate(key, keytype, type);
+	}
+	return PScript_ParticleTrail(start, end, type, 1, dlkey, key);
+}
+
+void CL_ParseTrailParticles(void)
+{
+	int ent, effect;
+	vec3_t start, end;
+	trailkey_t *key = NULL;
+	int *keytype = NULL;
+	int dlkey = 0;
+
+	ent = (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) ? MSG_RD_ReadEntityRef() : (unsigned short)MSG_ReadShort();
+	effect = (unsigned short)MSG_ReadShort();
+
+	start[0] = MSG_ReadCoord();
+	start[1] = MSG_ReadCoord();
+	start[2] = MSG_ReadCoord();
+	end[0] = MSG_ReadCoord();
+	end[1] = MSG_ReadCoord();
+	end[2] = MSG_ReadCoord();
+
+	if (msg_badread || CL_Demo_SkipMessage(true)) {
+		return;
+	}
+
+	if (ent > 0 && ent < CL_MAX_EDICTS) {
+		key = &cl_entities[ent].pscript_msgtrail;
+		keytype = &cl_entities[ent].pscript_msgtype;
+		dlkey = ent;
+	}
+
+	// The scripted and the classic fallback are both the gib trail.
+	if (!CL_ServerParticleTrail(start, end, CL_ServerParticleEffectType(effect), dlkey, key, keytype) &&
+		!CL_ServerParticleTrail(start, end, PScript_EffectType(PSCRIPT_TR_BLOOD), dlkey, key, keytype)) {
+		R_ParticleTrail(start, end, BLOOD_TRAIL);
+	}
+}
+
+void CL_ParsePointParticles(qbool compact)
+{
+	int effect;
+	float count;
+	vec3_t org, dir;
+
+	effect = (unsigned short)MSG_ReadShort();
+	org[0] = MSG_ReadCoord();
+	org[1] = MSG_ReadCoord();
+	org[2] = MSG_ReadCoord();
+	if (compact) {
+		VectorClear(dir);
+		count = 1;
+	}
+	else {
+		dir[0] = MSG_ReadCoord();
+		dir[1] = MSG_ReadCoord();
+		dir[2] = MSG_ReadCoord();
+		count = (unsigned short)MSG_ReadShort();
+	}
+
+	if (msg_badread || CL_Demo_SkipMessage(true)) {
+		return;
+	}
+
+	if (!PScript_RunParticleEffectState(org, dir, count, CL_ServerParticleEffectType(effect), NULL) &&
+		!PScript_RunParticleEffect(org, dir, 15, 15)) {
+		R_RunParticleEffect(org, dir, 15, 15);
+	}
+}
+
 void vectoangles(vec3_t vec, vec3_t ang);
 
 #define MAX_LIGHTNINGBEAMS 10
@@ -1524,7 +1738,8 @@ static void CL_UpdateBeams(void)
 
 static void CL_UpdateExplosions(void)
 {
-	int f;
+	int f, numframes;
+	double progress;
 	explosion_t	*ex, *next, *hnode;
 	entity_t ent;
 
@@ -1534,16 +1749,29 @@ static void CL_UpdateExplosions(void)
 	hnode = &cl_explosions_headnode;
 	for (ex = hnode->next; ex != hnode; ex = next) {
 		next = ex->next;
-		f = 10 * (cl.time - ex->start);
+		progress = ex->framerate * (cl.time - ex->start);
+		numframes = ex->numframes ? ex->numframes : ex->model->numframes - ex->firstframe;
 
-		if (f >= ex->model->numframes) {
+		if (progress >= numframes) {
 			CL_FreeExplosion (ex);
 			continue;
 		}
+		f = progress;
 
 		VectorCopy (ex->origin, ent.origin);
 		ent.model = ex->model;
-		ent.frame = f;
+		ent.frame = ex->firstframe + f;
+		if (ex->fade) {
+			// Blends in from the previous frame, and fades from 1 towards 0, which is opaque.
+			ent.oldframe = f ? ent.frame - 1 : ent.frame;
+			ent.framelerp = progress - f;
+			ent.alpha = 1 - progress / numframes;
+		}
+		else {
+			ent.oldframe = 0;
+			ent.framelerp = 0;
+			ent.alpha = 0;
+		}
 
 		CL_AddEntity (&ent);
 	}

@@ -203,7 +203,8 @@ episode_t    episodes[] = {
 		}
 
 		Cbuf_AddText("disconnect;sv_progsname qwprogs;");
-		if (menu_botmatch_gamedir.string[0]) {
+		// The value is pasted into a command line.
+		if (menu_botmatch_gamedir.string[0] && !strpbrk(menu_botmatch_gamedir.string, "\";\r\n$")) {
 			Cbuf_AddText(va("gamedir \"%s\";", menu_botmatch_gamedir.string));
 		}
 		if (menu_botmatch_mod_old.integer) {

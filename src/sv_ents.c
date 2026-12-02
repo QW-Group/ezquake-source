@@ -888,8 +888,8 @@ static void SV_RD_BuildEntityState(rd_entity_state_t *state, edict_t *ent, int n
 		state->solidsize = 0;
 	}
 #ifdef FTE_PEXT_TRANS
-	if (ent->xv.alpha > 0 && ent->xv.alpha < 1) {
-		state->trans = bound(0, (int)(ent->xv.alpha * 254), 254);
+	if (SV_EdictTrans(ent)) {
+		state->trans = SV_EdictTrans(ent);
 	}
 #endif
 #ifdef FTE_PEXT_COLOURMOD
@@ -1528,6 +1528,19 @@ void SV_CleanupEnts (void)
 }
 #endif
 
+// Translucency as the entity writers send it: 0 is opaque, 1 to 254 are steps of 1/254.
+// A progs' own .alpha field comes first. 0, 1 and above, and NaN are opaque; negative
+// values and those too small for a step take the faintest one.
+int SV_EdictTrans(edict_t *ent)
+{
+	float alpha = fofs_alpha ? EdictFieldFloat(ent, fofs_alpha) : ent->xv.alpha;
+
+	if (alpha == 0 || !(alpha < 1)) {
+		return 0;
+	}
+	return (alpha < 1.0f / 254.0f) ? 1 : (int)(alpha * 254);
+}
+
 /* Shared player fields; live callers retain their recipient-specific omissions. */
 static void SV_RD_BuildPlayerFields(rd_entity_state_t *state, edict_t *ent, client_t *player, int pm)
 {
@@ -1708,7 +1721,7 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 		}
 
 #ifdef FTE_PEXT_TRANS
-		if (client->fteprotocolextensions & FTE_PEXT_TRANS && ent->xv.alpha > 0.0f && ent->xv.alpha < 1.0f)
+		if (client->fteprotocolextensions & FTE_PEXT_TRANS && SV_EdictTrans(ent))
 		{
 			pflags |= PF_TRANS_Z;
 		}
@@ -1858,7 +1871,7 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 #ifdef FTE_PEXT_TRANS
 		if (pflags & PF_TRANS_Z)
 		{
-			MSG_WriteByte (msg, bound(1, (byte)(ent->xv.alpha * 254.0f), 254));
+			MSG_WriteByte (msg, SV_EdictTrans(ent));
 		}
 #endif
 	}
@@ -2170,7 +2183,7 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 			state->skinnum = ent->v->skin;
 			state->effects = TranslateEffects(ent);
 #ifdef FTE_PEXT_TRANS
-			state->trans = ent->xv.alpha >= 1.0f ? 0 : bound(0, (byte)(ent->xv.alpha * 254.0f), 254);
+			state->trans = SV_EdictTrans(ent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
 			if (ent->xv.colourmod[0] != 1.0f && ent->xv.colourmod[1] != 1.0f && ent->xv.colourmod[2] != 1.0f)

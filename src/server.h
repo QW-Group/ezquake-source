@@ -503,6 +503,7 @@ typedef struct client_s
 void SV_ProcessSendFlags (client_t *c);
 void SV_CleanupEnts (void);
 #endif
+int SV_EdictTrans(edict_t *ent);
 
 // a client can leave the server in one of four ways:
 // dropping properly by quiting or disconnecting
