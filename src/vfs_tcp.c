@@ -247,7 +247,7 @@ vfsfile_t *FS_OpenTCP(char *name)
 //	int _true = true;
 	netadr_t adr = {0};
 
-	if (NET_StringToAdr(name, &adr))
+	if (NET_StringToTCPAdr(name, &adr))
 	{
 		sock = TCP_OpenStream(adr);
 		if (sock == INVALID_SOCKET)

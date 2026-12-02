@@ -4650,6 +4650,7 @@ void CL_QTVPlay_f (void)
 	// Show usage.
 	if (Cmd_Argc() < 2) {
 		Com_Printf("Usage: qtvplay [stream@]hostname[:port] [password]\n");
+		Com_Printf("Use [IPv6]:port for an IPv6 address.\n");
 		return;
 	}
 

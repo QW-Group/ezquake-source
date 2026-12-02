@@ -442,7 +442,7 @@ char *NET_AdrToString (const netadr_t a)
 	return text;
 }
 
-static qbool NET_ResolveAddress (const char *s, netadr_t *a, int family)
+static qbool NET_ResolveAddress (const char *s, netadr_t *a, int family, int socktype)
 {
 	char host[256];
 	size_t length;
@@ -489,7 +489,7 @@ static qbool NET_ResolveAddress (const char *s, netadr_t *a, int family)
 	}
 
 	hints.ai_family = family;
-	hints.ai_socktype = SOCK_DGRAM;
+	hints.ai_socktype = socktype;
 	hints.ai_flags |= AI_NUMERICSERV;
 	if (getaddrinfo(address, port, &hints, &results)) {
 		return false;
@@ -524,7 +524,12 @@ static qbool NET_ResolveAddress (const char *s, netadr_t *a, int family)
 
 qbool NET_StringToAdr(const char *s, netadr_t *a)
 {
-	return NET_ResolveAddress(s, a, AF_INET);
+	return NET_ResolveAddress(s, a, AF_INET, SOCK_DGRAM);
+}
+
+qbool NET_StringToTCPAdr(const char *s, netadr_t *a)
+{
+	return NET_ResolveAddress(s, a, AF_UNSPEC, SOCK_STREAM);
 }
 
 #ifndef SERVERONLY
@@ -532,7 +537,7 @@ qbool NET_StringToGameAdr(const char *s, netadr_t *a)
 {
 	int family = udp6_sockets[NS_CLIENT] == INVALID_SOCKET ? AF_INET : AF_UNSPEC;
 
-	return NET_ResolveAddress(s, a, family);
+	return NET_ResolveAddress(s, a, family, SOCK_DGRAM);
 }
 #endif
 
@@ -1346,15 +1351,15 @@ socket_t TCP_OpenStream (netadr_t remoteaddr)
 {
 	unsigned long _true = true;
 	socket_t newsocket;
-	int temp;
+	socklen_t address_size;
 	struct sockaddr_storage qs;
 
-	if (remoteaddr.type == NA_IPV6) {
+	if (remoteaddr.type != NA_IP && remoteaddr.type != NA_IPV6) {
 		return INVALID_SOCKET;
 	}
-	temp = NetadrToSockadr(&remoteaddr, &qs);
+	address_size = NetadrToSockadr(&remoteaddr, &qs);
 
-	if ((newsocket = socket(((struct sockaddr_in*)&qs)->sin_family, SOCK_STREAM, IPPROTO_TCP)) == INVALID_SOCKET) {
+	if ((newsocket = socket(qs.ss_family, SOCK_STREAM, IPPROTO_TCP)) == INVALID_SOCKET) {
 		Con_Printf("TCP_OpenStream: socket: (%i): %s\n", qerrno, strerror(qerrno));
 		return INVALID_SOCKET;
 	}
@@ -1374,7 +1379,7 @@ socket_t TCP_OpenStream (netadr_t remoteaddr)
 		return INVALID_SOCKET;
 	}
 
-	if (connect (newsocket, (struct sockaddr *)&qs, temp) == SOCKET_ERROR) {
+	if (connect (newsocket, (struct sockaddr *)&qs, address_size) == SOCKET_ERROR) {
 		// Socket is non-blocking, so check if the error is just because it would block
 		if (qerrno == EZ_TCP_WOULDBLOCK) {
 			struct timeval t;
@@ -1572,7 +1577,7 @@ static qbool NET_OpenGameUDP(unsigned short port, socket_t *ipv4, socket_t *ipv6
 	*ipv4 = INVALID_SOCKET;
 	*ipv6 = INVALID_SOCKET;
 	if (ip6 && (ip6 + 1 >= COM_Argc() || COM_Argv(ip6 + 1)[0] == '[' || !strchr(COM_Argv(ip6 + 1), ':') ||
-	            !NET_ResolveAddress(COM_Argv(ip6 + 1), &bind_address, AF_INET6) ||
+	            !NET_ResolveAddress(COM_Argv(ip6 + 1), &bind_address, AF_INET6, SOCK_DGRAM) ||
 	            bind_address.type != NA_IPV6 || bind_address.port)) {
 		Con_Printf("-ip6 requires an IPv6 address without a port\n");
 		return false;
@@ -1616,7 +1621,7 @@ qbool NET_GetServerIPv6Endpoint(const char *configured, netadr_t peer, netadr_t 
 	SockadrToNetadr(&bound, endpoint);
 	port = endpoint->port;
 	if (*configured && (!strchr(configured, ':') || strchr(configured, '%') ||
-	                    !NET_ResolveAddress(configured, endpoint, AF_INET6))) {
+	                    !NET_ResolveAddress(configured, endpoint, AF_INET6, SOCK_DGRAM))) {
 		return false;
 	}
 	if (endpoint->type != NA_IPV6 || endpoint->scope_id) {
@@ -2264,7 +2269,7 @@ static int NET_PortPingProbeOrchestrator(void *data)
 	}
 
 	// Ensure that the target address is valid before we proceed.
-	if (!NET_ResolveAddress(args->target_addr, &net_addr, AF_UNSPEC))
+	if (!NET_ResolveAddress(args->target_addr, &net_addr, AF_UNSPEC, SOCK_DGRAM))
 	{
 		Com_Printf("NET_PortPingProbeOrchestrator: Invalid address %s\n", args->target_addr);
 		goto cleanup;

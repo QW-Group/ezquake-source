@@ -854,7 +854,11 @@ void CL_CheckForResend (void)
 		return;
 
 	t1 = Sys_DoubleTime();
-	if (!NET_StringToGameAdr(cls.servername, &cls.server_adr))
+	if (cls.sockettcp != INVALID_SOCKET) {
+		// Send signon over the established TCP connection.
+		cls.server_adr = cls.sockettcpdest;
+	}
+	else if (!NET_StringToGameAdr(cls.servername, &cls.server_adr))
 	{
 		Com_Printf("Bad server address\n");
 		connect_time = 0;
@@ -1100,12 +1104,13 @@ void CL_TCPConnect_f (void)
 {
 	char buffer[6] = {'q', 'i', 'z', 'm', 'o', '\n'};
 	socket_t newsocket;
+	netadr_t address;
 	int _true = true;
 
 	float giveuptime;
 
 	if (Cmd_Argc() != 2) {
-		Com_Printf ("Usage: %s <server>\n", Cmd_Argv(0));
+		Com_Printf ("Usage: %s host:port or [IPv6]:port\n", Cmd_Argv(0));
 		return;
 	}
 
@@ -1113,15 +1118,12 @@ void CL_TCPConnect_f (void)
 
 	strlcpy(cls.servername, Cmd_Argv (1), sizeof(cls.servername));
 
-	NET_StringToAdr(cls.servername, &cls.sockettcpdest);
+	if (!NET_StringToTCPAdr(cls.servername, &address)) {
+		Com_Printf("Bad server address\n");
+		return;
+	}
 
-	if (cls.sockettcp != INVALID_SOCKET)
-		closesocket(cls.sockettcp);
-
-	cls.sockettcp = INVALID_SOCKET;
-	cls.tcpinlen = 0;
-
-	newsocket = TCP_OpenStream(cls.sockettcpdest);
+	newsocket = TCP_OpenStream(address);
 	if (newsocket == INVALID_SOCKET)
 	{
 		// Failed
@@ -1144,6 +1146,8 @@ void CL_TCPConnect_f (void)
 		recv(newsocket, buffer, sizeof(buffer), 0);
 		if (!strncmp(buffer, "qizmo\n", 6))
 		{
+			cls.sockettcpdest = address;
+			cls.tcpinlen = 0;
 			cls.sockettcp = newsocket;
 			break;
 		}

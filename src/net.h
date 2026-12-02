@@ -177,6 +177,7 @@ char	*NET_AdrToString (const netadr_t a);
 char	*NET_BaseAdrToString (const netadr_t a);
 // convert/resolve IP/DNS to netadr_t.
 qbool	NET_StringToAdr (const char *s, netadr_t *a);
+qbool	NET_StringToTCPAdr (const char *s, netadr_t *a);
 #ifndef SERVERONLY
 qbool	NET_StringToGameAdr (const char *s, netadr_t *a);
 #endif
