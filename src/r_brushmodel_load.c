@@ -1876,6 +1876,9 @@ void Mod_LoadBrushModel(model_t *mod, void *buffer, int filesize)
 			}
 			snprintf(name, sizeof(name), "*%i", i + 1);
 			submodel = Mod_FindName(name);
+			if (!submodel) {
+				Host_Error("Mod_LoadBrushModel: no room for submodel %s", name);
+			}
 			*submodel = *mod;
 			strlcpy(submodel->name, name, sizeof(submodel->name));
 			mod = submodel;

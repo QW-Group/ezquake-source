@@ -166,6 +166,7 @@ void Mod_FreeAllCachedData(void)
 
 model_t *Mod_FindName(const char *name)
 {
+	static qbool warned;
 	int i;
 	model_t	*mod;
 
@@ -182,7 +183,11 @@ model_t *Mod_FindName(const char *name)
 
 	if (i == mod_numknown) {
 		if (mod_numknown == MAX_MODELS) {
-			Sys_Error("mod_numknown == MAX_MOD_KNOWN");
+			if (!warned) {
+				Com_Printf("Mod_FindName: no room for %s, %d models are known\n", name, MAX_MODELS);
+				warned = true;
+			}
+			return NULL;
 		}
 		strlcpy(mod->name, name, sizeof(mod->name));
 		mod->needload = true;
@@ -325,6 +330,12 @@ model_t *Mod_ForName(const char *name, qbool crash)
 {
 	model_t	*mod = Mod_FindName(name);
 
+	if (!mod) {
+		if (crash) {
+			Host_Error("Mod_ForName: no room for %s", name);
+		}
+		return NULL;
+	}
 	return Mod_LoadModel(mod, crash);
 }
 
