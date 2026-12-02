@@ -89,6 +89,13 @@ static inline float boundf(float low, float value, float high)
 	return bound(low, value, high);
 }
 
+// A float as an int: NaN gives 0 and a value outside the range of int its nearest end.
+// 2147483520 is the largest float below 2^31.
+static inline int Q_ftoi(float value)
+{
+	return (int)boundf(-2147483648.0f, value, 2147483520.0f);
+}
+
 #define isspace2(c) ((c) == 0x09 || (c) == 0x0D || (c) == 0x0A || (c) == 0x20)
 
 //============================================================================
