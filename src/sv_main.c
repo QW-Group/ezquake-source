@@ -1915,6 +1915,12 @@ static void SVC_RemoteCommand (char *remote_command)
 }
 //<-
 
+qbool SV_HasIPv4RealIP(const client_t *cl)
+{
+	// Signon can set the IPv4 type even when the realip probe was skipped.
+	return cl->realip.type == NA_IP && cl->realip.ip[0] != 0;
+}
+
 static void SVC_IP(void)
 {
 	int num;
@@ -3006,11 +3012,10 @@ static void SV_CleanIPList (void)
 
 static netadr_t SV_PenaltyAddress(const client_t *cl)
 {
-	// Keep penalties tied to the peer when an IPv6 realip probe was skipped or failed.
-	if (cl->realip.type == NA_INVALID && cl->netchan.remote_address.type == NA_IPV6) {
-		return cl->netchan.remote_address;
+	if (cl->realip.type == NA_IPV6 || SV_HasIPv4RealIP(cl)) {
+		return cl->realip;
 	}
-	return cl->realip;
+	return cl->netchan.remote_address;
 }
 
 void SV_SavePenaltyFilter (client_t *cl, filtertype_t type, double pentime)

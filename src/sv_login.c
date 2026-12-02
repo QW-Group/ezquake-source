@@ -107,12 +107,6 @@ static const char *SV_AccountKey(const char *name)
 	return SV_ParseIPv6AccountAddress(name, &filter) ? SV_FilterString(&filter) : name;
 }
 
-static qbool SV_HasIPv4RealIP(const client_t *cl)
-{
-	// Signon can set the IPv4 type even when the realip probe was skipped.
-	return cl->realip.type == NA_IP && cl->realip.ip[0] != 0;
-}
-
 static int SV_FindIPv6Account(const netadr_t *address)
 {
 	int i, best = -1;

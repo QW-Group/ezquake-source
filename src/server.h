@@ -983,6 +983,7 @@ void SV_RemoveIPFilter (int i);
 //static void SV_IPCopy (byte *dest, byte *src);
 void SV_SavePenaltyFilter (client_t *cl, filtertype_t type, double pentime);
 double SV_RestorePenaltyFilter (client_t *cl, filtertype_t type);
+qbool SV_HasIPv4RealIP(const client_t *cl);
 
 qbool SV_FilterPacket (void);
 void SV_SendBan (void);
