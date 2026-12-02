@@ -45,6 +45,7 @@ typedef enum
 
 void R_CoronasNew(coronatype_t type, vec3_t origin);
 void R_CoronasEntityNew(coronatype_t type, centity_t* cent);
+void R_CoronasKeyedNew(coronatype_t type, vec3_t origin, int key, int *owner_slot);
 void R_DrawCoronas(void);
 void InitCoronas(void);
 void InitVXStuff(void);

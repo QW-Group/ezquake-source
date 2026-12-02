@@ -939,7 +939,7 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 		key = ED_FindField (keyname);
 		if (!key)
 		{
-			Con_Printf ("%s is not a field\n", keyname);
+			Con_DPrintf ("%s is not a field\n", keyname);
 			continue;
 		}
 
@@ -1263,7 +1263,7 @@ void PR1_LoadProgs (void)
 
 void PR1_InitProg(void)
 {
-	sv.max_edicts = (int)sv_maxedicts.value;
+	sv.max_edicts = SV_MapEdictCapacity(false);
 	sv.game_edicts = (entvars_t*) Hunk_AllocName (sv.max_edicts * pr_edict_size, "edicts");
 }
 

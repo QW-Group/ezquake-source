@@ -20064,6 +20064,27 @@
       "group-id": "43",
       "type": ""
     },
+    "sv_extlimits": {
+      "default": "2",
+      "desc": "Select which maps may use more than 512 entity slots.",
+      "group-id": "43",
+      "remarks": "Applied when a map starts. A NetQuake progs.dat gets at least 8192 slots unless this is 0. Capacities above 2048 require replacement deltas.",
+      "type": "enum",
+      "values": [
+        {
+          "description": "Limit every map and game to 512 slots, for clients without replacement deltas.",
+          "name": "0"
+        },
+        {
+          "description": "Allow up to sv_maxedicts slots on every map; a NetQuake progs.dat gets at least 8192.",
+          "name": "1"
+        },
+        {
+          "description": "QW game code gets up to sv_maxedicts slots on BSP2 and 2PSB maps and 512 on BSP29 and Half-Life maps; a NetQuake progs.dat gets at least 8192 on any map.",
+          "name": "2"
+        }
+      ]
+    },
     "sv_forcenick": {
       "group-id": "43",
       "type": ""
@@ -20167,7 +20188,7 @@
       "default": "2048",
       "desc": "Upper limit for entity slots, including the world, from 512 to 32768.",
       "group-id": "43",
-      "remarks": "Applied when a map starts; the game and sv_extlimits can further limit capacity. A finalized capacity above 2048 requires replacement deltas and rejects clients without the paired RD and PEXT_TE_BULLET profile, regardless of sv_pext_replacementdeltas.",
+      "remarks": "Applied when a map starts; the game and sv_extlimits can further limit capacity. A NetQuake progs.dat gets at least 8192 unless sv_extlimits is 0. A finalized capacity above 2048 requires replacement deltas and rejects clients without the paired RD and PEXT_TE_BULLET profile, regardless of sv_pext_replacementdeltas.",
       "type": "integer"
     },
     "sv_maxlogsize": {

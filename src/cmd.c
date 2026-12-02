@@ -681,6 +681,27 @@ static char *Cmd_LoadConfig(const char *path, const char **search_path)
 	return text;
 }
 
+#ifndef SERVERONLY
+/*
+ * Returns true, after a warning, if a server must not have name executed. The
+ * commands of an executed file are not checked against cl_remote_capabilities,
+ * so a server gets only the configs of the game directories. Any other file may
+ * hold text that the server put there, as a console log or a demo does. name gets
+ * the default extension first, as a file without one is not a config either.
+ */
+static qbool Cmd_RefuseRemoteExec(char *name, size_t size)
+{
+	if (!strchr(COM_SkipPath(name), '.')) {
+		strlcat(name, ".cfg", size);
+	}
+	if (!COM_IsExplicitOSPath(name) && !strstr(name, "..") && !strchr(name, ':') && !strcasecmp(COM_FileExtension(name), "cfg")) {
+		return false;
+	}
+	Com_Printf("Blocked exec of %s: a server can only run .cfg files of the game directories\n", name);
+	return true;
+}
+#endif
+
 #ifdef SERVERONLY
 static void Cmd_QueueConfig(char *text)
 {
@@ -746,6 +767,11 @@ void Cmd_Exec_f (void)
 	}
 
 	strlcpy(name, Cmd_Argv(1), sizeof(name) - 4);
+#ifndef SERVERONLY
+	if (cbuf_current == &cbuf_svc && Cmd_RefuseRemoteExec(name, sizeof(name))) {
+		return;
+	}
+#endif
 	if (Cmd_RefuseDownloadableExec(name)) {
 		return;
 	}
@@ -1270,7 +1296,8 @@ static qbool Cmd_LegacyCommand (void)
 	}
 
 	recursive = true;
-	Cmd_ExecuteString(text);
+	// In the buffer of the old name, so that the new one gets the checks of that buffer.
+	Cmd_ExecuteStringEx(cbuf_current, text);
 	recursive = false;
 
 	return true;

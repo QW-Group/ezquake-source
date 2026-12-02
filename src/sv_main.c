@@ -222,6 +222,34 @@ static void OnChange_maxedicts(cvar_t *var, char *value, qbool *cancel)
 }
 cvar_t sv_maxedicts = {"sv_maxedicts", "2048", CVAR_NONE, OnChange_maxedicts};
 
+/* Floor for a NetQuake progs.dat: QuakeSpasm's max_edicts default, which
+ * the quake.rc of large mods also sets. */
+#define SV_NQPROGS_MIN_EDICTS 8192
+
+/*
+Entity capacity of the map being spawned, from sv_maxedicts and sv_extlimits.
+Before the map is loaded (map_loaded false) it is the most the map can get, so
+the progs can allocate their edicts; afterwards the BSP version is known and
+the legacy clamps apply. A NetQuake progs.dat gets at least
+SV_NQPROGS_MIN_EDICTS whatever the BSP version, which also selects replacement
+deltas; sv_extlimits 0 keeps every game at MAX_EDICTS_SAFE.
+*/
+int SV_MapEdictCapacity(qbool map_loaded)
+{
+	int capacity = (int)sv_maxedicts.value;
+
+	if (sv_extlimits.value == 0) {
+		return map_loaded ? MAX_EDICTS_SAFE : capacity;
+	}
+	if (pr_nqprogs) {
+		return max(capacity, SV_NQPROGS_MIN_EDICTS);
+	}
+	if (map_loaded && sv_extlimits.value == 2 && sv_bspversion.value < 2) {
+		return MAX_EDICTS_SAFE;
+	}
+	return capacity;
+}
+
 /* The finalized map limit, not current occupancy, determines wire eligibility. */
 qbool SV_EntityCapacityRequiresRD(void)
 {

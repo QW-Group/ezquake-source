@@ -639,14 +639,7 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 			SV_Error ("CM_LoadMap: bad map");
 	}
 
-	{
-		extern cvar_t sv_extlimits, sv_bspversion;
-
-		sv.max_edicts = min(sv.max_edicts, (int)sv_maxedicts.value);
-		if (sv_extlimits.value == 0 || (sv_extlimits.value == 2 && sv_bspversion.value < 2)) {
-			sv.max_edicts = min(sv.max_edicts, MAX_EDICTS_SAFE);
-		}
-	}
+	sv.max_edicts = min(sv.max_edicts, SV_MapEdictCapacity(true));
 
 	SV_MVD_ConfigureMap();
 

@@ -1802,6 +1802,10 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 				SZ_Clear (&buf);
 			}
 
+			if (i >= MAX_LEGACY_STATIC_ENTITIES && !SV_MVD_UsesRD()) {
+				// Older players stop with "Too many static entities".
+				break;
+			}
 			if (SV_MVD_UsesRD()) {
 				rd_entity_state_t rd;
 				SV_RD_FromLegacy(&rd, s);

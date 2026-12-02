@@ -60,6 +60,7 @@ void R_ReadPointFile_f(void);
 void R_RunParticleEffect(vec3_t, vec3_t, int, int);
 void R_ParticleTrail(vec3_t start, vec3_t end, trail_type_t type);
 void R_EntityParticleTrail(centity_t* cent, trail_type_t type);
+void R_UserMissileTrail(centity_t *cent, qbool grenade);
 void R_BlobExplosion(vec3_t);
 void R_ParticleExplosion(vec3_t);
 // Explosion particles without the QuakeWorld sprite.
