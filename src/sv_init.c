@@ -133,7 +133,7 @@ static void SV_CreateBaseline (void)
 		}
 
 #ifdef FTE_PEXT_TRANS
-		svent->e.baseline.trans = svent->xv.alpha >= 1.0f ? 0 : bound(0, (byte)(svent->xv.alpha * 254.0), 254);
+		svent->e.baseline.trans = SV_EdictTrans(svent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
 		svent->e.baseline.colourmod[0] = bound(0, svent->xv.colourmod[0] * (256.0f / 8.0f), 255);

@@ -1493,7 +1493,7 @@ void PF2_makestatic(edict_t *ent)
 	VectorCopy(ent->v->origin, s->origin);
 	VectorCopy(ent->v->angles, s->angles);
 #ifdef FTE_PEXT_TRANS
-	s->trans = ent->xv.alpha >= 1.0f ? 0 : bound(0, (byte)(ent->xv.alpha * 254.0), 254);
+	s->trans = SV_EdictTrans(ent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
 	if (ent->xv.colourmod[0] != 1.0f && ent->xv.colourmod[1] != 1.0f && ent->xv.colourmod[2] != 1.0f)
