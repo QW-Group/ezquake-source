@@ -27,6 +27,16 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 netadr_t master_adr[MAX_MASTERS]; // address of group servers
 
+static void Master_Send(char *data, int length, const char *description)
+{
+	int i;
+
+	for (i = 0; i < MAX_MASTERS && master_adr[i].port; i++) {
+		if (NET_SendUDPPacket(NS_SERVER, length, data, master_adr[i]))
+			Con_Printf("Sending %s to %s\n", description, NET_AdrToString(master_adr[i]));
+	}
+}
+
 /*
 ====================
 SV_SetMaster_f
@@ -36,30 +46,39 @@ Make a master server current
 */
 void SV_SetMaster_f (void)
 {
-	char data[2];
-	int i;
+	char ping[] = {A2A_PING, 0};
+	netadr_t addresses[MAX_MASTERS];
+	int i, j, num_addresses, count = 0;
 
-	memset (&master_adr, 0, sizeof(master_adr));
-
-	for (i=1 ; i<Cmd_Argc() && i-1 < MAX_MASTERS ; i++)
-	{
-		if (!strcmp(Cmd_Argv(i), "none") || !NET_StringToAdr (Cmd_Argv(i), &master_adr[i-1]))
-		{
-			Con_Printf ("Setting nomaster mode.\n");
+	memset(master_adr, 0, sizeof(master_adr));
+	for (i = 1; i < Cmd_Argc(); i++) {
+		if (!strcmp(Cmd_Argv(i), "none")) {
+			memset(master_adr, 0, sizeof(master_adr));
+			Con_Printf("Setting nomaster mode.\n");
 			return;
 		}
-		if (master_adr[i-1].port == 0)
-			master_adr[i-1].port = BigShort (27000);
+		num_addresses = NET_StringToAdrList(Cmd_Argv(i), addresses, MAX_MASTERS);
+		if (!num_addresses) {
+			Con_Printf("Couldn't resolve master server %s, skipping.\n", Cmd_Argv(i));
+			continue;
+		}
+		for (j = 0; j < num_addresses; j++) {
+			netadr_t adr = addresses[j];
 
-		Con_Printf ("Master server at %s\n", NET_AdrToString (master_adr[i-1]));
-
-		Con_Printf ("Sending a ping.\n");
-
-		data[0] = A2A_PING;
-		data[1] = 0;
-		NET_SendPacket (NS_SERVER, 2, data, master_adr[i-1]);
+			if (!adr.port)
+				adr.port = htons(27000);
+			if (NET_AdrInList(adr, master_adr, count))
+				continue;
+			if (count == MAX_MASTERS) {
+				Con_Printf("Too many master servers, ignoring %s\n", NET_AdrToString(adr));
+				continue;
+			}
+			master_adr[count++] = adr;
+			Con_Printf("Master server at %s\n", NET_AdrToString(adr));
+		}
 	}
 
+	Master_Send(ping, sizeof(ping), "ping");
 	svs.last_heartbeat = -99999;
 }
 
@@ -85,7 +104,7 @@ void Master_Heartbeat (void)
 {
 	char string[2048];
 	int active;
-	int i;
+	int i, length;
 
 	if (sv.state != ss_active)
 		return;
@@ -105,17 +124,10 @@ void Master_Heartbeat (void)
 			active++;
 
 	svs.heartbeat_sequence++;
-	snprintf (string, sizeof(string), "%c\n%i\n%i\n", S2M_HEARTBEAT,
+	length = snprintf (string, sizeof(string), "%c\n%i\n%i\n", S2M_HEARTBEAT,
 		  svs.heartbeat_sequence, active);
 
-
-	// send to group master
-	for (i=0 ; i<MAX_MASTERS ; i++)
-		if (master_adr[i].port)
-		{
-			Con_Printf ("Sending heartbeat to %s\n", NET_AdrToString (master_adr[i]));
-			NET_SendPacket (NS_SERVER, strlen(string), string, master_adr[i]);
-		}
+	Master_Send(string, length, "heartbeat");
 }
 
 /*
@@ -127,18 +139,9 @@ Informs all masters that this server is going down
 */
 void Master_Shutdown (void)
 {
-	char string[2048];
-	int i;
+	char shutdown[] = {S2M_SHUTDOWN, '\n'};
 
-	snprintf (string, sizeof(string), "%c\n", S2M_SHUTDOWN);
-
-	// send to group master
-	for (i=0 ; i<MAX_MASTERS ; i++)
-		if (master_adr[i].port)
-		{
-			Con_Printf ("Sending heartbeat to %s\n", NET_AdrToString (master_adr[i]));
-			NET_SendPacket (NS_SERVER, strlen(string), string, master_adr[i]);
-		}
+	Master_Send(shutdown, sizeof(shutdown), "shutdown");
 }
 
 #endif // !CLIENTONLY

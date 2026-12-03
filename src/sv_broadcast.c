@@ -229,7 +229,9 @@ static int SV_BroadcastQueryMasters(void *data)
 			break;
 		}
 
-		SV_BroadcastQueryMaster(sock, &masters[i], servers, &server_count);
+		// The legacy master query uses an IPv4 socket and returns IPv4 addresses.
+		if (masters[i].type == NA_IP)
+			SV_BroadcastQueryMaster(sock, &masters[i], servers, &server_count);
 	}
 
 	if (!Sys_MutexTryLockWithTimeout(&server_list_lock, BROADCAST_SERVER_LIST_LOCK_TIMEOUT))

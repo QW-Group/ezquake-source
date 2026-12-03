@@ -1668,7 +1668,7 @@
     "description": "Sets information about your FuhWorld user.\nUsed without a key it will list all of your current settings. Specifying a non-existent key and a value will create the new key."
   },
   "setmaster": {
-    "description": "Lists the server with up to eight masters.\nWhen a server is listed with a master, the master is aware of the server's IP address and port and it is added to the list of current server connected to a master. A heartbeat is sent to the master from the server to indicated that the server is still running and alive.\n\nExamples:\nsetmaster 192.246.40.12:27002\nsetmaster 192.246.40.12:27002 192.246.40.12:27004"
+    "description": "Sets the QuakeWorld masters that receive server heartbeats. Accepts up to 16 distinct IPv4 and IPv6 endpoints. A hostname can supply addresses of both families. The default port is 27000. Use `setmaster none` to clear the list. Example: `setmaster master.example.org [2001:db8::1]:27002`."
   },
   "show": {
     "description": "`show <element>` -- makes the named HUD element visible by setting its show cvar to 1. Use `show all` to make every registered HUD element visible at once. Running `show` with no argument prints usage and lists the current visibility status of all elements. Example: `show teaminfo`, `show clock`, `show all`."

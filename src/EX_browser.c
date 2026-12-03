@@ -103,7 +103,7 @@ cvar_t  sb_proxretries   = {"sb_proxretries",      "3"};
 cvar_t  sb_proxtimeout   = {"sb_proxtimeout",   "1000"};
 cvar_t  sb_mastertimeout = {"sb_mastertimeout", "1000"};
 cvar_t  sb_masterretries = {"sb_masterretries",    "3"};
-cvar_t  sb_nosockraw     = {"sb_nosockraw",        "0"}; // when enabled, forces "new ping" (udp qw query packet, multithreaded) to be used
+cvar_t  sb_nosockraw     = {"sb_nosockraw",        "0"}; // Legacy IPv4 ping setting
 
 cvar_t  sb_liveupdate    = {"sb_liveupdate",       "2"}; // not in menu
 
@@ -200,14 +200,14 @@ void SB_ServerList_Unlock(void)
 
 static qbool SB_Is_Selected_Proxy(const server_data *s)
 {
-	return (strstr(cl_proxyaddr.string, s->display.ip) != NULL);
+	return (strstr(cl_proxyaddr.string, NET_AdrToString(s->address)) != NULL);
 }
 
 // removes given proxy from the proxyaddr list
 // if cl_proxyaddr "a:b:c" and s->ip = "b" then it changes cl_proxyaddr to "a:c"
 static void SB_Proxy_Unselect(const server_data *s)
 {
-	const char *start = strstr(cl_proxyaddr.string, s->display.ip);
+	const char *start = strstr(cl_proxyaddr.string, NET_AdrToString(s->address));
 	const char *end;
 	char *buf = (char *) Q_malloc(strlen(cl_proxyaddr.string) + 1);
 	char *bufstart = buf;
@@ -239,7 +239,8 @@ static void SB_Proxy_Unselect(const server_data *s)
 // adds selected proxy to the end of the proxies list
 static void SB_Proxy_Select(const server_data *s)
 {
-	size_t len = strlen(s->display.ip) + strlen(cl_proxyaddr.string) + 2;
+	const char *address = NET_AdrToString(s->address);
+	size_t len = strlen(address) + strlen(cl_proxyaddr.string) + 2;
 	char *buf = (char *) Q_malloc(len);
 
 	*buf = '\0';
@@ -247,7 +248,7 @@ static void SB_Proxy_Select(const server_data *s)
 	if (*buf) {
 		strlcat(buf, "@", len);
 	}
-	strlcat(buf, s->display.ip, len);
+	strlcat(buf, address, len);
 
 	Cvar_Set(&cl_proxyaddr, buf);
 
@@ -298,7 +299,7 @@ static void Join_Server (server_data *s)
 		SB_PingTree_ConnectBestPath(&s->address);
 	} else {
 		Cbuf_AddText ("join ");
-		Cbuf_AddText (s->display.ip);
+		Cbuf_AddText (NET_AdrToString(s->address));
 		Cbuf_AddText ("\n");
 	}
 
@@ -309,7 +310,7 @@ static void Join_Server_Direct(server_data *s)
 {
 	Cvar_Set(&cl_proxyaddr, "");
 	Cbuf_AddText ("join ");
-	Cbuf_AddText (s->display.ip);
+	Cbuf_AddText (NET_AdrToString(s->address));
 	Cbuf_AddText ("\n");
 	SB_Browser_Hide(s);
 }
@@ -321,7 +322,7 @@ static void Observe_Server (server_data *s)
 		SB_PingTree_ConnectBestPath(&s->address);
 	} else {
 		Cbuf_AddText ("observe ");
-		Cbuf_AddText (s->display.ip);
+		Cbuf_AddText (NET_AdrToString(s->address));
 		Cbuf_AddText ("\n");
 	}
 	SB_Browser_Hide(s);
@@ -332,11 +333,11 @@ static void CopyServerToClipboard (server_data *s)
 	char buf[2048];
 
 	if (keydown[K_CTRL] || s->display.name[0] == 0)
-		strlcpy (buf, s->display.ip, sizeof(buf));
+		strlcpy (buf, NET_AdrToString(s->address), sizeof(buf));
 	else
 		snprintf (buf, sizeof (buf), "%s (%s)",
 				s->display.name,
-				s->display.ip);
+				NET_AdrToString(s->address));
 
 	CopyToClipboard(buf);
 }
@@ -347,7 +348,7 @@ static void PasteServerToConsole (server_data *s)
 
 	snprintf(buf, sizeof (buf), "%s (%s)",
 			s->display.name,
-			s->display.ip);
+			NET_AdrToString(s->address));
 
 	Cbuf_AddText (keydown[K_CTRL] ? "say_team " :  "say ");
 	Cbuf_AddText (buf);
@@ -362,27 +363,13 @@ static void PasteServerToConsole (server_data *s)
 
 server_data * Create_Server (char *ip)
 {
-	server_data *s;
+	netadr_t address;
 
-	s = (server_data *) Q_malloc (sizeof(server_data));
-	memset (s, 0, sizeof(server_data));
-
-	s->ping = -1;
-
-	if (!NET_StringToAdr (ip, &(s->address)))
-	{
-		Q_free(s);
+	if (!NET_StringToAdrList(ip, &address, 1))
 		return NULL;
-	}
-
-	if (!strchr(ip, ':'))
-		s->address.port = htons(27500);
-
-	snprintf (s->display.ip, sizeof (s->display.ip), "%d.%d.%d.%d:%d",
-			s->address.ip[0], s->address.ip[1], s->address.ip[2], s->address.ip[3],
-			ntohs(s->address.port));
-
-	return s;
+	if (!address.port)
+		address.port = htons(27500);
+	return Create_Server2(address);
 }
 
 server_data* Clone_Server(server_data* source)
@@ -632,18 +619,11 @@ void Serverinfo_Start (server_data *s)
 
 	Start_Autoupdate(s);
 
-	// testing connection
+	// The connection graph uses IPv4 ICMP.
+	if (s->address.type != NA_IP)
+		testing_connection = 0;
 	if (testing_connection)
-	{
-		char buf[256];
-		snprintf(buf, sizeof (buf), "%d.%d.%d.%d",
-				show_serverinfo->address.ip[0],
-				show_serverinfo->address.ip[1],
-				show_serverinfo->address.ip[2],
-				show_serverinfo->address.ip[3]);
-		SB_Test_Init(buf);
-		testing_connection = 1;
-	}
+		SB_Test_Init(NET_BaseAdrToString(s->address));
 }
 
 void Serverinfo_Change (server_data *s)
@@ -651,18 +631,11 @@ void Serverinfo_Change (server_data *s)
 	Alter_Autoupdate(s);
 	show_serverinfo = s;
 
-	// testing connection
+	// The connection graph uses IPv4 ICMP.
+	if (s->address.type != NA_IP)
+		testing_connection = 0;
 	if (testing_connection)
-	{
-		char buf[256];
-		snprintf (buf, sizeof (buf), "%d.%d.%d.%d",
-				show_serverinfo->address.ip[0],
-				show_serverinfo->address.ip[1],
-				show_serverinfo->address.ip[2],
-				show_serverinfo->address.ip[3]);
-		SB_Test_Change(buf);
-		testing_connection = 1;
-	}
+		SB_Test_Change(NET_BaseAdrToString(s->address));
 }
 
 // --
@@ -784,7 +757,7 @@ void Draw_Server_Statusbar(int x, int y, int w, int h, server_data *s, int count
 		UI_Print(x+w-8*(3+strlen(buf))+4, y+h-24, buf, true);
 
 	// line 1
-	strlcpy (line, s->display.name[1] ? s->display.name : s->display.ip, sizeof (line));
+	strlcpy (line, s->display.name[1] ? s->display.name : NET_AdrToString(s->address), sizeof (line));
 	line[w/8] = 0;
 	UI_Print_Center(x, y+h-16, w, line, false);
 
@@ -1098,14 +1071,14 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 					snprintf(line, sizeof(line), "proxy %s", servers[servnum]->display.name);
 				}
 				else {
-					snprintf(line, sizeof(line), "proxy %s", servers[servnum]->display.ip);
+					snprintf(line, sizeof(line), "proxy %s", NET_AdrToString(servers[servnum]->address));
 				}
 			}
 			else if (servers[servnum]->display.name[0]) {
 				snprintf(line, sizeof(line), "%s", servers[servnum]->display.name);
 			}
 			else {
-				snprintf(line, sizeof(line), "%s", servers[servnum]->display.ip);
+				snprintf(line, sizeof(line), "%s", NET_AdrToString(servers[servnum]->address));
 			}
 
 			// display only as much as fits into the column
@@ -1274,7 +1247,7 @@ void Serverinfo_Draw (void)
 	strlcpy(buf, show_serverinfo->display.name, sizeof(buf));
 	buf[w/8] = 0;
 	UI_Print_Center(x, y, w, buf, false);
-	strlcpy(buf, show_serverinfo->display.ip, sizeof(buf));
+	strlcpy(buf, NET_AdrToString(show_serverinfo->address), sizeof(buf));
 	buf[w/8] = 0;
 	UI_Print_Center(x, y+10, w, buf, false);
 
@@ -1768,7 +1741,7 @@ void SB_Players_Draw (int x, int y, int w, int h)
 
 		snprintf(line, sizeof (line), "%-15s%c%-*.*s %3s",
 				s->name, num==Players_pos ? 141 : ' ',
-				hw, hw, strlen(s->serv->display.name) > 0 ? s->serv->display.name : s->serv->display.ip, s->serv->display.ping);
+				hw, hw, strlen(s->serv->display.name) > 0 ? s->serv->display.name : NET_AdrToString(s->serv->address), s->serv->display.ping);
 
 		UI_Print_Center(x, y+8*(i+1), w, line, num == Players_pos);
 	}
@@ -2232,22 +2205,10 @@ void Serverinfo_Key(int key)
 			Observe_Server(show_serverinfo);
 			break;
 		case 't':
-			{
-				if (!testing_connection)
-				{
-					char buf[256];
-					snprintf(buf, sizeof (buf), "%d.%d.%d.%d",
-							show_serverinfo->address.ip[0],
-							show_serverinfo->address.ip[1],
-							show_serverinfo->address.ip[2],
-							show_serverinfo->address.ip[3]);
-					SB_Test_Init(buf);
-					testing_connection = 1;
-				} else {
-					testing_connection = 0;
-				}
-				break;
-			}
+			testing_connection = !testing_connection && show_serverinfo->address.type == NA_IP;
+			if (testing_connection)
+				SB_Test_Init(NET_BaseAdrToString(show_serverinfo->address));
+			break;
 		case 'c':   // copy server to clipboard
 			CopyServerToClipboard(show_serverinfo);
 			break;
@@ -2756,6 +2717,23 @@ qbool SB_Specials_Key(int key, wchar unichar)
 // sorting routines
 //
 
+static int SB_CompareAddresses(const netadr_t *a, const netadr_t *b)
+{
+	int cmp;
+
+	if (a->type != b->type)
+		return (int)a->type - (int)b->type;
+	if (a->type == NA_IPV6) {
+		cmp = memcmp(a->ip6, b->ip6, sizeof(a->ip6));
+		if (!cmp && a->scope_id != b->scope_id)
+			return a->scope_id < b->scope_id ? -1 : 1;
+	}
+	else {
+		cmp = memcmp(a->ip, b->ip, sizeof(a->ip));
+	}
+	return cmp ? cmp : ntohs(a->port) - ntohs(b->port);
+}
+
 static int Servers_Compare_Ping_Func(const server_data *s1, const server_data *s2)
 {
 	int p1 = (sb_findroutes.integer && s1->bestping > 0) ? s1->bestping : s1->ping;
@@ -2842,9 +2820,7 @@ int Servers_Compare_Func(const void * p_s1, const void * p_s2)
 				d = funcmp(s1->display.name, s2->display.name);
 				break;
 			case '2':
-				d = memcmp(&(s1->address.ip), &(s2->address.ip), 4);
-				if (!d)
-					d = ntohs(s1->address.port) - ntohs(s2->address.port);
+				d = SB_CompareAddresses(&s1->address, &s2->address);
 				break;
 			case '3':
 				d = Servers_Compare_Ping_Func(s1, s2);
@@ -2973,9 +2949,7 @@ int All_Players_Compare_Func(const void * p_p1, const void * p_p2)
 				d = funcmp(s1->display.name, s2->display.name);
 				break;
 			case '2':
-				d = memcmp(&(s1->address.ip), &(s2->address.ip), 4);
-				if (!d)
-					d = ntohs(s1->address.port) - ntohs(s2->address.port);
+				d = SB_CompareAddresses(&s1->address, &s2->address);
 				break;
 			case '3':
 				d = s1->ping - s2->ping;

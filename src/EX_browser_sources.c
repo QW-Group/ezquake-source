@@ -108,6 +108,15 @@ static vfsfile_t *SB_OpenSourceFile(const char *name)
 	return FS_OpenVFS(name, "rb", FS_GAME);
 }
 
+static qbool SB_ReadListAddress(const char *line, netadr_t *addr, unsigned short default_port)
+{
+	if (!NET_StringToAdrList(line, addr, 1))
+		return false;
+	if (!addr->port)
+		addr->port = htons(default_port);
+	return true;
+}
+
 // Returns true if the list should be rewritten with resolved addresses.
 static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserversn)
 {
@@ -117,16 +126,14 @@ static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserver
 	if (!f)
 		return false;
 
-	while (VFS_GETS(f, line, sizeof(line))) {
+	while (*pserversn < MAX_SERVERS && VFS_GETS(f, line, sizeof(line))) {
 		netadr_t addr;
 
-		if (!strchr(line, ':'))
-			strlcat(line, ":27000", sizeof(line));
-		if (!NET_StringToAdr(line, &addr))
+		if (!SB_ReadListAddress(line, &addr, PORT_SERVER))
 			continue;
 
 		servers[(*pserversn)++] = Create_Server2(addr);
-		if (line[0] <= '0' || line[0] >= '9')
+		if (addr.type == NA_IP && strspn(line, "0123456789.:\r\n") != strlen(line))
 			should_dump = true;
 	}
 	VFS_CLOSE(f);
@@ -167,6 +174,21 @@ static size_t SB_URL_To_Filename_Length(const char *s)
 	return strlen(s)*3+1;
 }
 
+static void SB_MasterCacheFilename(const netadr_t master, char *name, size_t size)
+{
+	char host[INET6_ADDRSTRLEN + sizeof("%4294967295")], *p;
+	char separator = master.type == NA_IPV6 ? ':' : '.';
+
+	strlcpy(host, NET_BaseAdrToString(master), sizeof(host));
+	// Preserve the existing IPv4 cache names and keep IPv6 names valid on Windows.
+	for (p = host; *p; ++p) {
+		if (*p == separator)
+			*p = '_';
+	}
+	snprintf(name, size, "sb/cache/%s%s_[%u].txt", master.type == NA_IPV6 ? "ipv6_" : "",
+	         host, ntohs(master.port));
+}
+
 static void Precache_Source(source_data *s)
 {
 	int i;
@@ -186,10 +208,7 @@ static void Precache_Source(source_data *s)
 		Q_free(filename);
 	}
 	else if (s->type == type_master) {
-		snprintf(name, sizeof (name), "sb/cache/%d_%d_%d_%d_[%d].txt",
-				s->address.address.ip[0], s->address.address.ip[1],
-				s->address.address.ip[2], s->address.address.ip[3],
-				ntohs(s->address.address.port));
+		SB_MasterCacheFilename(s->address.address, name, sizeof(name));
 	}
 	else {
 		return;
@@ -219,22 +238,19 @@ static void Precache_Source(source_data *s)
 static void SB_Process_URL_Buffer(const struct curl_buf *curl_buf, server_data *servers[], int *serversn)
 {
 	netadr_t addr;
-	char *buf, *p0, *p1;
+	char *buf, *line, *next;
 
-	// Don't modify curl_buf as it might be used to create cache file
-	buf = Q_malloc(sizeof(char) * curl_buf->len);
-	memcpy(buf, curl_buf->ptr, sizeof(char) * curl_buf->len);
-
-	// Not using strtok as it's not thread safe
-	for (p0 = buf, p1 = buf; p1 < buf + curl_buf->len; p1++) {
-		if (*p1 == '\n') {
-			*p1 = '\0';
-			NET_StringToAdr(p0, &addr);
+	// Keep the original contents for the URL cache.
+	if (!curl_buf->len)
+		return;
+	buf = Q_strdup(curl_buf->ptr);
+	for (line = buf; line && *serversn < MAX_SERVERS; line = next) {
+		next = strchr(line, '\n');
+		if (next)
+			*next++ = '\0';
+		if (SB_ReadListAddress(line, &addr, PORT_SERVER))
 			servers[(*serversn)++] = Create_Server2(addr);
-			p0 = p1 + 1;
-		}
 	}
-
 	Q_free(buf);
 }
 
@@ -349,6 +365,119 @@ static void SB_Update_Source_From_URL(const source_data *s, server_data *servers
 	curl_buf_deinit(curl_buf);
 }
 
+static void SB_ParseMasterReply(const byte *packet, size_t length, server_data **servers, int *count)
+{
+	static const char legacy_header[] = "\xff\xff\xff\xff" "d\n";
+	static const char extended_header[] = "\xff\xff\xff\xff" "getserversExtResponse";
+	qbool extended;
+
+	if (length >= sizeof(legacy_header) - 1 && !memcmp(packet, legacy_header, sizeof(legacy_header) - 1)) {
+		extended = false;
+		packet += sizeof(legacy_header) - 1;
+		length -= sizeof(legacy_header) - 1;
+	}
+	else if (length >= sizeof(extended_header) - 1 && !memcmp(packet, extended_header, sizeof(extended_header) - 1)) {
+		extended = true;
+		packet += sizeof(extended_header) - 1;
+		length -= sizeof(extended_header) - 1;
+	}
+	else {
+		return;
+	}
+
+	while (length && *count < MAX_SERVERS) {
+		struct sockaddr_storage endpoint = {0};
+		size_t ip_len = sizeof(struct in_addr);
+		netadr_t addr;
+		int i;
+
+		if (extended) {
+			if (*packet == '/')
+				ip_len = sizeof(struct in6_addr);
+			else if (*packet != '\\')
+				break;
+			packet++;
+			length--;
+		}
+		// A short final entry also covers the extended reply's trailing "\\EOT".
+		if (length < ip_len + sizeof(addr.port))
+			break;
+
+		if (ip_len == sizeof(struct in6_addr)) {
+			struct sockaddr_in6 *v6 = (struct sockaddr_in6 *)&endpoint;
+			v6->sin6_family = AF_INET6;
+			memcpy(&v6->sin6_addr, packet, ip_len);
+			memcpy(&v6->sin6_port, packet + ip_len, sizeof(v6->sin6_port));
+		}
+		else {
+			struct sockaddr_in *v4 = (struct sockaddr_in *)&endpoint;
+			v4->sin_family = AF_INET;
+			memcpy(&v4->sin_addr, packet, ip_len);
+			memcpy(&v4->sin_port, packet + ip_len, sizeof(v4->sin_port));
+		}
+		SockadrToNetadr(&endpoint, &addr);
+		packet += ip_len + sizeof(addr.port);
+		length -= ip_len + sizeof(addr.port);
+
+		if (!addr.port)
+			continue;
+		for (i = 0; i < *count; i++) {
+			if (NET_CompareAdr(servers[i]->address, addr))
+				break;
+		}
+		if (i == *count)
+			servers[(*count)++] = Create_Server2(addr);
+	}
+}
+
+static void SB_QueryMaster(const netadr_t master, server_data **servers, int *count)
+{
+	static const char legacy_query[] = "c\n";
+	static const char extended_query[] = "\xff\xff\xff\xff" "getserversExt FTE-Quake 3 empty full ipv4 ipv6";
+	struct sockaddr_storage dest;
+	socklen_t dest_len = NetadrToSockadr(&master, &dest);
+	socket_t sock = UDP_OpenSocketForFamily(dest.ss_family, PORT_ANY);
+	qbool sent = false;
+	double deadline, remaining;
+	int i;
+
+	if (sock == INVALID_SOCKET)
+		return;
+	for (i = 0; i < sb_masterretries.value; i++) {
+		// QuakeWorld masters expect the trailing NUL in their three-byte query.
+		if (sendto(sock, legacy_query, sizeof(legacy_query), 0, (struct sockaddr *)&dest, dest_len) >= 0)
+			sent = true;
+		if (sendto(sock, extended_query, sizeof(extended_query) - 1, 0, (struct sockaddr *)&dest, dest_len) >= 0)
+			sent = true;
+	}
+
+	deadline = Sys_DoubleTime() + sb_mastertimeout.value / 1000.0;
+	while (sent && *count < MAX_SERVERS && (remaining = deadline - Sys_DoubleTime()) > 0) {
+		byte packet[65536];
+		fd_set readfds;
+		struct timeval tv;
+		struct sockaddr_storage peer;
+		socklen_t peer_len = sizeof(peer);
+		netadr_t from;
+		int length;
+
+		FD_ZERO(&readfds);
+		FD_SET(sock, &readfds);
+		tv.tv_sec = (long)remaining;
+		tv.tv_usec = (long)((remaining - tv.tv_sec) * 1000000);
+		if (select(sock + 1, &readfds, NULL, NULL, &tv) <= 0)
+			break;
+
+		length = recvfrom(sock, (char *)packet, sizeof(packet), 0, (struct sockaddr *)&peer, &peer_len);
+		if (length < 0)
+			break;
+		SockadrToNetadr(&peer, &from);
+		if (NET_CompareAdr(master, from))
+			SB_ParseMasterReply(packet, length, servers, count);
+	}
+	closesocket(sock);
+}
+
 void Update_Source(source_data *s)
 {
 	int i;
@@ -374,89 +503,7 @@ void Update_Source(source_data *s)
 	}
 
 	if (s->type == type_master)
-	{
-		// get servers from master server
-		char request[] = {'c', '\n', '\0'};
-
-		socket_t newsocket;
-		struct sockaddr_storage server;
-		int ret = 0, i;
-		unsigned char answer[10000];
-		fd_set fd;
-		struct timeval tv;
-		int trynum;
-		int timeout;
-
-		newsocket = UDP_OpenSocket(PORT_ANY);
-		// so we have a socket
-
-		// send status request
-
-		for (trynum=0; trynum < sb_masterretries.value; trynum++) {
-			NetadrToSockadr (&(s->address.address), &server);
-			ret = sendto (newsocket, request, sizeof(request), 0,
-					(struct sockaddr *)&server, sizeof(server) );
-		}
-
-		if (ret < 0)
-			return;
-
-		timeout = Sys_DoubleTime() + (sb_mastertimeout.value / 1000.0);
-		while (Sys_DoubleTime() < timeout) {
-			//fd.fd_count = 1;
-			//fd.fd_array[0] = newsocket;
-			FD_ZERO(&fd);
-			FD_SET(newsocket, &fd);
-			tv.tv_sec = 0;
-			tv.tv_usec = 1000 * 1.5 * sb_mastertimeout.value; // multiply timeout by 1.5
-			ret = select(newsocket+1, &fd, NULL, NULL, &tv);
-
-			// get answer
-			if (ret > 0)
-				ret = recvfrom (newsocket, (char *) answer, 10000, 0, NULL, NULL);
-
-			if (ret > 0  &&  ret < 10000)
-			{
-				answer[ret] = 0;
-
-				if (memcmp(answer, "\xff\xff\xff\xff\x64\x0a", 6))
-				{
-					closesocket(newsocket);
-					return;
-				}
-
-				// create servers avoiding duplicates
-				for (i=6; i+5 < ret; i+=6)
-				{
-					char buf[32];
-					server_data* server;
-					qbool exists = false;
-					int j;
-
-					snprintf(buf, sizeof (buf), "%u.%u.%u.%u:%u",
-							(int)answer[i+0], (int)answer[i+1],
-							(int)answer[i+2], (int)answer[i+3],
-							256 * (int)answer[i+4] + (int)answer[i+5]);
-
-					server = Create_Server(buf);
-					for (j=0; j<serversn; j++) {
-						if (NET_CompareAdr(servers[j]->address, server->address)) {
-							exists = true;
-							break;
-						}
-					}
-
-					if (!exists)
-						servers[serversn++] = server;
-					else
-						Delete_Server(server);
-				}
-			}
-		}
-
-		closesocket(newsocket);
-
-	}
+		SB_QueryMaster(s->address.address, servers, &serversn);
 
 	SB_ServerList_Lock();
 	// copy all servers to source list
@@ -496,186 +543,41 @@ void Update_Source(source_data *s)
 int updating_sources = 0;
 int source_full_update = 0;
 
-typedef struct infohost_s
-{
-    double lastsenttime;
-    int phase;
-} infohost;
-
 source_data **psources;
 int psourcesn;
 
 int Update_Multiple_Sources_Proc(void * lpParameter)
 {
-    // get servers from master server
-    SYSTEMTIME lt;
-    char request[] = {'c', '\n', '\0'};
+	source_data *masters[MAX_SOURCES];
+	SYSTEMTIME now;
+	int today, i, count = 0;
 
-    socket_t newsocket;
-	struct sockaddr_storage server;
-    int ret = 0, i, sourcenum;
-    unsigned char answer[10000];
-    fd_set fd;
-    struct timeval tv;
-    int total_masters = 0;
-    int updated = 0;
-    int d1, d2;
+	GetLocalTime(&now);
+	today = now.wSecond + 60 * (now.wMinute + 60 * (now.wHour + 24 * now.wDay));
+	for (i = 0; i < psourcesn; i++) {
+		source_data *s = psources[i];
 
-    GetLocalTime(&lt);
-    d1 = lt.wSecond + 60*(lt.wMinute + 60*(lt.wHour + 24*(lt.wDay)));
-    // update file sources - this should be a flash
-    for (sourcenum = 0; sourcenum < psourcesn; sourcenum++)
-        if (psources[sourcenum]->checked)
-        {
-            if (psources[sourcenum]->type == type_file)
-                Update_Source(psources[sourcenum]);
-			if (psources[sourcenum]->type == type_url)
-				Update_Source(psources[sourcenum]); // todo cache this too
-            else if (psources[sourcenum]->type == type_master)
-            {
-                source_data *s = psources[sourcenum];
-                if (s->last_update.wYear != 0  &&  !source_full_update)
-                {
-                    d2 = s->last_update.wSecond + 60*(s->last_update.wMinute + 60*(s->last_update.wHour + 24*(s->last_update.wDay)));
-
-                    if (d1 > d2  &&  d1 < d2 + sb_sourcevalidity.value*60)
-                    continue;
-                }
-                total_masters++;
-            }
-        }
-	
-    // update master sources
-    newsocket = UDP_OpenSocket(PORT_ANY);
-
-    for (sourcenum = 0; sourcenum < psourcesn  &&  !abort_ping; sourcenum++)
-    {
-        server_data *servers[MAX_SERVERS];
-        int serversn = 0;
-        int trynum = 0;
-        source_data *s = psources[sourcenum];
-		double timeout;
-
-        if (psources[sourcenum]->type != type_master  ||  !psources[sourcenum]->checked)
-            continue;
-
-        if (s->last_update.wYear != 0  &&  !source_full_update)
-        {
-            d2 = s->last_update.wSecond + 60*(s->last_update.wMinute + 60*(s->last_update.wHour + 24*(s->last_update.wDay)));
-
-            if (d1 > d2  &&  d1 < d2 + sb_sourcevalidity.value*60)
-                continue;
-        }
-
-		// send trynum queries to master server
-        for (trynum=0; trynum < sb_masterretries.value; trynum++)
-        {
-			NetadrToSockadr (&(s->address.address), &server);
-            ret = sendto (newsocket, request, sizeof(request), 0,
-                          (struct sockaddr *)&server, sizeof(server) );
-		}
-
-		if (ret <= 0)
+		if (!s->checked)
 			continue;
-
-		timeout = Sys_DoubleTime() + (sb_mastertimeout.value / 1000.0);
-		while (Sys_DoubleTime() < timeout) {
-			struct sockaddr_storage hostaddr;
-            netadr_t from;
-
-            //fd.fd_count = 1;
-            //fd.fd_array[0] = newsocket;
-			FD_ZERO(&fd);
-			FD_SET(newsocket, &fd);
-            tv.tv_sec = 0;
-            tv.tv_usec = 1000 * sb_mastertimeout.value;
-            ret = select(newsocket+1, &fd, NULL, NULL, &tv);
-
-            // get answer
-            i = sizeof(hostaddr);
-            if (ret > 0)
-                ret = recvfrom (newsocket, (char *) answer, 10000, 0,
-				(struct sockaddr *)&hostaddr, (socklen_t *)&i);
-
-            if (ret > 0  &&  ret < 10000)
-            {
-                SockadrToNetadr (&hostaddr, &from);
-
-                if (from.ip[0] == s->address.address.ip[0] &&
-                    from.ip[1] == s->address.address.ip[1] &&
-                    from.ip[2] == s->address.address.ip[2] &&
-                    from.ip[3] == s->address.address.ip[3] &&
-                    from.port == s->address.address.port)
-                {
-                    answer[ret] = 0;
-
-                    if (memcmp(answer, "\xff\xff\xff\xff\x64\x0a", 6))
-                    {
-                        continue;
-                    }
-
-                    // create servers avoiding duplicates
-					for (i=6; i+5 < ret; i+=6)
-					{
-						char buf[32];
-						server_data* server;
-						qbool exists = false;
-						int j;
-
-						snprintf(buf, sizeof (buf), "%u.%u.%u.%u:%u",
-							(int)answer[i+0], (int)answer[i+1],
-							(int)answer[i+2], (int)answer[i+3],
-							256 * (int)answer[i+4] + (int)answer[i+5]);
-
-						server = Create_Server(buf);
-						for (j=0; j<serversn; j++) {
-							if (NET_CompareAdr(servers[j]->address, server->address)) {
-								exists = true;
-								break;
-							}
-						}
-						
-						if (!exists)
-							servers[serversn++] = server;
-						else
-							Delete_Server(server);
-					}
-                }
-            }
+		if (s->type == type_file || s->type == type_url) {
+			Update_Source(s);
 		}
+		else if (s->type == type_master) {
+			if (s->last_update.wYear && !source_full_update) {
+				SYSTEMTIME last = s->last_update;
+				int updated = last.wSecond + 60 * (last.wMinute + 60 * (last.wHour + 24 * last.wDay));
 
-        // copy all servers to source list
-        if (serversn > 0)
-        {
-			updated++;
+				if (today > updated && today < updated + sb_sourcevalidity.value * 60)
+					continue;
+			}
+			masters[count++] = s;
+		}
+	}
 
-			SB_ServerList_Lock();
-
-            Reset_Source(s);
-            s->servers = (server_data **) Q_malloc(serversn * sizeof(server_data *));
-            for (i=0; i < serversn; i++)
-                s->servers[i] = servers[i];
-            s->serversn = serversn;
-			s->servers_allocated = serversn;
-            if (s->checked)
-                rebuild_servers_list = 1;
-            GetLocalTime(&(s->last_update));
-
-			SB_ServerList_Unlock();
-
-            if (sb_mastercache.value)
-                DumpSource(s);
-        }
-
-        ping_pos = updated / (double)total_masters;
-    }
-
-    closesocket(newsocket);
-
-	// Not having this here leads to crash almost always when some
-	// other action with servers list happens right after this function.
-	// Even 1 ms delay was enough during the tests, previously 500 ms was used.
-    //Sys_MSleep(100);
+	for (i = 0; i < count && !abort_ping; i++) {
+		Update_Source(masters[i]);
+		ping_pos = (i + 1) / (double)count;
+	}
 
     updating_sources = 0;
 	sb_queuedtriggers |= SB_TRIGGER_SOURCESUPDATED;
@@ -826,17 +728,15 @@ qbool SB_Sources_Dump(void)
 int SB_Source_Add(const char* name, const char* address, sb_source_type_t type)
 {
 	source_data *s;
-	char addr[512];
 	int pos;
 
-	if (strlen(name) <= 0  ||  strlen(address) <= 0)
+	if (!*name || !*address || sourcesn >= MAX_SOURCES)
 		return -1;
 
 	// create new source
 	s = Create_Source();
 	s->type = type;
 	strlcpy (s->name, name, sizeof (s->name));
-	strlcpy (addr, address, sizeof (addr));
 
 	if (s->type == type_file) {
 		strlcpy (s->address.filename, address, sizeof (s->address.filename));
@@ -844,13 +744,9 @@ int SB_Source_Add(const char* name, const char* address, sb_source_type_t type)
 	else if (s->type == type_url) {
 		strlcpy(s->address.url, address, sizeof(s->address.url));
 	}
-	else {
-		if (!strchr(addr, ':')) {
-			strlcat (addr, ":27000", sizeof (addr));
-		}
-		if (!NET_StringToAdr(addr, &(s->address.address))) {
-			return -1;
-		}
+	else if (!SB_ReadListAddress(address, &s->address.address, PORT_MASTER)) {
+		Delete_Source(s);
+		return -1;
 	}
 
 	pos = sourcesn++;
@@ -920,7 +816,7 @@ void Reload_Sources(void)
 	}
 
     s = Create_Source();
-    while (VFS_GETS(f, ln, sizeof(ln)))
+    while (sourcesn < MAX_SOURCES && VFS_GETS(f, ln, sizeof(ln)))
     {
 		char line[2048];
         char *p, *q;
@@ -967,7 +863,7 @@ void Reload_Sources(void)
 		else if (s->type == type_url)
 			strlcpy (s->address.url, p, sizeof (s->address.url));
         else
-            if (!NET_StringToAdr(p, &(s->address.address)))
+            if (!SB_ReadListAddress(p, &s->address.address, PORT_MASTER))
                 continue;
 
         sources[sourcesn] = Create_Source();
@@ -1054,11 +950,7 @@ void DumpSource(source_data *s)
         snprintf(buf, sizeof (buf), "sb/%s", s->address.filename);
     else if (s->type == type_master)
     {
-        Sys_mkdir("sb/cache");
-        snprintf(buf, sizeof (buf), "sb/cache/%d_%d_%d_%d_[%d].txt",
-                s->address.address.ip[0], s->address.address.ip[1],
-                s->address.address.ip[2], s->address.address.ip[3],
-                ntohs(s->address.address.port));
+        SB_MasterCacheFilename(s->address.address, buf, sizeof(buf));
     }
     else
         return;
@@ -1070,10 +962,7 @@ void DumpSource(source_data *s)
         return;
 
     for (i=0; i < s->serversn; i++)
-        fprintf(f, "%d.%d.%d.%d:%d\n",
-        s->servers[i]->address.ip[0], s->servers[i]->address.ip[1],
-        s->servers[i]->address.ip[2], s->servers[i]->address.ip[3],
-        ntohs(s->servers[i]->address.port));
+        fprintf(f, "%s\n", NET_AdrToString(s->servers[i]->address));
 
     fclose(f);
 }
@@ -1099,7 +988,7 @@ void RemoveFromFileSource(source_data *source, server_data *serv)
         return;
 
     for (i=0; i < source->serversn; i++)
-        if (!memcmp(&source->servers[i]->address, &serv->address, 6))
+        if (NET_CompareAdr(source->servers[i]->address, serv->address))
         {
 			// Only add to unbound if not in any other sources...
 			int j = 0;

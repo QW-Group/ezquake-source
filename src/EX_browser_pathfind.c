@@ -211,6 +211,12 @@ static ipaddr_t SB_Netaddr2Ipaddr(const netadr_t *netadr)
 	return retval;
 }
 
+// The proxy ping-list protocol identifies each destination by four IPv4 bytes.
+static nodeid_t SB_PingTree_FindAddress(const netadr_t *address)
+{
+	return address->type == NA_IP ? SB_PingTree_FindIp(SB_Netaddr2Ipaddr(address)) : INVALID_NODE;
+}
+
 static qbool SB_PingTree_IsServerDead(const server_data *data)
 {
 	return data->ping < 0;
@@ -239,7 +245,7 @@ static nodeid_t SB_PingTree_AddServer(const server_data *data)
 {
 	nodeid_t node_id = INVALID_NODE;
 
-	if (!SB_PingTree_IsServerDead(data) && !SB_PingTree_IsProxyFiltered(data)) {
+	if (data->address.type == NA_IP && !SB_PingTree_IsServerDead(data) && !SB_PingTree_IsProxyFiltered(data)) {
 			node_id = SB_PingTree_AddNode(SB_Netaddr2Ipaddr(&data->address),
 				data->qwfwd ? data->address.port : 0);
 
@@ -686,7 +692,7 @@ static void SB_PingTree_UpdateServerList(void)
 	SB_ServerList_Lock();
 
 	for (i = 0; i < serversn; i++) {
-		nodeid_t id = SB_PingTree_FindIp(SB_Netaddr2Ipaddr(&servers[i]->address));
+		nodeid_t id = SB_PingTree_FindAddress(&servers[i]->address);
 		if (id == INVALID_NODE || ping_nodes[id].prev == INVALID_NODE || ping_nodes[id].prev == startnode_id) continue;
 
 		SB_Server_SetBestPing(servers[i], ping_nodes[id].dist);
@@ -739,7 +745,7 @@ void SB_PingTree_Build(void)
 /// Prints the shortest path to given IP address
 void SB_PingTree_DumpPath(const netadr_t *addr)
 {
-	nodeid_t target = SB_PingTree_FindIp(SB_Netaddr2Ipaddr(addr));
+	nodeid_t target = SB_PingTree_FindAddress(addr);
 
 	if (target == INVALID_NODE) {
 		Com_Printf("No route found to given host\n");
@@ -760,7 +766,7 @@ void SB_PingTree_DumpPath(const netadr_t *addr)
 
 int SB_PingTree_GetPathLen(const netadr_t *addr)
 {
-	nodeid_t target = SB_PingTree_FindIp(SB_Netaddr2Ipaddr(addr));
+	nodeid_t target = SB_PingTree_FindAddress(addr);
 
 	if (target == INVALID_NODE || ping_nodes[target].prev == INVALID_NODE) {
 		return -1;
@@ -785,7 +791,7 @@ int SB_PingTree_GetPathLen(const netadr_t *addr)
 void SB_PingTree_ConnectBestPath(const netadr_t *addr)
 {
 	extern cvar_t cl_proxyaddr;
-	nodeid_t target = SB_PingTree_FindIp(SB_Netaddr2Ipaddr(addr));
+	nodeid_t target = SB_PingTree_FindAddress(addr);
 
 	if (target == INVALID_NODE || ping_nodes[target].prev == INVALID_NODE) {
 		Com_Printf("No route found, trying to connect directly...\n");
