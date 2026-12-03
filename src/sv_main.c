@@ -759,7 +759,10 @@ static void SVC_Status (void)
 				}
 
 				if (opt & STATUS_SHOWCLIENTTYPE) {
-					Con_Printf(" \"%c\"", cl->isBot ? 'b' : 'h');
+					// A network client is a bot when it says so in its connect userinfo.
+					qbool bot = cl->isBot || *Info_Get(&cl->_userinfo_ctx_, "*bot");
+
+					Con_Printf(" \"%c\"", bot ? 'b' : 'h');
 				}
 
 				Con_Printf("\n");
