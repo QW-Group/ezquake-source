@@ -222,7 +222,7 @@
             "condition": {
                 "type": "inList",
                 "string": "${hostSystemName}",
-                "list": ["Linux", "Darwin"]
+                "list": ["Linux", "FreeBSD", "Darwin"]
             },
             "cacheVariables": {
                 "EZQUAKE_SERVER_ONLY": "ON"
