@@ -383,6 +383,17 @@ qbool NET_CompareAdr (const netadr_t a, const netadr_t b)
 	return (a.type == NA_LOOPBACK || a.port == b.port) && NET_CompareBaseAdr(a, b);
 }
 
+qbool NET_AdrInList(netadr_t adr, const netadr_t *list, int count)
+{
+	int i;
+
+	for (i = 0; i < count; i++) {
+		if (NET_CompareAdr(adr, list[i]))
+			return true;
+	}
+	return false;
+}
+
 //=============================================================================
 //
 // Address formatting and resolution.
@@ -442,7 +453,7 @@ char *NET_AdrToString (const netadr_t a)
 	return text;
 }
 
-static qbool NET_ResolveAddress (const char *s, netadr_t *a, int family, int socktype)
+static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int family, int socktype)
 {
 	char host[256];
 	size_t length;
@@ -451,17 +462,13 @@ static qbool NET_ResolveAddress (const char *s, netadr_t *a, int family, int soc
 	char *split;
 	struct addrinfo hints = {0}, *results;
 	const struct addrinfo *result;
-	netadr_t resolved = {0}, first_ipv6 = {0};
+	const netadrtype_t types[] = {NA_IP, NA_IPV6};
+	size_t pass;
+	int count = 0;
 
-#ifndef SERVERONLY
-	if (!strcmp(s, "local")) {
-		*a = (netadr_t){.type = NA_LOOPBACK};
-		return true;
-	}
-#endif
 	length = strlcpy(host, s, sizeof(host));
 	if (length >= sizeof(host)) {
-		return false;
+		return 0;
 	}
 	// Server list files may have CRLF line endings.
 	while (length && isspace((unsigned char)host[length - 1])) {
@@ -471,7 +478,7 @@ static qbool NET_ResolveAddress (const char *s, netadr_t *a, int family, int soc
 	if (host[0] == '[') {
 		split = strchr(host, ']');
 		if (!split || (split[1] && split[1] != ':') || family == AF_INET) {
-			return false;
+			return 0;
 		}
 		*split = 0;
 		address++;
@@ -485,41 +492,50 @@ static qbool NET_ResolveAddress (const char *s, netadr_t *a, int family, int soc
 
 	if (!*address || (port && (!*port || strspn(port, "0123456789") != strlen(port) ||
 	                         strtoul(port, NULL, 10) > 65535))) {
-		return false;
+		return 0;
 	}
 
 	hints.ai_family = family;
 	hints.ai_socktype = socktype;
 	hints.ai_flags |= AI_NUMERICSERV;
 	if (getaddrinfo(address, port, &hints, &results)) {
-		return false;
+		return 0;
 	}
 
-	for (result = results; result; result = result->ai_next) {
-		struct sockaddr_storage storage = {0};
+	// Keep IPv4 preferred for callers that ask for just one address.
+	for (pass = 0; pass < sizeof(types) / sizeof(types[0]) && count < capacity; pass++) {
+		for (result = results; result && count < capacity; result = result->ai_next) {
+			struct sockaddr_storage storage = {0};
+			netadr_t adr;
 
-		if ((result->ai_family == AF_INET || result->ai_family == AF_INET6) &&
-		    result->ai_addrlen <= sizeof(storage)) {
+			if ((result->ai_family != AF_INET && result->ai_family != AF_INET6) ||
+			    result->ai_addrlen > sizeof(storage)) {
+				continue;
+			}
 			memcpy(&storage, result->ai_addr, result->ai_addrlen);
-			SockadrToNetadr(&storage, &resolved);
-			// Keep existing IPv4 destinations preferred for dual-stack names.
-			if (resolved.type == NA_IP) {
-				break;
-			}
-			if (resolved.type == NA_IPV6 && first_ipv6.type == NA_INVALID) {
-				first_ipv6 = resolved;
-			}
+			SockadrToNetadr(&storage, &adr);
+			if (adr.type == types[pass] && !NET_AdrInList(adr, out, count))
+				out[count++] = adr;
 		}
 	}
 	freeaddrinfo(results);
-	if (resolved.type != NA_IP) {
-		resolved = first_ipv6;
+	return count;
+}
+
+static qbool NET_ResolveAddress(const char *s, netadr_t *a, int family, int socktype)
+{
+#ifndef SERVERONLY
+	if (!strcmp(s, "local")) {
+		*a = (netadr_t){.type = NA_LOOPBACK};
+		return true;
 	}
-	if (resolved.type == NA_INVALID) {
-		return false;
-	}
-	*a = resolved;
-	return true;
+#endif
+	return NET_ResolveAddresses(s, a, 1, family, socktype) != 0;
+}
+
+int NET_StringToAdrList(const char *s, netadr_t *out, int capacity)
+{
+	return NET_ResolveAddresses(s, out, capacity, AF_UNSPEC, SOCK_DGRAM);
 }
 
 qbool NET_StringToAdr(const char *s, netadr_t *a)
@@ -1218,6 +1234,7 @@ qbool NET_SendUDPPacket (netsrc_t netsrc, int length, void *data, netadr_t to)
 			; // nothing
 		else
 			Con_Printf ("NET_SendPacket: UDP send: (%i): %s %llu\n", err, strerror(err), (unsigned long long)socket);
+		return false;
 	}
 
 	return true;
