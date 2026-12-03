@@ -5039,7 +5039,7 @@ void SV_ExecuteClientMessage (client_t *cl)
 			client_t *target_cl = &svs.clients[i];
 			antilag_position_t *base, *interpolate = NULL;
 			double factor;
-			int j;
+			int j, first;
 
 			// don't hit dead players
 			if (target_cl->state != cs_spawned || target_cl->antilag_position_next == 0 || (target_cl->spectator == 0 && target_cl->edict->v->health <= 0)) {
@@ -5066,6 +5066,13 @@ void SV_ExecuteClientMessage (client_t *cl)
 			for (j = target_cl->antilag_position_next - 2; j > target_cl->antilag_position_next - 1 - MAX_ANTILAG_POSITIONS && j >= 0; j--) {
 				if (target_cl->antilag_positions[j % MAX_ANTILAG_POSITIONS].localtime < target_time)
 					break;
+			}
+
+			// target time is before everything we kept: use the oldest position
+			first = max(0, target_cl->antilag_position_next - MAX_ANTILAG_POSITIONS);
+			if (j < first) {
+				VectorCopy(target_cl->antilag_positions[first % MAX_ANTILAG_POSITIONS].origin, cl->laggedents[i].laggedpos);
+				continue;
 			}
 
 			base = &target_cl->antilag_positions[j % MAX_ANTILAG_POSITIONS];
