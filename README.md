@@ -75,11 +75,14 @@ qtv_reverse_secret "<64 hexadecimal digits>"
 ```
 
 On QTV-Go, set `qtv_reverse_secret` to the same key and set `address` to the
-proxy's public `host:port` for spectator links. Use an IPv4 address or a
-hostname with an IPv4 record for the TCP listener. The handshake
-authenticates the source to QTV-Go. Use a trusted network or an authenticated
-encrypted tunnel for the connection. Keep the key out of command-line
-arguments and RCON because those can be logged.
+proxy's public `host:port` for spectator links. For the reverse TCP connection,
+use a hostname, an IPv4 address, or a bracketed IPv6 address such as
+`[2001:db8::1]:28000`. For a hostname with both A and AAAA records, the server
+tries IPv4 addresses first. The proxy's public address can use a different
+address family from the reverse connection. The handshake authenticates the
+source to QTV-Go. Use a trusted network or an authenticated encrypted tunnel
+for the connection. Keep the key out of command-line arguments and RCON
+because those can be logged.
 
 The server connects after loading a map and retries automatically after a
 disconnect. The UDP `status 32` query reports the stream using the proxy's

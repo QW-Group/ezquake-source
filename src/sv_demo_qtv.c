@@ -129,9 +129,9 @@ static void SV_MVD_InitPendingStream (socket_t socket1, netadr_t na, qbool must_
 	dst->na = na;
 	dst->must_be_qizmo_tcp_connect = must_be_qizmo_tcp_connect;
 
-	strlcpy(dst->challenge, NET_AdrToString(dst->na), sizeof(dst->challenge));
-	for (i = strlen(dst->challenge); i < sizeof(dst->challenge)-1; i++)
+	for (i = 0; i < sizeof(dst->challenge)-1; i++)
 		dst->challenge[i] = rand()%(127-33) + 33;	//generate a random challenge
+	dst->challenge[i] = '\0';
 
 	dst->nextdest = demo.pendingdest;
 	demo.pendingdest = dst;
@@ -206,12 +206,11 @@ static int SV_ReverseNumber(const char *value, int max)
 	return number;
 }
 
-// The server's TCP endpoint uses IPv4. The public address can also be IPv6.
-static const char *SV_ReversePort(const char *address, qbool public_address)
+static const char *SV_ReversePort(const char *address, size_t *host_size)
 {
 	const char *port = strrchr(address, ':');
 	const char *p;
-	qbool bracketed = public_address && address[0] == '[';
+	qbool bracketed = address[0] == '[';
 
 	if (!port || port == address || !SV_ReverseNumber(port + 1, 65535)) {
 		return NULL;
@@ -225,6 +224,9 @@ static const char *SV_ReversePort(const char *address, qbool public_address)
 		if (ch <= ' ' || ch == 127 || strchr("\"\\;@/?#[]", ch) || (!bracketed && ch == ':')) {
 			return NULL;
 		}
+	}
+	if (host_size) {
+		*host_size = port - address - 2 * bracketed;
 	}
 	return port + 1;
 }
@@ -279,18 +281,15 @@ static void SV_ReverseConfigChanged(void)
 
 static void SV_ReverseAddressChanged(cvar_t *var, char *value, qbool *cancel)
 {
-	const char *port;
-
 	if (*value) {
-		qbool valid;
+		size_t host_size;
+		qbool valid = SV_ReversePort(value, &host_size) && host_size < sizeof(reverse_job.host);
 
-		port = SV_ReversePort(value, false);
-		valid = port && (size_t)(port - value) <= sizeof(reverse_job.host);
 #ifndef _WIN32
 		valid = valid || SV_ReverseUnixPath(value);
 #endif
 		if (!valid) {
-			Con_Printf("qtv_reverse_address expects an IPv4 address or hostname with a TCP port"
+			Con_Printf("qtv_reverse_address expects host:port or [IPv6]:port"
 #ifndef _WIN32
 			           ", or unix:/absolute/path within the platform socket path limit"
 #endif
@@ -520,9 +519,10 @@ static const char *SV_ReverseDialUnix(reverse_result_t *result)
 
 static const char *SV_ReverseDial(reverse_result_t *result)
 {
+	const int families[] = {AF_INET, AF_INET6};
 	struct addrinfo hints = {0};
 	struct addrinfo *addresses, *address;
-	size_t remaining = 0;
+	size_t remaining = 0, i;
 	uint64_t deadline;
 
 #ifndef _WIN32
@@ -530,39 +530,67 @@ static const char *SV_ReverseDial(reverse_result_t *result)
 		return SV_ReverseDialUnix(result);
 	}
 #endif
-	hints.ai_family = AF_INET;
+	hints.ai_family = AF_UNSPEC;
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_NUMERICSERV;
 	if (getaddrinfo(reverse_job.host, reverse_job.service, &hints, &addresses)) {
 		return "could not resolve the proxy address";
 	}
 	for (address = addresses; address; address = address->ai_next) {
-		remaining++;
+		if (address->ai_family == AF_INET || address->ai_family == AF_INET6) {
+			remaining++;
+		}
 	}
 
 	deadline = SV_ReverseClock() + QTV_REVERSE_TIMEOUT_MS;
-	for (address = addresses; address; address = address->ai_next, remaining--) {
-		uint64_t now = SV_ReverseClock();
-		socket_t sock;
+	// Preserve the IPv4 connection preference for hostnames with both families.
+	for (i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
+		for (address = addresses; address; address = address->ai_next) {
+			struct sockaddr_storage peer = {0};
+			socklen_t peer_size;
+			uint64_t now, address_deadline;
+			socket_t sock;
 
-		if (now >= deadline || SV_ReverseDiscarded()) {
-			break;
+			if (address->ai_addrlen > sizeof(peer)) {
+				continue;
+			}
+			peer_size = (socklen_t)address->ai_addrlen;
+			memcpy(&peer, address->ai_addr, peer_size);
+			// A mapped address needs an IPv4 socket on Windows.
+			if (peer.ss_family == AF_INET6) {
+				netadr_t netadr;
+
+				SockadrToNetadr(&peer, &netadr);
+				if (netadr.type == NA_IP) {
+					peer_size = NetadrToSockadr(&netadr, &peer);
+				}
+			}
+			if (peer.ss_family != families[i]) {
+				continue;
+			}
+			now = SV_ReverseClock();
+			if (now >= deadline || SV_ReverseDiscarded()) {
+				goto done;
+			}
+			// Share the remaining time across both families.
+			address_deadline = now + max(1, (deadline - now) / remaining);
+			remaining--;
+			sock = Sys_OpenSocket(peer.ss_family, SOCK_STREAM, address->ai_protocol);
+			if (sock == INVALID_SOCKET) {
+				continue;
+			}
+			if (SV_ReverseConnect(sock, (const struct sockaddr *)&peer, peer_size, address_deadline)) {
+				result->sock = sock;
+				result->peer = peer;
+				goto done;
+			}
+			closesocket(sock);
 		}
-		sock = Sys_OpenSocket(address->ai_family, SOCK_STREAM, address->ai_protocol);
-		if (sock == INVALID_SOCKET) {
-			continue;
-		}
-		// Share the remaining time so one silent address cannot starve the others.
-		if (SV_ReverseConnect(sock, address->ai_addr, (socklen_t)address->ai_addrlen,
-		                      now + max(1, (deadline - now) / remaining))) {
-			result->sock = sock;
-			memcpy(&result->peer, address->ai_addr, sizeof(struct sockaddr_in));
-			break;
-		}
-		closesocket(sock);
 	}
+
+done:
 	freeaddrinfo(addresses);
-	return result->sock == INVALID_SOCKET ? "could not connect to any proxy IPv4 address" : NULL;
+	return result->sock == INVALID_SOCKET ? "could not connect to any proxy TCP address" : NULL;
 }
 
 // Read the expected set of fields once each, independent of their order.
@@ -641,7 +669,7 @@ static qbool SV_ReverseUserinfo(char *info, reverse_result_t *result)
 			memcpy(result->name, value, length + 1);
 		}
 		else if (!strcmp(key, "address") && !result->address[0] && length < sizeof(result->address) &&
-		         SV_ReversePort(value, true)) {
+		         SV_ReversePort(value, NULL)) {
 			memcpy(result->address, value, length + 1);
 		}
 		else if (!strcmp(key, "streamid") && !result->streamid) {
@@ -793,7 +821,7 @@ static const char *SV_ReverseStartStream(const reverse_result_t *result, double 
 	mvddest_t *d;
 	netadr_t na = {0};
 
-	if (result->peer.ss_family == AF_INET) {
+	if (result->peer.ss_family == AF_INET || result->peer.ss_family == AF_INET6) {
 		if (!TCP_Set_KEEPALIVE(result->sock)) {
 			closesocket(result->sock);
 			return "could not set TCP keepalive";
@@ -908,12 +936,11 @@ static void SV_ReversePoll(void)
 	else
 #endif
 	{
-		port = SV_ReversePort(address, false);
-		if (!port || (size_t)(port - address) > sizeof(reverse_job.host)) {
+		port = SV_ReversePort(address, &host_size);
+		if (!port || host_size >= sizeof(reverse_job.host)) {
 			return;
 		}
-		host_size = port - address - 1;
-		memcpy(reverse_job.host, address, host_size);
+		memcpy(reverse_job.host, address + (address[0] == '['), host_size);
 		reverse_job.host[host_size] = '\0';
 		snprintf(reverse_job.service, sizeof(reverse_job.service), "%d", SV_ReverseNumber(port, 65535));
 	}
@@ -954,59 +981,31 @@ void SV_QTV_ShutdownReverse(void)
 
 static void SV_CheckQTVPort(void)
 {
-	qbool changed;
 	// so user can't specify something stupid
 	unsigned short int streamport = bound(0, (unsigned short int)qtv_streamport.value, 65534);
 
-	// if we have non zero stream port, but fail to open listen socket, repeat open listen socket after some time
-	changed = ( streamport != listenport // port changed.
-	    || (streamport  && NET_GetSocket(NS_SERVER, true) == INVALID_SOCKET && warned_time + 10 < Sys_DoubleTime()) // stream port non zero but socket still not open, lets open socket then.
-	    || (!streamport && NET_GetSocket(NS_SERVER, true) != INVALID_SOCKET) // stream port is zero but socket still open, lets close socket then.
-	);
-
-	// port not changed
-	if (!changed)
-		return;
-
-	SV_MVDClosePullStreams();
-
-	warned_time = Sys_DoubleTime(); // so we repeat warning time to time
-
-	// port was changed, lets remember
-	listenport = streamport;
-
-	// open/close/reopen TCP port.
-	NET_InitServer_TCP(listenport);
-}
-
-void SV_MVDStream_Poll (void)
-{
-	socket_t client;
-	qbool must_be_qizmo_tcp_connect = false;
-	netadr_t na;
-	struct sockaddr_storage addr;
-	socklen_t addrlen;
-	int count;
-	mvddest_t *dest;
-	unsigned long _true = true;
-
-	if (sv.state != ss_active)
-		return;
-
-	SV_ReversePoll();
-	SV_CheckQTVPort(); // open/close/switch qtv port
-
-	if (NET_GetSocket(NS_SERVER, true) == INVALID_SOCKET) // we can't accept connection from QTV
-	{
-		SV_MVDClosePullStreams();
+	if (streamport == listenport) {
+		// Retry only the missing listener so streams on the other family keep running.
+		if (streamport && NET_TCPListenSocketMissing() && warned_time + 10 < Sys_DoubleTime()) {
+			warned_time = Sys_DoubleTime();
+			NET_OpenServer_TCP(listenport);
+		}
 		return;
 	}
 
-	addrlen = sizeof(addr);
-	client = Sys_AcceptSocket(NET_GetSocket(NS_SERVER, true), (struct sockaddr *)&addr, &addrlen);
+	SV_MVDClosePullStreams();
+	warned_time = Sys_DoubleTime();
+	listenport = streamport;
+	NET_InitServer_TCP(listenport);
+}
 
-	if (client == INVALID_SOCKET)
-		return;
+static void SV_MVDStream_Accepted(socket_t client, const struct sockaddr_storage *addr)
+{
+	qbool must_be_qizmo_tcp_connect = false;
+	netadr_t na;
+	int count;
+	mvddest_t *dest;
+	unsigned long _true = true;
 
 	if (ioctlsocket (client, FIONBIO, &_true) == SOCKET_ERROR) {
 		Con_Printf ("SV_MVDStream_Poll: ioctl FIONBIO: (%i): %s\n", qerrno, strerror (qerrno));
@@ -1052,10 +1051,40 @@ void SV_MVDStream_Poll (void)
 		}
 	}
 
-	SockadrToNetadr(&addr, &na);
+	SockadrToNetadr(addr, &na);
 	Con_Printf("MVD streaming client connected from %s\n", NET_AdrToString(na));
 
 	SV_MVD_InitPendingStream(client, na, must_be_qizmo_tcp_connect);
+}
+
+void SV_MVDStream_Poll (void)
+{
+	int i;
+
+	if (sv.state != ss_active)
+		return;
+
+	SV_ReversePoll();
+	SV_CheckQTVPort();
+
+	if (!NET_HasTCPListenSocket()) {
+		SV_MVDClosePullStreams();
+		return;
+	}
+
+	for (i = 0; i < NET_TCP_LISTENERS; i++) {
+		socket_t listener = NET_GetTCPListenSocket(i);
+		struct sockaddr_storage addr = {0};
+		socklen_t addrlen = sizeof(addr);
+		socket_t client;
+
+		if (listener == INVALID_SOCKET)
+			continue;
+
+		client = Sys_AcceptSocket(listener, (struct sockaddr *)&addr, &addrlen);
+		if (client != INVALID_SOCKET)
+			SV_MVDStream_Accepted(client, &addr);
+	}
 }
 
 void SV_MVD_RunPendingConnections (void)
@@ -2330,7 +2359,7 @@ void Qtv_Status_f(void)
 	mvdpendingdest_t *p;
 
 	Con_Printf ("QTV status\n");
-	Con_Printf ("Listen socket  : %s\n", NET_GetSocket(NS_SERVER, true) == INVALID_SOCKET ? "invalid" : "listen");
+	Con_Printf ("Listen socket  : %s\n", NET_HasTCPListenSocket() ? "listen" : "invalid");
 	Con_Printf ("Port           : %d\n", listenport);
 
 	for (cnt = 0, d = demo.dest; d; d = d->nextdest)
