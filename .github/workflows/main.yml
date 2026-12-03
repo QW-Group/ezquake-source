@@ -233,6 +233,52 @@ jobs:
         if-no-files-found: error
         compression-level: 9
 
+  freebsd-server:
+    # GitHub has no FreeBSD runners, so the server is built in a FreeBSD VM.
+    name: ezquakesv-freebsd-x86_64
+    runs-on: ubuntu-latest
+    # A stuck VM would otherwise hold the GitHub release for hours.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v7
+      with:
+        # The whole workspace is copied into the VM, keep the token out of it.
+        persist-credentials: false
+        submodules: true
+        # To get correct revision which is needed by server to detect certain client bugs
+        fetch-depth: 0
+
+    - name: Fetch upstream tags for version metadata
+      run: |
+          git remote add upstream https://github.com/QW-Group/ezquake-source.git
+          git fetch --tags --no-recurse-submodules upstream
+      if: github.repository != 'QW-Group/ezquake-source'
+
+    - name: Build in a FreeBSD VM
+      uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+      with:
+        release: "14.5"
+        prepare: |
+          # Skip the pkg rwhich file index, most of the install time.
+          PKG_RWHICH_DATABASE=no pkg install -y cmake-core curl git minizip ninja pcre2 pkgconf
+        run: |
+          git config --global --add safe.directory "$PWD"
+          cmake --preset server-only
+          cmake --build --preset server-only-release --parallel
+          tar -C build-server-only/Release -cf build-server-only/Release/ezquakesv.tar ezquakesv
+
+    - name: Archive build
+      uses: actions/upload-artifact@v7
+      with:
+        name: ezquakesv-freebsd-x86_64
+        path: build-server-only/Release/ezquakesv.tar
+        if-no-files-found: error
+        compression-level: 9
+
   macos-universal:
     needs: build
 
@@ -281,7 +327,7 @@ jobs:
 
   github-release:
     if: github.repository == 'QW-group/ezquake-source' && github.event_name == 'release'
-    needs: [macos-universal]
+    needs: [macos-universal, freebsd-server]
     runs-on: ubuntu-latest
     steps:
       - name: Download client artifacts
@@ -336,8 +382,8 @@ jobs:
             done;
           )
 
-          # Compress the Linux build tarballs with their executable modes intact.
-          for platform in linux-x86_64 linux-arm64 linux-armhf linux-i686; do
+          # Compress the Linux and FreeBSD build tarballs with their executable modes intact.
+          for platform in linux-x86_64 linux-arm64 linux-armhf linux-i686 freebsd-x86_64; do
             target="ezquakesv-${platform}"
             gzip -9nc "server-artifacts/${target}/ezquakesv.tar" > "${dist_dir}/${target}.tar.gz"
           done
