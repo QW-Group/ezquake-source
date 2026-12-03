@@ -3085,7 +3085,7 @@ void SV_VoiceReadPacket(void)
 		}
 		else if (vt == VT_NONMUTED)
 		{
-			if (host_client->voice_mute[j>>3] & (1<<(j&3)))
+			if (host_client->voice_mute[j>>3] & (1<<(j&7)))
 				continue;
 		}
 		else if (vt >= VT_PLAYERSLOT0)
@@ -3094,7 +3094,7 @@ void SV_VoiceReadPacket(void)
 				continue;
 		}
 
-		ring->receiver[j>>3] |= 1<<(j&3);
+		ring->receiver[j>>3] |= 1<<(j&7);
 	}
 
 	if (sv.mvdrecording && sv_voip_record.ival && !(sv_voip_record.ival == 2 && !host_client->spectator))
@@ -3110,7 +3110,7 @@ void SV_VoiceReadPacket(void)
 			cls = ring->receiver[0] |
 				(ring->receiver[1]<<8) |
 				(ring->receiver[2]<<16) |
-				(ring->receiver[3]<<24);
+				((unsigned int)ring->receiver[3]<<24);
 
 			if (!cls) {
 				// prevent dem_multiple(0) being sent
@@ -3166,18 +3166,18 @@ void SV_VoiceSendPacket(client_t *client, sizebuf_t *buf)
 
 		/*figure out if it was for us*/
 		send = false;
-		if (ring->receiver[clno>>3] & (1<<(clno&3)))
+		if (ring->receiver[clno>>3] & (1<<(clno&7)))
 			send = true;
 
 		// FIXME: qqshka: well, is it RIGHTWAY at all???
 #if 0  // qqshka: I am turned it off.
 		/*if you're spectating, you can hear whatever your tracked player can hear*/
 		if (client->spectator && client->spec_track)
-			if (ring->receiver[(client->spec_track-1)>>3] & (1<<((client->spec_track-1)&3)))
+			if (ring->receiver[(client->spec_track-1)>>3] & (1<<((client->spec_track-1)&7)))
 				send = true;
 #endif
 
-		if (client->voice_mute[ring->sender>>3] & (1<<(ring->sender&3)))
+		if (client->voice_mute[ring->sender>>3] & (1<<(ring->sender&7)))
 			send = false;
 
 		if (ring->sender == clno && !sv_voip_echo.ival)
@@ -3227,13 +3227,13 @@ void SV_Voice_Ignore_f(void)
 	switch(type)
 	{
 	case -1:
-		host_client->voice_mute[other>>3] &= ~(1<<(other&3));
+		host_client->voice_mute[other>>3] &= ~(1<<(other&7));
 		break;
 	case 0:	
-		host_client->voice_mute[other>>3] ^= (1<<(other&3));
+		host_client->voice_mute[other>>3] ^= (1<<(other&7));
 		break;
 	case 1:
-		host_client->voice_mute[other>>3] |= (1<<(other&3));
+		host_client->voice_mute[other>>3] |= (1<<(other&7));
 	}
 }
 
