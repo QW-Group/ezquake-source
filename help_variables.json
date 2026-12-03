@@ -17809,7 +17809,7 @@
     },
     "sb_nosockraw": {
       "default": "0",
-      "desc": "Disable ICMP pinging in server browser and use UDP QW Ping packet to query servers for their ping (multithreaded).",
+      "desc": "Legacy IPv4 ping setting. The server browser uses QuakeWorld UDP ping for both IPv4 and IPv6.",
       "group-id": "42",
       "type": "boolean",
       "values": [

@@ -108,6 +108,15 @@ static vfsfile_t *SB_OpenSourceFile(const char *name)
 	return FS_OpenVFS(name, "rb", FS_GAME);
 }
 
+static qbool SB_ReadListAddress(const char *line, netadr_t *addr)
+{
+	if (!NET_StringToAdrList(line, addr, 1))
+		return false;
+	if (!addr->port)
+		addr->port = htons(27000);
+	return true;
+}
+
 // Returns true if the list should be rewritten with resolved addresses.
 static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserversn)
 {
@@ -117,16 +126,14 @@ static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserver
 	if (!f)
 		return false;
 
-	while (VFS_GETS(f, line, sizeof(line))) {
+	while (*pserversn < MAX_SERVERS && VFS_GETS(f, line, sizeof(line))) {
 		netadr_t addr;
 
-		if (!strchr(line, ':'))
-			strlcat(line, ":27000", sizeof(line));
-		if (!NET_StringToAdr(line, &addr))
+		if (!SB_ReadListAddress(line, &addr))
 			continue;
 
 		servers[(*pserversn)++] = Create_Server2(addr);
-		if (line[0] <= '0' || line[0] >= '9')
+		if (addr.type == NA_IP && strspn(line, "0123456789.:\r\n") != strlen(line))
 			should_dump = true;
 	}
 	VFS_CLOSE(f);
@@ -219,22 +226,19 @@ static void Precache_Source(source_data *s)
 static void SB_Process_URL_Buffer(const struct curl_buf *curl_buf, server_data *servers[], int *serversn)
 {
 	netadr_t addr;
-	char *buf, *p0, *p1;
+	char *buf, *line, *next;
 
-	// Don't modify curl_buf as it might be used to create cache file
-	buf = Q_malloc(sizeof(char) * curl_buf->len);
-	memcpy(buf, curl_buf->ptr, sizeof(char) * curl_buf->len);
-
-	// Not using strtok as it's not thread safe
-	for (p0 = buf, p1 = buf; p1 < buf + curl_buf->len; p1++) {
-		if (*p1 == '\n') {
-			*p1 = '\0';
-			NET_StringToAdr(p0, &addr);
+	// Keep the original contents for the URL cache.
+	if (!curl_buf->len)
+		return;
+	buf = Q_strdup(curl_buf->ptr);
+	for (line = buf; line && *serversn < MAX_SERVERS; line = next) {
+		next = strchr(line, '\n');
+		if (next)
+			*next++ = '\0';
+		if (SB_ReadListAddress(line, &addr))
 			servers[(*serversn)++] = Create_Server2(addr);
-			p0 = p1 + 1;
-		}
 	}
-
 	Q_free(buf);
 }
 
@@ -1070,10 +1074,7 @@ void DumpSource(source_data *s)
         return;
 
     for (i=0; i < s->serversn; i++)
-        fprintf(f, "%d.%d.%d.%d:%d\n",
-        s->servers[i]->address.ip[0], s->servers[i]->address.ip[1],
-        s->servers[i]->address.ip[2], s->servers[i]->address.ip[3],
-        ntohs(s->servers[i]->address.port));
+        fprintf(f, "%s\n", NET_AdrToString(s->servers[i]->address));
 
     fclose(f);
 }
@@ -1099,7 +1100,7 @@ void RemoveFromFileSource(source_data *source, server_data *serv)
         return;
 
     for (i=0; i < source->serversn; i++)
-        if (!memcmp(&source->servers[i]->address, &serv->address, 6))
+        if (NET_CompareAdr(source->servers[i]->address, serv->address))
         {
 			// Only add to unbound if not in any other sources...
 			int j = 0;

@@ -116,8 +116,7 @@ typedef union ICMP_Packet_u {
 /* Struct for storing ping reponses */
 typedef struct pinghost_s
 {
-    int ip;
-    unsigned short port;
+    netadr_t address;
     int recv, send;
     int phase;
 	double ping;
@@ -136,125 +135,40 @@ typedef struct {
 // =============================================================================
 //  Global variables
 // =============================================================================
-qbool useNewPing = false; // New Ping = UDP QW Packet multithreaded ping
+qbool useNewPing = false; // Use QuakeWorld UDP ping for IPv4 too
 
 socket_t sock;
-socket_t ping_sock;
-
-/* Used for thread syncronisation */
-static qbool ping_finished = false;
-static sem_t ping_semaphore;
 
 // =============================================================================
 //  Local Functions
 // =============================================================================
-/**
- * Given a string of the form "ip:port", gets the addr, port in integer format
- */
-static int ParseServerIp(char *server_port, int *addr, unsigned short *port) 
+static pinghost_t *ParseServerList(server_data *servs[], int servsn, int *host_nelms)
 {
-	char server_ip[50];
-	char *port_divide;
+	pinghost_t *hosts = Q_malloc(sizeof(*hosts) * servsn);
+	int i, j, count = 0;
 
-	strlcpy (server_ip, server_port, sizeof(server_ip));
-
-	/* Break the ip at the port */
-	if ((port_divide = strchr(server_ip, ':')))
-		*port_divide = 0;
-
-	if (addr) {
-		*addr = inet_addr(server_ip);
-		if (*addr == INADDR_NONE)
-			return 1;
-	}
-
-	if (port) 
-	{
-		if (port_divide != NULL)
-			*port = (unsigned short) Q_atoi(port_divide+1);
-		else
-			*port = 27500;
-	}
-
-	return 0;
-}
-
-/**
- * Given a servs list, parse and create a pinghost_t list from it
- */
-static pinghost_t *ParseServerList(server_data *servs[], int servsn, int *host_nelms) 
-{
-	pinghost_t *phosts;
-	int nelms;
-	int i, j;
-
-	phosts = (pinghost_t *)Q_malloc(sizeof(pinghost_t) * servsn);
-	nelms = 0;
-	for (i=0; i < servsn; i++) 
-	{
-		int addr;
-		unsigned short port;
-
-		if (ParseServerIp(servs[i]->display.ip, &addr, &port)) 
-		{
-			continue;
-		}
-
-		/* Make sure it is unique */
-		for (j = 0; j < nelms; j++) 
-		{
-			if (phosts[j].ip == addr && phosts[j].port == port) 
-			{
+	for (i = 0; i < servsn; i++) {
+		for (j = 0; j < count; j++) {
+			if (NET_CompareAdr(hosts[j].address, servs[i]->address))
 				break;
-			}
 		}
-
-		if (j == nelms) 
-		{
-			phosts[nelms].recv = 0;
-			phosts[nelms].send = 0;
-			phosts[nelms].ping = 0;
-			phosts[nelms].ip = addr;
-			phosts[nelms].port = port;
-			nelms++;
-		}
+		if (j == count)
+			hosts[count++].address = servs[i]->address;
 	}
 
-	*host_nelms = nelms;
-	return phosts;
+	*host_nelms = count;
+	return hosts;
 }
 
-/**
- * Given a ping host array takes the average ping and fills the display for
- * the servs array
- */
-static void FillServerListPings(server_data *servs[], int servsn, 
-							pinghost_t *phosts, int host_nelms) {
+static void FillServerListPings(server_data *servs[], int servsn, pinghost_t *hosts, int host_nelms)
+{
 	int i, j;
 
 	for (i = 0; i < host_nelms; i++) {
-		int ping;
-		int addr;
-		unsigned short port;
-
-		/* Take the average of the recieved pings */
-		if (phosts[i].recv > 0)
-			ping = (int)((phosts[i].ping / phosts[i].recv) * 1000);
-		else
-			ping = -1;
-
-		/* Find the server from the host */
-		for (j = 0; j < servsn; j++) 
-		{
-			if (ParseServerIp(servs[j]->display.ip, &addr, &port)) 
-			{
-				continue;
-			}
-
-			if (addr == phosts[i].ip && port == phosts[i].port) 
-			{
-				SetPing(servs[j], ping); // 10
-			}
+		int ping = hosts[i].recv ? (int)(1000 * hosts[i].ping / hosts[i].recv) : -1;
+		for (j = 0; j < servsn; j++) {
+			if (NET_CompareAdr(hosts[i].address, servs[j]->address))
+				SetPing(servs[j], ping);
 		}
 	}
 }
@@ -351,7 +265,7 @@ void SB_RootInit(void)
  * Pings a single host up to count attempts, each attemp we send the request
  * and wait for the reply. The total return trip time (RTT) in ms is returned.
  */
-int oldPingHost(char *host_to_ping, int count)
+int oldPingHost(const netadr_t *address, int count)
 {
     struct sockaddr_in dest, from;
     int fromlen = sizeof(from);
@@ -371,7 +285,7 @@ int oldPingHost(char *host_to_ping, int count)
     if (sock < 0)
         return 0;
 
-    addr = inet_addr(host_to_ping);
+    memcpy(&addr, address->ip, sizeof(address->ip));
     if (addr == INADDR_NONE)
         return 0;
 
@@ -513,7 +427,7 @@ int oldPingHosts(server_data *servs[], int servsn, int count)
                 icmp_packet.hdr.i_cksum = 0;
                 icmp_packet.hdr.timestamp = time;
 
-                icmp_packet.hdr.id = host->ip;
+                memcpy(&icmp_packet.hdr.id, host->address.ip, sizeof(host->address.ip));
                 icmp_packet.hdr.index = ping_number % host_list.nelms;
                 icmp_packet.hdr.phase = ping_number;
                 icmp_packet.hdr.randomizer = randomizer;
@@ -522,7 +436,7 @@ int oldPingHosts(server_data *servs[], int servsn, int count)
                 icmp_packet.hdr.i_cksum = ICMP_Checksum(&icmp_packet, datasize);
 
                 memset(&dest, 0, sizeof(dest));
-                dest.sin_addr.s_addr = host->ip;
+                dest.sin_addr.s_addr = icmp_packet.hdr.id;
                 dest.sin_family = AF_INET;
 
                 bwrote = sendto(sock, (char *) icmp_packet.data, datasize, 0,
@@ -571,7 +485,8 @@ int oldPingHosts(server_data *servs[], int servsn, int count)
 
                 fromhost = icmp_answer->id;
                 index    = icmp_answer->index;
-                if ((host_list.hosts[index].ip == fromhost)
+                if (index >= 0 && index < host_list.nelms
+                    && !memcmp(host_list.hosts[index].address.ip, &fromhost, sizeof(fromhost))
 						&& (host_list.hosts[index].ping >= 0))
                 {
                     host_list.hosts[index].ping 
@@ -598,205 +513,132 @@ int oldPingHosts(server_data *servs[], int servsn, int count)
     return success;
 }
 
-/**
- * Pings multiple hosts in parrallel, each host is pingged count times
- */
-void PingSendParrallelMultiHosts(pinghost_t *phosts, int nelms, int count) {
-	struct sockaddr_in to;
-	int interval; 
-	int i, j;
-	int ret;
-	timerresolution_session_t timer_session;
-	
-	memset(&timer_session, 0, sizeof(timer_session));
+static qbool SendPing(socket_t query_socket, const netadr_t *address)
+{
+	struct sockaddr_storage dest;
+	socklen_t size = NetadrToSockadr(address, &dest);
 
-	count = bound(1, count, 6);
-	interval = 1000.0 / sb_pingspersec.integer;
-
-	Sys_TimerResolution_InitSession(&timer_session);
-	Sys_TimerResolution_RequestMinimum(&timer_session);
-
-	for (i = 0; i < count && !abort_ping; i++) {
-		for (j = 0; j < nelms && !abort_ping; j++) {
-			char *packet = PING_PACKET_DATA;
-
-			ping_pos = min(1, (j / (double)(nelms * count))) + (i / (double)count);
-
-			to.sin_family = AF_INET;
-			to.sin_port = htons(phosts[j].port);
-			to.sin_addr.s_addr = phosts[j].ip;
-
-			ret = sendto(ping_sock, packet, strlen(packet), 0, (struct sockaddr *)&to, sizeof(struct sockaddr));
-
-			if (ret == -1) {
-				continue;
-			}
-
-			phosts[j].stime[phosts[j].send] = Sys_DoubleTime();
-			phosts[j].send++;
-
-			Sys_MSleep(interval);
-
-		}
-	}
-
-	Sys_TimerResolution_Clear(&timer_session);
+	return sendto(query_socket, PING_PACKET_DATA, sizeof(PING_PACKET_DATA) - 1, 0,
+	              (struct sockaddr *)&dest, size) != SOCKET_ERROR;
 }
 
-/**
- * Thread entry point for parrallel recving of ping responses
- */
-int PingRecvProc(void *lpParameter)
+static qbool ReceivePing(socket_t query_socket, double wait, netadr_t *from)
 {
-	socklen_t inaddrlen;
-	struct sockaddr_in from;
-	fd_set fd;
-	int k, ret;
+	struct sockaddr_storage sender;
+	socklen_t size = sizeof(sender);
 	struct timeval timeout;
-	pinghost_list_t *host_list = (pinghost_list_t *)lpParameter;
+	fd_set fd;
+	char buf[16];
 
-	while (!ping_finished && !abort_ping) {
-		FD_ZERO(&fd);
-		FD_SET(ping_sock, &fd);
-		timeout.tv_sec = 0;
-		timeout.tv_usec = 100 * 1000;
+	FD_ZERO(&fd);
+	FD_SET(query_socket, &fd);
+	timeout.tv_sec = (long)wait;
+	timeout.tv_usec = (long)((wait - timeout.tv_sec) * 1000000);
+	if (select(query_socket + 1, &fd, NULL, NULL, &timeout) <= 0 ||
+	    recvfrom(query_socket, buf, sizeof(buf), 0, (struct sockaddr *)&sender, &size) <= 0 ||
+	    buf[0] != 'l') // A2A_ACK
+		return false;
 
-		ret = select(ping_sock+1, &fd, NULL, NULL, &timeout);
-		if (ret <= 0) // error or timeout
+	SockadrToNetadr(&sender, from);
+	return true;
+}
+
+int PingHost(const netadr_t *address, int count, int time_out)
+{
+	int i, replies = 0;
+	double ping = 0;
+	int family = address->type == NA_IPV6 ? AF_INET6 : AF_INET;
+	socket_t query_socket = UDP_OpenSocketForFamily(family, PORT_ANY);
+
+	if (query_socket == INVALID_SOCKET)
+		return -1;
+	for (i = 0; i < count; i++) {
+		double sent = Sys_DoubleTime();
+		double remaining = max(0, time_out) / 1000.0;
+
+		if (!SendPing(query_socket, address))
 			continue;
-
-		while (1) {
-			char buf[16];
-
-			inaddrlen = sizeof(struct sockaddr_in);
-			ret = recvfrom(ping_sock, buf, sizeof(buf), 0, (struct sockaddr *)&from, &inaddrlen);
-			if (ret <= 0) // socket is asynch, so most likely this means there is no data to read
+		do {
+			netadr_t from;
+			if (ReceivePing(query_socket, remaining, &from) && NET_CompareAdr(*address, from)) {
+				ping += Sys_DoubleTime() - sent;
+				replies++;
 				break;
-			if (buf[0] != 'l') // not A2A_ACK
-				continue;
-	
-			for (k = 0; k < host_list->nelms; k++) {
-				if (host_list->hosts[k].ip == (int) from.sin_addr.s_addr &&
-				    host_list->hosts[k].port == ntohs(from.sin_port)) {
-					host_list->hosts[k].ping += Sys_DoubleTime() 
-									- host_list->hosts[k]
-											.stime[host_list->hosts[k].recv];
-					host_list->hosts[k].recv++;
+			}
+			remaining = sent + time_out / 1000.0 - Sys_DoubleTime();
+		} while (remaining > 0);
+	}
+
+	closesocket(query_socket);
+	return replies ? (int)(1000 * ping / replies) : -1;
+}
+
+void PingHosts(server_data *servs[], int servsn, int count, int family)
+{
+	socket_t query_socket = UDP_OpenSocketForFamily(family, PORT_ANY);
+	int i, host_count, request = 0, outstanding = 0;
+	pinghost_t *hosts;
+	double interval = 1.0 / max(1, sb_pingspersec.integer);
+	double next;
+#ifdef _WIN32
+	timerresolution_session_t timer_session = {0};
+#endif
+
+	if (query_socket == INVALID_SOCKET) {
+		for (i = 0; i < servsn; i++)
+			SetPing(servs[i], -1);
+		return;
+	}
+
+	hosts = ParseServerList(servs, servsn, &host_count);
+	count = bound(1, count, (int)ARRAY_LEN(hosts[0].stime));
+	Sys_TimerResolution_InitSession(&timer_session);
+	Sys_TimerResolution_RequestMinimum(&timer_session);
+	next = Sys_DoubleTime();
+	while (!abort_ping && (request < count * host_count || outstanding)) {
+		netadr_t from;
+		double now = Sys_DoubleTime();
+		double wait;
+
+		if (now >= next) {
+			pinghost_t *host;
+			if (request == count * host_count)
+				break;
+			host = &hosts[request % host_count];
+			if (SendPing(query_socket, &host->address)) {
+				host->stime[host->send++] = now;
+				outstanding++;
+			}
+			request++;
+			ping_pos = request / (double)(count * host_count);
+			if (request == count * host_count) {
+				// Start the reply window after the final send.
+				next = Sys_DoubleTime() + 0.5;
+			}
+			else {
+				// Keep the planned send times when the thread wakes up late.
+				next += interval;
+			}
+		}
+
+		wait = next - Sys_DoubleTime();
+		if (ReceivePing(query_socket, bound(0, wait, 0.1), &from)) {
+			for (i = 0; i < host_count; i++) {
+				pinghost_t *host = &hosts[i];
+				if (host->recv < host->send && NET_CompareAdr(host->address, from)) {
+					host->ping += Sys_DoubleTime() - host->stime[host->recv++];
+					outstanding--;
 					break;
 				}
 			}
 		}
 	}
 
-	Sys_SemPost(&ping_semaphore);
-
-	return 0;
-}
-
-/**
- * Ping a single host count times, returns the average of the responses
- */
-int PingHost(char *host_to_ping, unsigned short port, int count, int time_out)
-{
-	socket_t sock;
-	int i, ret, pings;
-	struct sockaddr_in addr_to, addr_from;
-	struct timeval timeout;
-	fd_set fd;
-	char *packet = "\xff\xff\xff\xffk\n", buf[16]; // A2A_PING, should return A2A_ACK
-	socklen_t inaddrlen;
-	double ping, t1;
-
-	addr_to.sin_addr.s_addr = inet_addr(host_to_ping);
-	if (addr_to.sin_addr.s_addr == INADDR_NONE)
-		return 0;
-	addr_to.sin_family = AF_INET;
-	addr_to.sin_port = htons(port);
-
-	sock = UDP_OpenSocket(PORT_ANY);
-	pings = ping = 0;
-	for (i = 0; i < count; i++) {
-		ret = sendto(sock, packet, strlen(packet), 0, (struct sockaddr *)&addr_to, sizeof(struct sockaddr));
-		if (ret == -1) // failure, try again
-			continue;
-		t1 = Sys_DoubleTime();
-
-_select:
-		FD_ZERO(&fd);
-		FD_SET(sock, &fd);
-		timeout.tv_sec = 0;
-		timeout.tv_usec = 1000 * time_out;
-		ret = select(sock+1, &fd, NULL, NULL, &timeout);
-		if (ret <= 0) // timed out or error
-			continue;
-
-		inaddrlen = sizeof(struct sockaddr_in);
-		ret = recvfrom(sock, buf, sizeof(buf), 0, (struct sockaddr *)&addr_from, &inaddrlen);
-		if (ret == -1) // failure, try again
-			continue;
-		if (addr_from.sin_addr.s_addr != addr_to.sin_addr.s_addr) // martian, discard and see if a valid response came in after it
-			goto _select;
-		if (buf[0] != 'l') // not A2A_ACK, discard and see if a valid response came in after it
-			goto _select;
-
-		ping += Sys_DoubleTime() - t1;
-		pings++;
-	}
-
-	closesocket(sock);
-	return pings ? (int)((ping * 1000) / pings) : 0;
-}
-
-/**
- * Send several ping requests at once, start another thread to recieve
- * the responses.
- * FIXME: error handling is in rly bad shape
- */
-int PingHosts(server_data *servs[], int servsn, int count)
-{
-	u_int arg;
-	pinghost_list_t host_list;
-
-	host_list.hosts = ParseServerList(servs, servsn, &host_list.nelms);
-	ping_finished = false;
-
-	ping_sock = UDP_OpenSocket(PORT_ANY);
-
-#ifndef _WIN32
-	if ((fcntl (ping_sock, F_SETFL, O_NONBLOCK)) == -1) { // O'Rly?! @@@
-		Com_Printf ("TCP_OpenStream: fcntl: (%i): %s\n", qerrno, strerror(qerrno));
-		//closesocket(ping_sock);
-	}
-#endif
-
-	arg = 1;
-	if (ioctlsocket (ping_sock, FIONBIO, (u_long *)&arg) == -1) { // make asynchronous
-		Com_Printf ("PingHosts: ioctl: (%i): %s\n", qerrno, strerror(qerrno));
-		//closesocket(newsocket);
-	}
-
-	Sys_SemInit(&ping_semaphore, 0, 1);
-
-	if (Sys_CreateDetachedThread(PingRecvProc, (void *)&host_list) < 0) {
-		Com_Printf("Failed to create Ping receiver thread\n");
-	}
-
-	PingSendParrallelMultiHosts(host_list.hosts, host_list.nelms, count);
-
-	Sys_MSleep(500); // Wait for slow pings
-
-	ping_finished = true; // let thread know we are done
-	Sys_SemWait(&ping_semaphore);
-	Sys_SemDestroy(&ping_semaphore);
-	closesocket(ping_sock);
-
-	if (!abort_ping) {
-		FillServerListPings(servs, servsn, host_list.hosts, host_list.nelms);
-	}
-
-	Q_free(host_list.hosts);
-
-	return 1;
+	Sys_TimerResolution_Clear(&timer_session);
+	closesocket(query_socket);
+	if (!abort_ping)
+		FillServerListPings(servs, servsn, hosts, host_count);
+	Q_free(hosts);
 }
 
 //

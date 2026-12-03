@@ -220,6 +220,9 @@ qbool 	TCP_Set_KEEPALIVE(socket_t sock);
 socket_t	TCP_OpenStream (netadr_t remoteaddr);
 // UTILITY: open UDP listen socket (useful for server).
 socket_t	UDP_OpenSocket (unsigned short int port);
+#ifndef SERVERONLY
+socket_t UDP_OpenSocketForFamily(int family, unsigned short port);
+#endif
 //============================================================================
 
 //

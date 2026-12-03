@@ -1583,19 +1583,60 @@ socket_t UDP_OpenSocket(unsigned short port)
 	return UDP_BindSocket((const struct sockaddr *)&address, sizeof(address), false);
 }
 
+static qbool NET_IPv6BindAddress(int ip6, netadr_t *address)
+{
+	*address = (netadr_t){.type = NA_IPV6};
+	return !ip6 || (ip6 + 1 < COM_Argc() && COM_Argv(ip6 + 1)[0] != '[' && strchr(COM_Argv(ip6 + 1), ':') &&
+	                NET_ResolveAddress(COM_Argv(ip6 + 1), address, AF_INET6, SOCK_DGRAM) &&
+	                address->type == NA_IPV6 && !address->port);
+}
+
+#ifndef SERVERONLY
+socket_t UDP_OpenSocketForFamily(int family, unsigned short port)
+{
+	socket_t sock;
+
+	if (family == AF_INET) {
+		sock = UDP_OpenSocket(port);
+	}
+	else if (family == AF_INET6) {
+		netadr_t bind_address;
+		struct sockaddr_storage address;
+		socklen_t size;
+		int ip6 = COM_CheckParm(cmdline_param_net_ip6address);
+
+		if ((!ip6 && COM_CheckParm(NET_IP_ARGUMENT)) || !NET_IPv6BindAddress(ip6, &bind_address))
+			return INVALID_SOCKET;
+		bind_address.port = port == PORT_ANY ? 0 : htons(port);
+		size = NetadrToSockadr(&bind_address, &address);
+		sock = UDP_BindSocket((const struct sockaddr *)&address, size, !ip6);
+	}
+	else {
+		return INVALID_SOCKET;
+	}
+
+#ifndef _WIN32
+	// Browser queries wait on this descriptor with select().
+	if (sock >= FD_SETSIZE) {
+		closesocket(sock);
+		return INVALID_SOCKET;
+	}
+#endif
+	return sock;
+}
+#endif
+
 static qbool NET_OpenGameUDP(unsigned short port, socket_t *ipv4, socket_t *ipv6)
 {
 	struct sockaddr_in bound_address;
 	socklen_t address_size = sizeof(bound_address);
-	netadr_t bind_address = {.type = NA_IPV6};
+	netadr_t bind_address;
 	struct sockaddr_storage address;
 	int ip6 = COM_CheckParm(cmdline_param_net_ip6address);
 
 	*ipv4 = INVALID_SOCKET;
 	*ipv6 = INVALID_SOCKET;
-	if (ip6 && (ip6 + 1 >= COM_Argc() || COM_Argv(ip6 + 1)[0] == '[' || !strchr(COM_Argv(ip6 + 1), ':') ||
-	            !NET_ResolveAddress(COM_Argv(ip6 + 1), &bind_address, AF_INET6, SOCK_DGRAM) ||
-	            bind_address.type != NA_IPV6 || bind_address.port)) {
+	if (!NET_IPv6BindAddress(ip6, &bind_address)) {
 		Con_Printf("-ip6 requires an IPv6 address without a port\n");
 		return false;
 	}
