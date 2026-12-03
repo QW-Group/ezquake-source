@@ -108,12 +108,12 @@ static vfsfile_t *SB_OpenSourceFile(const char *name)
 	return FS_OpenVFS(name, "rb", FS_GAME);
 }
 
-static qbool SB_ReadListAddress(const char *line, netadr_t *addr)
+static qbool SB_ReadListAddress(const char *line, netadr_t *addr, unsigned short default_port)
 {
 	if (!NET_StringToAdrList(line, addr, 1))
 		return false;
 	if (!addr->port)
-		addr->port = htons(27000);
+		addr->port = htons(default_port);
 	return true;
 }
 
@@ -129,7 +129,7 @@ static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserver
 	while (*pserversn < MAX_SERVERS && VFS_GETS(f, line, sizeof(line))) {
 		netadr_t addr;
 
-		if (!SB_ReadListAddress(line, &addr))
+		if (!SB_ReadListAddress(line, &addr, PORT_SERVER))
 			continue;
 
 		servers[(*pserversn)++] = Create_Server2(addr);
@@ -248,7 +248,7 @@ static void SB_Process_URL_Buffer(const struct curl_buf *curl_buf, server_data *
 		next = strchr(line, '\n');
 		if (next)
 			*next++ = '\0';
-		if (SB_ReadListAddress(line, &addr))
+		if (SB_ReadListAddress(line, &addr, PORT_SERVER))
 			servers[(*serversn)++] = Create_Server2(addr);
 	}
 	Q_free(buf);
@@ -744,7 +744,7 @@ int SB_Source_Add(const char* name, const char* address, sb_source_type_t type)
 	else if (s->type == type_url) {
 		strlcpy(s->address.url, address, sizeof(s->address.url));
 	}
-	else if (!SB_ReadListAddress(address, &s->address.address)) {
+	else if (!SB_ReadListAddress(address, &s->address.address, PORT_MASTER)) {
 		Delete_Source(s);
 		return -1;
 	}
@@ -863,7 +863,7 @@ void Reload_Sources(void)
 		else if (s->type == type_url)
 			strlcpy (s->address.url, p, sizeof (s->address.url));
         else
-            if (!SB_ReadListAddress(p, &s->address.address))
+            if (!SB_ReadListAddress(p, &s->address.address, PORT_MASTER))
                 continue;
 
         sources[sourcesn] = Create_Source();
