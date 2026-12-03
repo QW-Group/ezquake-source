@@ -403,7 +403,12 @@ static void qtvlist_get_gameaddress(const char *qtvaddress, char *out_addr, size
 
 				port = json_integer_value(json_object_get(gs_entry, "Port"));
 
-				snprintf(out_addr, out_addr_len, "%s:%" JSON_INTEGER_FORMAT, ipaddress, port);
+				if (strchr(ipaddress, ':') && ipaddress[0] != '[') {
+					snprintf(out_addr, out_addr_len, "[%s]:%" JSON_INTEGER_FORMAT, ipaddress, port);
+				}
+				else {
+					snprintf(out_addr, out_addr_len, "%s:%" JSON_INTEGER_FORMAT, ipaddress, port);
+				}
 				return;
 			}
 		}
