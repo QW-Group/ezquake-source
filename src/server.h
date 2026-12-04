@@ -343,6 +343,8 @@ typedef struct client_s
 
 	char			stufftext_buf[MAX_STUFFTEXT];
 
+	// the fullserverinfo string of the last Cmd_New_f, which Cmd_Begin_f completes
+	char			serverinfo_sent[MAX_FULLSERVERINFO_STRING];
 	// serverinfo keys still to send to the client, a few each frame
 	serverinfo_queue_t	serverinfo_queue;
 
@@ -861,6 +863,7 @@ extern	cvar_t	sv_maxspeed;
 extern	cvar_t	sv_mintic, sv_maxtic, sv_maxfps;
 extern	cvar_t	sv_calcphs;
 extern	cvar_t	sv_antilag, sv_antilag_no_pred, sv_antilag_projectiles;
+extern	cvar_t	sv_serverinfo_priority;
 
 extern	int current_skill;
 
@@ -1106,6 +1109,9 @@ void SV_Status_f (void);
 void SV_ServerinfoChanged (char *key, char *string);
 // Queues a changed key for the receivers; held is the length of the value it had before.
 void SV_SendServerInfoChange (char *key, int held);
+// Writes a fullserverinfo stufftext to msg that leaves reserve bytes of it free. The
+// string, in the order of sv_serverinfo_priority, is kept in first, size bytes.
+void SV_WriteFullServerinfo (sizebuf_t *msg, char *first, int size, int reserve);
 void SV_KickClient(client_t* client, const char* reason);
 
 //

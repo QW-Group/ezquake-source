@@ -1367,6 +1367,17 @@ void SV_ConSay_f(void)
 	SV_Write_Log(CONSOLE_LOG, 1, text);
 }
 
+void SV_WriteFullServerinfo(sizebuf_t *msg, char *first, int size, int reserve)
+{
+	// The string gets 19 bytes around it: svc_stufftext, fullserverinfo "" and a newline.
+	int fit = msg->maxsize - msg->cursize - reserve - 19;
+
+	// With a size of 1 the string is empty, which fits where the whole serverinfo did.
+	Info_PackString(svs.info, first, bound(1, fit, size), sv_serverinfo_priority.string);
+	MSG_WriteByte(msg, svc_stufftext);
+	MSG_WriteString(msg, va("fullserverinfo \"%s\"\n", first));
+}
+
 void SV_SendServerInfoChange(char *key, int held)
 {
 	client_t *client;
@@ -1376,9 +1387,10 @@ void SV_SendServerInfoChange(char *key, int held)
 		return;
 
 	// SV_UpdateToReliableMessages sends the key with the value the serverinfo holds then.
+	// A client still signing on gets it from the comparison in Cmd_Begin_f.
 	now = (int)strlen(Info_ValueForKey(svs.info, key));
 	for (i = 0, client = svs.clients; i < MAX_CLIENTS; i++, client++) {
-		if (client->state >= cs_preconnected) {
+		if (client->state == cs_spawned) {
 			SV_QueueServerinfoKey(&client->serverinfo_queue, key, held, now);
 		}
 	}

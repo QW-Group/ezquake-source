@@ -142,6 +142,7 @@ cvar_t	sv_serverip6 = {"sv_serverip6", ""};
 cvar_t	sv_forcespec_onfull = {"sv_forcespec_onfull", "2"};
 cvar_t	sv_maxdownloadrate = {"sv_maxdownloadrate", "0"};
 cvar_t	sv_idlesleep = {"sv_idlesleep", "0"};
+cvar_t	sv_serverinfo_priority = {"sv_serverinfo_priority", SERVERINFO_PRIORITY};
 #ifdef SV_HAS_BROADCAST
 #ifdef SERVERONLY
 #define SV_BROADCAST_DEFAULT "1"
@@ -3672,6 +3673,7 @@ void SV_InitLocal (void)
 	Cvar_Register (&sv_serverip6);
 	Cvar_Register (&sv_forcespec_onfull);
 	Cvar_Register (&sv_idlesleep);
+	Cvar_Register (&sv_serverinfo_priority);
 
 #ifdef SERVERONLY
 	Cvar_Register (&rcon_password);
