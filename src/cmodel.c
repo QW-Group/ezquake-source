@@ -1463,7 +1463,8 @@ static vfsfile_t *CM_OpenMap(char *name, dheader_t *header)
 	  break;
 	default:
 		VFS_CLOSE(vf);
-		Host_Error ("CM_OpenMap: %s has wrong version number (%i should be %i)", name, i, Q1_BSPVERSION);
+		Host_Error ("CM_OpenMap: %s has wrong version number (%i should be %i (Quake), %i (HalfLife), %i (BSP2) or %i (2PSB))",
+			name, header->version, Q1_BSPVERSION, HL_BSPVERSION, Q1_BSPVERSION2, Q1_BSPVERSION29a);
 		break;
 	}
 
