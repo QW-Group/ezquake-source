@@ -18,8 +18,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "quakedef.h"
 #include "fs.h"
+#include <errno.h>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -29,7 +32,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <sys/ioctl.h>
 #include <sys/uio.h>
 #include <arpa/inet.h>
-#include <errno.h>
 #include <unistd.h>
 #endif
 #include <curl/curl.h>
@@ -108,9 +110,9 @@ static vfsfile_t *SB_OpenSourceFile(const char *name)
 	return FS_OpenVFS(name, "rb", FS_GAME);
 }
 
-static qbool SB_ReadListAddress(const char *line, netadr_t *addr, unsigned short default_port)
+static qbool SB_ReadListAddress(const char *line, netadr_t *addr, unsigned short default_port, qbool numeric_only)
 {
-	if (!NET_StringToAdrList(line, addr, 1))
+	if (!(numeric_only ? NET_ParseNumericAdr(line, addr) : NET_StringToAdrList(line, addr, 1)))
 		return false;
 	if (!addr->port)
 		addr->port = htons(default_port);
@@ -118,7 +120,7 @@ static qbool SB_ReadListAddress(const char *line, netadr_t *addr, unsigned short
 }
 
 // Returns true if the list should be rewritten with resolved addresses.
-static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserversn)
+static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserversn, qbool numeric_only)
 {
 	char line[2048];
 	qbool should_dump = false;
@@ -129,7 +131,7 @@ static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserver
 	while (*pserversn < MAX_SERVERS && VFS_GETS(f, line, sizeof(line))) {
 		netadr_t addr;
 
-		if (!SB_ReadListAddress(line, &addr, PORT_SERVER))
+		if (!SB_ReadListAddress(line, &addr, PORT_SERVER, numeric_only))
 			continue;
 
 		servers[(*pserversn)++] = Create_Server2(addr);
@@ -140,38 +142,33 @@ static qbool SB_ReadServerList(vfsfile_t *f, server_data **servers, int *pserver
 	return should_dump;
 }
 
-static size_t SB_URL_to_FileName(const char *str, char *dest, size_t size)
+static qbool SB_URLCacheFilename(const char *url, char *name, size_t size)
 {
-	size_t written = 0;
-	char *hexa = "0123456789abcdef";
-	
-	while (*str != '\0' && written + 1 < size) {
-		if (isalnum(*str) || *str == '.') {
-			*dest++ = *str++;
-			written++;
+	static const char prefix[] = "sb/cache/";
+	static const char hex[] = "0123456789abcdef";
+	size_t written = sizeof(prefix) - 1;
+
+	if (size <= written)
+		return false;
+	memcpy(name, prefix, written);
+	for (; *url; url++) {
+		unsigned char c = (unsigned char)*url;
+
+		if (isalnum(c) || c == '.') {
+			if (size - written < 2)
+				return false;
+			name[written++] = c;
 		}
 		else {
-			if (written + 1 < size) {
-				int curchar = *str++;
-				written += 3;
-
-				*dest++ = '_';
-				*dest++ = hexa[curchar / 16];
-				*dest++ = hexa[curchar % 16];
-			}
-			else {
-				break;
-			}
+			if (size - written < 4)
+				return false;
+			name[written++] = '_';
+			name[written++] = hex[c / 16];
+			name[written++] = hex[c % 16];
 		}
 	}
-	*dest = '\0';
-
-	return written;
-}
-
-static size_t SB_URL_To_Filename_Length(const char *s)
-{
-	return strlen(s)*3+1;
+	name[written] = '\0';
+	return true;
 }
 
 static void SB_MasterCacheFilename(const netadr_t master, char *name, size_t size)
@@ -199,13 +196,8 @@ static void Precache_Source(source_data *s)
 	SYSTEMTIME tm;
 
 	if (s->type == type_url) {
-		char *filename;
-		size_t filename_size = SB_URL_To_Filename_Length(s->address.url);
-
-		filename = Q_malloc(filename_size);
-		SB_URL_to_FileName(s->address.url, filename, filename_size);
-		snprintf(name, sizeof (name), "sb/cache/%s", filename);
-		Q_free(filename);
+		if (!SB_URLCacheFilename(s->address.url, name, sizeof(name)))
+			return;
 	}
 	else if (s->type == type_master) {
 		SB_MasterCacheFilename(s->address.address, name, sizeof(name));
@@ -218,7 +210,8 @@ static void Precache_Source(source_data *s)
 	if (!SB_SourceFilePath(path, sizeof(path), name) || !GetFileLocalTime(path, &tm))
 		return;
 
-	SB_ReadServerList(FS_OpenVFS(path, "rb", FS_NONE_OS), servers, &serversn);
+	// URL caches contain resolved addresses so browser startup never waits for DNS here.
+	SB_ReadServerList(FS_OpenVFS(path, "rb", FS_NONE_OS), servers, &serversn, s->type == type_url);
 	if (!serversn)
 		return;
 
@@ -235,23 +228,18 @@ static void Precache_Source(source_data *s)
 	s->last_update = tm;
 }
 
-static void SB_Process_URL_Buffer(const struct curl_buf *curl_buf, server_data *servers[], int *serversn)
+static void SB_Process_URL_Buffer(char *list, server_data *servers[], int *serversn)
 {
 	netadr_t addr;
-	char *buf, *line, *next;
+	char *line, *next;
 
-	// Keep the original contents for the URL cache.
-	if (!curl_buf->len)
-		return;
-	buf = Q_strdup(curl_buf->ptr);
-	for (line = buf; line && *serversn < MAX_SERVERS; line = next) {
+	for (line = list; line && *serversn < MAX_SERVERS; line = next) {
 		next = strchr(line, '\n');
 		if (next)
 			*next++ = '\0';
-		if (SB_ReadListAddress(line, &addr, PORT_SERVER))
+		if (SB_ReadListAddress(line, &addr, PORT_SERVER, false))
 			servers[(*serversn)++] = Create_Server2(addr);
 	}
-	Q_free(buf);
 }
 
 static struct curl_buf *curl_buf_init(void)
@@ -284,33 +272,72 @@ static size_t curl_write_func( void *ptr, size_t size, size_t nmemb, void* buf_)
 	return size * nmemb;
 }
 
-int SB_Cache_Source(const source_data *s, const struct curl_buf *curl_buf)
+static void SB_CacheURLSource(const source_data *s, server_data *servers[], int count)
 {
-	size_t filename_buf_len;
-	char *filename;
-	FILE *f;
+	char name[MAX_OSPATH], path[MAX_OSPATH];
+	char temporary[MAX_OSPATH + sizeof("-999") - 1];
+	FILE *f = NULL;
+	int directory_length, i;
 
-	filename_buf_len = SB_URL_To_Filename_Length(s->address.url);
-	filename = Q_malloc(filename_buf_len);
-	SB_URL_to_FileName(s->address.url, filename, filename_buf_len);
-	if (!FS_FCreateFile(filename, &f, SB_DATA_DIRECTORY "/sb/cache", "wb+")) {
-		Com_Printf_State(PRINT_FAIL, "SB_Cache_Source() Can't create cache file");
-		Q_free(filename);
-		return 0;
+	if (!SB_URLCacheFilename(s->address.url, name, sizeof(name)) || !SB_SourceFilePath(path, sizeof(path), name))
+		return;
+
+	// Keep the previous cache until the new list has been written completely.
+	FS_CreatePath(path);
+	directory_length = (int)(strrchr(path, '/') - path);
+	// URL cache names always escape '-', so it identifies a temporary file.
+	for (i = 0; i < 1000; i++) {
+		int length = snprintf(temporary, sizeof(temporary), "%.*s/-%d", directory_length, path, i);
+
+		if (length < 0 || (size_t)length >= sizeof(temporary))
+			break;
+		f = Sys_FOpenExclusive(temporary);
+		if (f || errno != EEXIST)
+			break;
+	}
+	if (!f) {
+		Com_Printf("Couldn't create temporary server list cache for %s\n", s->name);
+		return;
 	}
 
-	fwrite(curl_buf->ptr, sizeof(char), curl_buf->len, f);
-
-	fclose(f);
-	Q_free(filename);
-	return 1;
+	for (i = 0; i < count; i++) {
+		if (fprintf(f, "%s\n", NET_AdrToString(servers[i]->address)) < 0)
+			break;
+	}
+	if (fclose(f) == 0 && i == count) {
+#ifdef _WIN32
+		if (MoveFileExA(temporary, path, MOVEFILE_REPLACE_EXISTING))
+#else
+		if (rename(temporary, path) == 0)
+#endif
+			return;
+	}
+	Sys_remove(temporary);
+	Com_Printf("Couldn't replace server list cache for %s\n", s->name);
 }
 
-struct curl_buf *SB_Retrieve_Data(const source_data *s)
+static qbool SB_IsHTMLResponse(const struct curl_buf *curl_buf, const char *content_type)
+{
+	const unsigned char *body = (const unsigned char *)curl_buf->ptr;
+	size_t offset = 0;
+
+	if (content_type && (!strncasecmp(content_type, "text/html", 9) ||
+	                     !strncasecmp(content_type, "application/xhtml+xml", 21)))
+		return true;
+	if (curl_buf->len >= 3 && !memcmp(body, "\xef\xbb\xbf", 3))
+		offset = 3;
+	while (offset < curl_buf->len && isspace(body[offset]))
+		offset++;
+	return offset < curl_buf->len && body[offset] == '<';
+}
+
+static struct curl_buf *SB_Retrieve_Data(const source_data *s)
 {
 	CURL *curl;
 	CURLcode res;
 	struct curl_buf *curl_buf;
+	long response_code = 0;
+	char *content_type = NULL;
 
 	curl = curl_easy_init();
 	if (curl) {
@@ -329,13 +356,26 @@ struct curl_buf *SB_Retrieve_Data(const source_data *s)
 	res = curl_easy_perform(curl);
 	if (res != CURLE_OK) {
 		Com_Printf("SB_Retrieve_Data(): Could not read URL %s\n", s->address.url);
-		curl_easy_cleanup(curl);
-		curl_buf_deinit(curl_buf);
-		return NULL;
+		goto reject;
+	}
+	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+	if (response_code && (response_code < 200 || response_code >= 300)) {
+		Com_Printf("Server list URL %s returned status %ld\n", s->address.url, response_code);
+		goto reject;
+	}
+	curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &content_type);
+	if (SB_IsHTMLResponse(curl_buf, content_type)) {
+		Com_Printf("Server list URL %s returned HTML\n", s->address.url);
+		goto reject;
 	}
 
 	curl_easy_cleanup(curl);
 	return curl_buf;
+
+reject:
+	curl_easy_cleanup(curl);
+	curl_buf_deinit(curl_buf);
+	return NULL;
 }
 
 static void SB_Update_Source_From_URL(const source_data *s, server_data *servers[],
@@ -355,12 +395,10 @@ static void SB_Update_Source_From_URL(const source_data *s, server_data *servers
 		return;
 	}
 
-	// Update servers variable
-	SB_Process_URL_Buffer(curl_buf, servers, serversn);
-
-	// Cache servers (file)
-	// No need to check for errors since we cleanup anyways
-	SB_Cache_Source(s, curl_buf);
+	if (curl_buf->len)
+		SB_Process_URL_Buffer(curl_buf->ptr, servers, serversn);
+	if (*serversn)
+		SB_CacheURLSource(s, servers, *serversn);
 
 	curl_buf_deinit(curl_buf);
 }
@@ -493,7 +531,7 @@ void Update_Source(source_data *s)
 		// read servers from file
 		char name[1024];
 		snprintf(name, sizeof (name), "sb/%s", s->address.filename);
-		should_dump = SB_ReadServerList(SB_OpenSourceFile(name), servers, &serversn);
+		should_dump = SB_ReadServerList(SB_OpenSourceFile(name), servers, &serversn, false);
 		GetLocalTime(&(s->last_update));
 	}
 
@@ -744,7 +782,7 @@ int SB_Source_Add(const char* name, const char* address, sb_source_type_t type)
 	else if (s->type == type_url) {
 		strlcpy(s->address.url, address, sizeof(s->address.url));
 	}
-	else if (!SB_ReadListAddress(address, &s->address.address, PORT_MASTER)) {
+	else if (!SB_ReadListAddress(address, &s->address.address, PORT_MASTER, false)) {
 		Delete_Source(s);
 		return -1;
 	}
@@ -863,7 +901,7 @@ void Reload_Sources(void)
 		else if (s->type == type_url)
 			strlcpy (s->address.url, p, sizeof (s->address.url));
         else
-            if (!SB_ReadListAddress(p, &s->address.address, PORT_MASTER))
+            if (!SB_ReadListAddress(p, &s->address.address, PORT_MASTER, false))
                 continue;
 
         sources[sourcesn] = Create_Source();

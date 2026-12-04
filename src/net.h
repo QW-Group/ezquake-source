@@ -180,6 +180,8 @@ char	*NET_BaseAdrToString (const netadr_t a);
 qbool	NET_StringToAdr (const char *s, netadr_t *a);
 int	NET_StringToAdrList(const char *s, netadr_t *out, int capacity);
 qbool	NET_StringToTCPAdr (const char *s, netadr_t *a);
+// Parse a numeric IP address with an optional port, without DNS.
+qbool	NET_ParseNumericAdr(const char *s, netadr_t *a);
 #ifndef SERVERONLY
 qbool	NET_StringToGameAdr (const char *s, netadr_t *a);
 #endif
