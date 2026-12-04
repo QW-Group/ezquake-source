@@ -697,77 +697,115 @@ This message can be up to around 5k with worst case string lengths.
 #define STATUS_SHOWFLAGS                64
 #define STATUS_SHOWCLIENTTYPE		128
 
+// The serverinfo line of a status reply gets what the player lines leave of the first
+// packet, the only one server browsers read: at least the 512 bytes of the serverinfo
+// limit of other QW servers, and up to the 1024 bytes FTE sends.
+#define STATUS_INFO_MINSIZE 512
+#define STATUS_INFO_MAXSIZE 1024
+
+// The keys query tools show first.
+static const char *status_priority[] = {
+	"hostname", "map", "*gamedir", "*version", "maxclients", "maxspectators", "status", "mode",
+	"deathmatch", "teamplay", "timelimit", "fraglimit", "needpass", "matchtag", "ktxver", "*admin",
+	"*progs", "hostport", "countrycode", "city", "coords", "sv_antilag", "serverdemo", "epoch",
+	NULL
+};
+
+// Formats the status reply line of a client into line, size bytes; 1024 hold the longest.
+// Returns false for a client the options leave out.
+static qbool SVC_StatusLine(client_t *cl, int opt, char *line, int size)
+{
+	int top, bottom, ping;
+	char *name, *frags;
+
+	if (cl->state < cs_preconnected) {
+		return false;
+	}
+	if (cl->spectator && !(opt & STATUS_SPECTATORS)) {
+		return false;
+	}
+	if (!cl->spectator && !(opt & STATUS_PLAYERS) && opt != STATUS_OLDSTYLE) {
+		return false;
+	}
+
+	top = Q_atoi(Info_Get(&cl->_userinfo_ctx_, "topcolor"));
+	bottom = Q_atoi(Info_Get(&cl->_userinfo_ctx_, "bottomcolor"));
+	top = (top < 0) ? 0 : ((top > 16) ? 16 : top);
+	bottom = (bottom < 0) ? 0 : ((bottom > 16) ? 16 : bottom);
+	ping = SV_CalcPing(cl);
+	name = cl->name;
+	if (cl->spectator) {
+		if (opt & STATUS_SPECTATORS_AS_PLAYERS) {
+			frags = "S";
+		}
+		else {
+			ping = -ping;
+			frags = "-9999";
+			name = va("\\s\\%s", name);
+		}
+	}
+	else {
+		frags = va("%i", cl->old_frags);
+	}
+
+	snprintf(line, size, "%i %s %i %i \"%s\" \"%s\" %i %i", cl->userid, frags,
+		(int)(SV_ClientConnectedTime(cl) / 60.0f), ping, name,
+		Info_Get(&cl->_userinfo_ctx_, "skin"), top, bottom);
+
+	if (opt & STATUS_SHOWTEAMS) {
+		strlcat(line, va(" \"%s\"", cl->team), size);
+	}
+
+	if (opt & STATUS_SHOWFLAGS) {
+		if (cl->login_flag[0]) {
+			strlcat(line, va(" \"%s\"", cl->login_flag), size);
+		}
+		else if (cl->logged_in_via_web || cl->logged > 0) {
+			strlcat(line, " \"none\"", size);
+		}
+		else {
+			strlcat(line, " \"\"", size);
+		}
+	}
+
+	if (opt & STATUS_SHOWCLIENTTYPE) {
+		// A network client is a bot when it says so in its connect userinfo.
+		qbool bot = cl->isBot || *Info_Get(&cl->_userinfo_ctx_, "*bot");
+
+		strlcat(line, bot ? " \"b\"" : " \"h\"", size);
+	}
+
+	strlcat(line, "\n", size);
+	return true;
+}
+
 static void SVC_Status (void)
 {
-	int top, bottom, ping, i, opt = 0;
-	char *name, *frags;
-	client_t *cl;
+	int i, size, players = 0, opt = 0;
+	char line[1024], info[STATUS_INFO_MAXSIZE];
+	qbool show_players;
 
 
 	if (Cmd_Argc() > 1)
 		opt = Q_atoi(Cmd_Argv(1));
 
+	show_players = (opt == STATUS_OLDSTYLE || (opt & (STATUS_PLAYERS | STATUS_SPECTATORS)));
+
 	SV_BeginRedirect (RD_PACKET);
 	if (opt == STATUS_OLDSTYLE || (opt & STATUS_SERVERINFO))
-		Con_Printf ("%s\n", svs.info);
-	if (opt == STATUS_OLDSTYLE || (opt & (STATUS_PLAYERS | STATUS_SPECTATORS)))
+	{
+		// the redirect starts a new packet at MIN_MTU - 10 bytes
+		for (i = 0; show_players && i < MAX_CLIENTS; i++)
+			if (SVC_StatusLine (&svs.clients[i], opt, line, sizeof(line)))
+				players += (int)strlen(line);
+		size = bound(STATUS_INFO_MINSIZE, MIN_MTU - 10 - players, STATUS_INFO_MAXSIZE);
+		Info_PackString (svs.info, info, size, status_priority);
+		Con_Printf ("%s\n", info);
+	}
+	if (show_players)
 		for (i = 0; i < MAX_CLIENTS; i++)
-		{
-			cl = &svs.clients[i];
-			if ( (cl->state >= cs_preconnected/* || cl->state == cs_spawned */) &&
-			        ( (!cl->spectator && ((opt & STATUS_PLAYERS) || opt == STATUS_OLDSTYLE)) ||
-			          ( cl->spectator && ( opt & STATUS_SPECTATORS)) ) )
-			{
-				top    = Q_atoi(Info_Get (&cl->_userinfo_ctx_, "topcolor"));
-				bottom = Q_atoi(Info_Get (&cl->_userinfo_ctx_, "bottomcolor"));
-				top    = (top    < 0) ? 0 : ((top    > 16) ? 16 : top);
-				bottom = (bottom < 0) ? 0 : ((bottom > 16) ? 16 : bottom);
-				ping   = SV_CalcPing (cl);
-				name   = cl->name;
-				if (cl->spectator)
-				{
-					if (opt & STATUS_SPECTATORS_AS_PLAYERS)
-						frags = "S";
-					else
-					{
-						ping  = -ping;
-						frags = "-9999";
-						name  = va("\\s\\%s", name);
-					}
-				}
-				else
-					frags = va("%i", cl->old_frags);
-
-				Con_Printf ("%i %s %i %i \"%s\" \"%s\" %i %i", cl->userid, frags,
-				            (int)(SV_ClientConnectedTime(cl) / 60.0f), ping, name,
-				            Info_Get (&cl->_userinfo_ctx_, "skin"), top, bottom);
-
-				if (opt & STATUS_SHOWTEAMS) {
-					Con_Printf(" \"%s\"", cl->team);
-				}
-
-				if (opt & STATUS_SHOWFLAGS) {
-					if (cl->login_flag[0]) {
-						Con_Printf(" \"%s\"", cl->login_flag);
-					}
-					else if (cl->logged_in_via_web || cl->logged > 0) {
-						Con_Printf(" \"none\"");
-					}
-					else {
-						Con_Printf(" \"\"");
-					}
-				}
-
-				if (opt & STATUS_SHOWCLIENTTYPE) {
-					// A network client is a bot when it says so in its connect userinfo.
-					qbool bot = cl->isBot || *Info_Get(&cl->_userinfo_ctx_, "*bot");
-
-					Con_Printf(" \"%c\"", bot ? 'b' : 'h');
-				}
-
-				Con_Printf("\n");
-			}
-		}
+			if (SVC_StatusLine (&svs.clients[i], opt, line, sizeof(line)))
+				Con_Printf ("%s", line);
 
 	if (opt & STATUS_SHOWQTV)
 		QTV_Streams_List ();
