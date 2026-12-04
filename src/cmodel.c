@@ -726,8 +726,9 @@ static void CM_LoadSubmodels (byte *buffer, int length)
 CM_SetParents
 
 Sets the node and leaf parents, walking the node trees from node 0 and from
-every submodel's headnode without recursion. Rejects a node reached twice and
-trees deeper than MAX_NODE_DEPTH. Call after CM_LoadSubmodels.
+every submodel's headnode without recursion. Rejects a node reached twice,
+trees deeper than MAX_NODE_DEPTH, and a world tree that reaches a leaf past
+the visible leafs, which have no visibility row. Call after CM_LoadSubmodels.
 =================
 */
 #define MAX_NODE_DEPTH 4096
@@ -758,8 +759,13 @@ static void CM_SetParents (void)
 			for (j = 0; j < 2; j++) {
 				child = node->children[j];
 				child->parent = node;
-				if (child->contents < 0)
+				if (child->contents < 0) {
+					num = (cleaf_t *)child - map_leafs;
+					if (i < 0 && num > visleafs)
+						Host_Error ("CM_LoadMap: world node %d reaches leaf %d past the %d visible leafs",
+							(int)(node - map_nodes), num, visleafs);
 					continue; // leafs may be shared
+				}
 
 				num = child - map_nodes;
 				if (depth[num])
