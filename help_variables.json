@@ -20354,9 +20354,9 @@
     },
     "sv_serverinfo_priority": {
       "default": "*z_ext,deathmatch,status,hostname,map,timelimit,fraglimit,maxclients,maxspectators,maxfps,fpd,teamplay,*admin,*gamedir,*version,*",
-      "desc": "Order of the serverinfo keys in the fullserverinfo string a client gets when it connects, which holds at most 511 characters.",
+      "desc": "Order of the serverinfo keys in the fullserverinfo string a client or a recording starts with, which holds at most 511 characters.",
       "group-id": "43",
-      "remarks": "A comma-separated list of keys, earlier ones first. * stands for the star keys the list does not name, and any other key comes after the list; those go in the order they were last set. Keys that do not fit in the string reach the client one by one when it spawns.",
+      "remarks": "A comma-separated list of keys, earlier ones first. * stands for the star keys the list does not name, and any other key comes after the list; those go in the order they were last set. Keys that do not fit in the string reach a client one by one when it spawns, and a recording right after the string.",
       "type": "string"
     },
     "sv_serverip": {
