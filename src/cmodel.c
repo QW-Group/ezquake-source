@@ -628,6 +628,32 @@ static void CM_LoadEntities (byte *buffer, int length)
 
 /*
 =================
+CM_SubmodelHeadNode
+
+Checks the head node of hull hullnum of submodel modelnum: a node, or
+contents when negative. Hull 0 must have a node, as the renderer requires.
+qbsp gives a hull that is a single leaf the number of nodes written before
+it, which is one past the last node when no model with nodes follows; such
+a hull is empty. A Quake map leaves hull 3 unused, and some compilers write
+garbage there.
+=================
+*/
+static int CM_SubmodelHeadNode (int modelnum, int hullnum, int headnode)
+{
+	int count = (hullnum == 0) ? numnodes : numclipnodes;
+
+	if (hullnum == 3 && !map_halflife)
+		return headnode;
+	if (headnode == count)
+		return CONTENTS_EMPTY;
+	if (headnode > count || (hullnum == 0 && headnode < 0))
+		Host_Error ("CM_LoadMap: model %d has bad head node %d in hull %d (%d nodes)", modelnum, headnode, hullnum, count);
+
+	return headnode;
+}
+
+/*
+=================
 CM_LoadSubmodels
 =================
 */
@@ -666,7 +692,7 @@ static void CM_LoadSubmodels (byte *buffer, int length)
 		for (j = 0; j < MAX_MAP_HULLS; j++) {
 			out->hulls[j].planes = map_planes;
 			out->hulls[j].clipnodes = map_clipnodes;
-			out->hulls[j].firstclipnode = LittleLong (in->headnode[j]);
+			out->hulls[j].firstclipnode = CM_SubmodelHeadNode (i, j, LittleLong (in->headnode[j]));
 			out->hulls[j].lastclipnode = numclipnodes - 1;
 		}
 
@@ -700,8 +726,9 @@ static void CM_LoadSubmodels (byte *buffer, int length)
 CM_SetParents
 
 Sets the node and leaf parents, walking the node trees from node 0 and from
-every submodel's headnode without recursion. Rejects a node reached twice and
-trees deeper than MAX_NODE_DEPTH. Call after CM_LoadSubmodels.
+every submodel's headnode without recursion. Rejects a node reached twice,
+trees deeper than MAX_NODE_DEPTH, and a world tree that reaches a leaf past
+the visible leafs, which have no visibility row. Call after CM_LoadSubmodels.
 =================
 */
 #define MAX_NODE_DEPTH 4096
@@ -732,8 +759,13 @@ static void CM_SetParents (void)
 			for (j = 0; j < 2; j++) {
 				child = node->children[j];
 				child->parent = node;
-				if (child->contents < 0)
+				if (child->contents < 0) {
+					num = (cleaf_t *)child - map_leafs;
+					if (i < 0 && num > visleafs)
+						Host_Error ("CM_LoadMap: world node %d reaches leaf %d past the %d visible leafs",
+							(int)(node - map_nodes), num, visleafs);
 					continue; // leafs may be shared
+				}
 
 				num = child - map_nodes;
 				if (depth[num])
@@ -873,7 +905,11 @@ static void CM_LoadNodes (byte *buffer, int length)
 
 		for (j=0 ; j<2 ; j++)
 		{
-			p = LittleShort (in->children[j]);
+			// Read the child unsigned so that a map may have more than 32767
+			// nodes; a value past the last node is a leaf.
+			p = (unsigned short)LittleShort (in->children[j]);
+			if (p >= count)
+				p -= 0x10000;
 			out->children[j] = CM_NodeChild(p);
 		}
 	}
@@ -1463,7 +1499,8 @@ static vfsfile_t *CM_OpenMap(char *name, dheader_t *header)
 	  break;
 	default:
 		VFS_CLOSE(vf);
-		Host_Error ("CM_OpenMap: %s has wrong version number (%i should be %i)", name, i, Q1_BSPVERSION);
+		Host_Error ("CM_OpenMap: %s has wrong version number (%i should be %i (Quake), %i (HalfLife), %i (BSP2) or %i (2PSB))",
+			name, header->version, Q1_BSPVERSION, HL_BSPVERSION, Q1_BSPVERSION2, Q1_BSPVERSION29a);
 		break;
 	}
 

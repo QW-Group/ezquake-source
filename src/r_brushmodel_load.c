@@ -1472,7 +1472,13 @@ static void Mod_LoadNodes(model_t* loadmodel, lump_t* l, byte* mod_base)
 		out->plane = loadmodel->planes + p;
 
 		for (j = 0; j < 2; j++) {
-			out->children[j] = Mod_NodeChild(loadmodel, i, LittleShort(in->children[j]));
+			// Read the child unsigned so that a map may have more than 32767
+			// nodes; a value past the last node is a leaf.
+			p = (unsigned short)LittleShort(in->children[j]);
+			if (p >= count) {
+				p -= 0x10000;
+			}
+			out->children[j] = Mod_NodeChild(loadmodel, i, p);
 		}
 	}
 
