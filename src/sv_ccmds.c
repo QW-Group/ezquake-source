@@ -1367,6 +1367,18 @@ void SV_ConSay_f(void)
 	SV_Write_Log(CONSOLE_LOG, 1, text);
 }
 
+void SV_WriteFullServerinfo(sizebuf_t *msg, char *first, int size, int reserve)
+{
+	// The stufftext is the string and 20 bytes: svc_stufftext, fullserverinfo "", a
+	// newline and the terminator. Info_PackString counts the terminator in its size.
+	int fit = msg->maxsize - msg->cursize - reserve - 19;
+
+	// With a size of 1 the string is empty, which fits where the whole serverinfo did.
+	Info_PackString(svs.info, first, bound(1, fit, size), serverinfo_priority);
+	MSG_WriteByte(msg, svc_stufftext);
+	MSG_WriteString(msg, va("fullserverinfo \"%s\"\n", first));
+}
+
 void SV_SendServerInfoChange(char *key, char *value)
 {
 	int size;
