@@ -162,6 +162,13 @@ typedef enum
 //#define	MAX_INFO_STRING	1024
 #define	MAX_SERVERINFO_STRING 512
 #define	MAX_LOCALINFO_STRING 32768
+// Size of the key and value buffers of Info_ValueForKey and Info_RemoveKey, which
+// cannot read past a key or value of this many characters or more.
+#define	MAX_INFO_VALUE 512
+// Buffer size for the string of a fullserverinfo stufftext, 1004 characters. The
+// stufftext is 18 characters longer, and older clients run a stuffed line through a
+// 1024-byte command line.
+#define	MAX_FULLSERVERINFO_STRING 1005
 
 #define	MAX_KEY_STRING      (MAX_INFO_KEY)     // mvdsv compatibility
 #define	MAX_EXT_INFO_STRING (MAX_INFO_STRING)  // mvdsv compatibility
@@ -320,6 +327,23 @@ void Info_RemovePrefixedKeys (char *start, char prefix);
 void Info_SetValueForKey (char *s, char *key, char *value, int maxsize);
 void Info_SetValueForStarKey (char *s, char *key, char *value, int maxsize);
 void Info_Print (char *s);
+
+// Reads the pair at s, which points at the backslash before a key, into key and value,
+// both MAX_INFO_VALUE bytes. Returns the position after the pair, or NULL when there are
+// no more pairs. Pairs the other Info_ functions cannot read are skipped: an empty key,
+// or a key or value of MAX_INFO_VALUE or more characters.
+const char *Info_NextPair(const char *s, char *key, char *value);
+
+// Copies whole pairs of info into out, outsize bytes with the terminator: first the keys
+// named in priority, in that order and each from its first pair, then the other pairs in
+// the order they have in info, duplicate keys included. "*" in priority stands for every
+// star key the list does not name. A pair that does not fit is left out, and smaller
+// ones after it are still tried. priority may be NULL. info and out must not overlap.
+// Returns the number of pairs left out for lack of room.
+int Info_PackString(const char *info, char *out, int outsize, const char **priority);
+
+// The order in which a serverinfo string that has to be cut keeps its keys.
+extern const char *serverinfo_priority[];
 
 // Same as Info_SetValueForStarKey() but allow do not check for key and value length is less than MAX_INFO_KEY.
 // Please do NOT use it unless you sure.

@@ -1128,6 +1128,146 @@ void Info_Print (char *s) {
 	}
 }
 
+const char *Info_NextPair(const char *s, char *key, char *value)
+{
+	const char *v;
+	size_t keylen, valuelen;
+
+	while (1) {
+		if (*s == '\\') {
+			s++;
+		}
+		if (!*s) {
+			return NULL;
+		}
+
+		keylen = strcspn(s, "\\");
+		if (!s[keylen]) {
+			return NULL; // a key without a value ends the string
+		}
+		v = s + keylen + 1;
+		valuelen = strcspn(v, "\\");
+
+		if (keylen && keylen < MAX_INFO_VALUE && valuelen < MAX_INFO_VALUE) {
+			memcpy(key, s, keylen);
+			key[keylen] = 0;
+			memcpy(value, v, valuelen);
+			value[valuelen] = 0;
+			return v + valuelen;
+		}
+		s = v + valuelen;
+	}
+}
+
+// Returns the position after the first pair of info with the given key, or NULL.
+static const char *Info_FindPair(const char *info, const char *key, char *value)
+{
+	char k[MAX_INFO_VALUE];
+	const char *s = info;
+
+	while ((s = Info_NextPair(s, k, value))) {
+		if (!strcmp(k, key)) {
+			return s;
+		}
+	}
+	return NULL;
+}
+
+// A key named in the list, as opposed to one that "*" stands for.
+static qbool Info_KeyNamed(const char **priority, const char *key)
+{
+	int i;
+
+	for (i = 0; priority && priority[i]; i++) {
+		if (!strcmp(priority[i], key) && strcmp(key, "*")) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static qbool Info_AppendPair(char *out, int outsize, int *len, const char *key, const char *value)
+{
+	int keylen = (int)strlen(key), valuelen = (int)strlen(value);
+
+	if (*len + keylen + valuelen + 2 >= outsize) {
+		return false;
+	}
+	out[(*len)++] = '\\';
+	memcpy(out + *len, key, keylen);
+	*len += keylen;
+	out[(*len)++] = '\\';
+	memcpy(out + *len, value, valuelen);
+	*len += valuelen;
+	out[*len] = 0;
+	return true;
+}
+
+int Info_PackString(const char *info, char *out, int outsize, const char **priority)
+{
+	char key[MAX_INFO_VALUE], value[MAX_INFO_VALUE];
+	const char *s;
+	qbool stars = false;
+	int i, j, len = 0, left = 0;
+
+	if (outsize > 0) {
+		out[0] = 0;
+	}
+
+	for (i = 0; priority && priority[i]; i++) {
+		for (j = 0; j < i; j++) {
+			if (!strcmp(priority[j], priority[i])) {
+				break;
+			}
+		}
+		if (j < i) {
+			continue; // named twice
+		}
+
+		if (strcmp(priority[i], "*")) {
+			if (Info_FindPair(info, priority[i], value) && !Info_AppendPair(out, outsize, &len, priority[i], value)) {
+				left++;
+			}
+			continue;
+		}
+
+		stars = true;
+		for (s = info; (s = Info_NextPair(s, key, value));) {
+			if (key[0] != '*' || Info_KeyNamed(priority, key)) {
+				continue;
+			}
+			if (!Info_AppendPair(out, outsize, &len, key, value)) {
+				left++;
+			}
+		}
+	}
+
+	for (s = info; (s = Info_NextPair(s, key, value));) {
+		if ((stars && key[0] == '*') || Info_KeyNamed(priority, key)) {
+			continue;
+		}
+		if (!Info_AppendPair(out, outsize, &len, key, value)) {
+			left++;
+		}
+	}
+
+	return left;
+}
+
+// Order for a serverinfo string that has to be cut: what the client predicts movement
+// with, the rules and the state of the match, what the client is allowed to draw, the
+// star keys, then what clients and demo tools display. Older clients keep only the first
+// 511 characters.
+const char *serverinfo_priority[] = {
+	"*z_ext", "maxfps", "pm_ktjump", "pm_bunnyspeedcap", "pm_slidefix", "pm_airstep", "pm_pground", "pm_rampjump", "sv_safestrafe", "maxpitch", "minpitch",
+	"deathmatch", "teamplay", "fpd", "timelimit", "fraglimit", "status", "kmod", "ktxmode", "mode", "race", "scoring",
+	"fbskins", "24bit_fbs", "fakeshaft", "truelightning", "watervis", "minlight",
+	"*version", "*",
+	"maxclients", "maxspectators", "team1", "team2", "team3", "team4", "t1", "t2", "t3", "t4",
+	"hostname", "map", "epoch", "serverdemo", "matchtag", "ktxver",
+	NULL
+};
+
 //============================================================
 //
 // Alternative variant manipulation with info strings
