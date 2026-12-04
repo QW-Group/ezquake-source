@@ -453,7 +453,7 @@ char *NET_AdrToString (const netadr_t a)
 	return text;
 }
 
-static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int family, int socktype)
+static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int family, int socktype, int flags)
 {
 	char host[256];
 	size_t length;
@@ -483,7 +483,7 @@ static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int 
 		*split = 0;
 		address++;
 		port = split[1] ? split + 2 : NULL;
-		hints.ai_flags |= AI_NUMERICHOST;
+		flags |= AI_NUMERICHOST;
 	}
 	else if ((split = strchr(host, ':')) && !strchr(split + 1, ':')) {
 		*split = 0;
@@ -497,7 +497,7 @@ static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int 
 
 	hints.ai_family = family;
 	hints.ai_socktype = socktype;
-	hints.ai_flags |= AI_NUMERICSERV;
+	hints.ai_flags = AI_NUMERICSERV | flags;
 	if (getaddrinfo(address, port, &hints, &results)) {
 		return 0;
 	}
@@ -530,12 +530,12 @@ static qbool NET_ResolveAddress(const char *s, netadr_t *a, int family, int sock
 		return true;
 	}
 #endif
-	return NET_ResolveAddresses(s, a, 1, family, socktype) != 0;
+	return NET_ResolveAddresses(s, a, 1, family, socktype, 0) != 0;
 }
 
 int NET_StringToAdrList(const char *s, netadr_t *out, int capacity)
 {
-	return NET_ResolveAddresses(s, out, capacity, AF_UNSPEC, SOCK_DGRAM);
+	return NET_ResolveAddresses(s, out, capacity, AF_UNSPEC, SOCK_DGRAM, 0);
 }
 
 qbool NET_StringToAdr(const char *s, netadr_t *a)
@@ -546,6 +546,11 @@ qbool NET_StringToAdr(const char *s, netadr_t *a)
 qbool NET_StringToTCPAdr(const char *s, netadr_t *a)
 {
 	return NET_ResolveAddress(s, a, AF_UNSPEC, SOCK_STREAM);
+}
+
+qbool NET_ParseNumericAdr(const char *s, netadr_t *a)
+{
+	return NET_ResolveAddresses(s, a, 1, AF_UNSPEC, SOCK_DGRAM, AI_NUMERICHOST) != 0;
 }
 
 #ifndef SERVERONLY
