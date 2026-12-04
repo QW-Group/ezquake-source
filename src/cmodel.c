@@ -873,7 +873,11 @@ static void CM_LoadNodes (byte *buffer, int length)
 
 		for (j=0 ; j<2 ; j++)
 		{
-			p = LittleShort (in->children[j]);
+			// Read the child unsigned so that a map may have more than 32767
+			// nodes; a value past the last node is a leaf.
+			p = (unsigned short)LittleShort (in->children[j]);
+			if (p >= count)
+				p -= 0x10000;
 			out->children[j] = CM_NodeChild(p);
 		}
 	}
