@@ -1384,7 +1384,10 @@ void SV_ServerinfoChanged (char *key, char *string)
 
 	if (strcmp(string, Info_ValueForKey (svs.info, key))) {
 		Info_SetValueForKey (svs.info, key, string, MAX_SERVERINFO_STRING);
-		SV_SendServerInfoChange (key, string);
+		// Send what was stored: the setter refuses long values, backslashes and quotes
+		// and drops control characters, and clients that took the value as given would
+		// hold one the server does not.
+		SV_SendServerInfoChange (key, Info_ValueForKey (svs.info, key));
 	}
 }
 
