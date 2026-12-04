@@ -162,6 +162,10 @@ typedef enum
 //#define	MAX_INFO_STRING	1024
 #define	MAX_SERVERINFO_STRING 512
 #define	MAX_LOCALINFO_STRING 32768
+// Size of the key and value buffers of Info_ValueForKey and Info_RemoveKey.
+#define	MAX_INFO_VALUE 512
+// Older clients keep the fullserverinfo string in a buffer of this size.
+#define	MAX_FULLSERVERINFO_STRING 512
 
 #define	MAX_KEY_STRING      (MAX_INFO_KEY)     // mvdsv compatibility
 #define	MAX_EXT_INFO_STRING (MAX_INFO_STRING)  // mvdsv compatibility
@@ -320,6 +324,19 @@ void Info_RemovePrefixedKeys (char *start, char prefix);
 void Info_SetValueForKey (char *s, char *key, char *value, int maxsize);
 void Info_SetValueForStarKey (char *s, char *key, char *value, int maxsize);
 void Info_Print (char *s);
+
+// Reads the next pair of s into key and value, MAX_INFO_VALUE bytes each, and returns the
+// position after it, or NULL at the end. Skips pairs the other Info_ functions cannot read.
+const char *Info_NextPair(const char *s, char *key, char *value);
+
+// Copies whole pairs of info into out. The keys of priority go first: a comma-separated
+// list, or NULL, in which "*" stands for the star keys it does not name. The other pairs
+// follow in their order. Returns the number of pairs that did not fit.
+int Info_PackString(const char *info, char *out, int outsize, const char *priority);
+
+// Keys a cut serverinfo string keeps first: what a client reads while it loads the map,
+// the match state, what a server browser shows, what limits the client, then the star keys.
+#define SERVERINFO_PRIORITY "*z_ext,deathmatch,status,hostname,map,timelimit,fraglimit,maxclients,maxspectators,maxfps,fpd,teamplay,*admin,*gamedir,*version,*"
 
 // Same as Info_SetValueForStarKey() but allow do not check for key and value length is less than MAX_INFO_KEY.
 // Please do NOT use it unless you sure.
