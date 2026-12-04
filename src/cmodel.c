@@ -1053,8 +1053,14 @@ static void CM_LoadClipnodes(byte *buffer, int length)
 		out->planenum = LittleLong(in->planenum);
 		if (out->planenum < 0 || out->planenum >= numplanes)
 			Host_Error("CM_LoadMap: clipnode %d has bad plane %d (%d planes)", i, out->planenum, numplanes);
-		out->children[0] = LittleShort(in->children[0]);
-		out->children[1] = LittleShort(in->children[1]);
+		// Read the children unsigned so that a map may have more than 32767
+		// clipnodes; a value past the last clipnode is a negative contents.
+		out->children[0] = (unsigned short)LittleShort(in->children[0]);
+		out->children[1] = (unsigned short)LittleShort(in->children[1]);
+		if (out->children[0] >= count)
+			out->children[0] -= 0x10000;
+		if (out->children[1] >= count)
+			out->children[1] -= 0x10000;
 	}
 }
 
