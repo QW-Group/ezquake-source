@@ -160,7 +160,9 @@ typedef enum
 
 #define	MAX_INFO_KEY 64
 //#define	MAX_INFO_STRING	1024
-#define	MAX_SERVERINFO_STRING 512
+// Clients get the serverinfo as a fullserverinfo string of what fits in it and
+// svc_serverinfo updates for the rest.
+#define	MAX_SERVERINFO_STRING 32768
 #define	MAX_LOCALINFO_STRING 32768
 // Size of the key and value buffers of Info_ValueForKey and Info_RemoveKey, which
 // cannot read past a key or value of this many characters or more.
