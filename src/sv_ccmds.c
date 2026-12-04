@@ -1369,8 +1369,18 @@ void SV_ConSay_f(void)
 
 void SV_SendServerInfoChange(char *key, char *value)
 {
+	int size;
+
 	if (!sv.state)
 		return;
+
+	// Each client takes the staged broadcast in one piece, so the batch has to stay
+	// below the smallest client reliable buffer, as in SV_QueueFullClientUpdate. One
+	// update is far shorter: the value is a stored one, under 64 characters, and the
+	// key a cvar name or a word of a command line of at most 1024 bytes.
+	size = 1 + (int)strlen(key) + 1 + (int)strlen(value) + 1;
+	if (sv.reliable_datagram.cursize + size >= MIN_MTU)
+		SV_FlushReliableDatagram ();
 
 	MSG_WriteByte (&sv.reliable_datagram, svc_serverinfo);
 	MSG_WriteString (&sv.reliable_datagram, key);
@@ -1380,14 +1390,18 @@ void SV_SendServerInfoChange(char *key, char *value)
 //Cvar system calls this when a CVAR_SERVERINFO cvar changes
 void SV_ServerinfoChanged (char *key, char *string)
 {
+	char value[MAX_INFO_VALUE];
+
 	string = Cvar_ServerInfoValue(key, string);
 
 	if (strcmp(string, Info_ValueForKey (svs.info, key))) {
 		Info_SetValueForKey (svs.info, key, string, MAX_SERVERINFO_STRING);
 		// Send what was stored: the setter refuses long values, backslashes and quotes
 		// and drops control characters, and clients that took the value as given would
-		// hold one the server does not.
-		SV_SendServerInfoChange (key, Info_ValueForKey (svs.info, key));
+		// hold one the server does not. A copy, as the flush in SV_SendServerInfoChange
+		// can end a recording, which sets serverinfo and reuses the returned buffer.
+		strlcpy (value, Info_ValueForKey (svs.info, key), sizeof(value));
+		SV_SendServerInfoChange (key, value);
 	}
 }
 

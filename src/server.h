@@ -1056,6 +1056,8 @@ void SV_BroadcastPrintf(int level, char *fmt, ...);
 #define BPRINT_IGNORECONSOLE (1<<3) // broad cast print will not be put in server console
 void SV_BroadcastPrintfEx (int level, int flags, char *fmt, ...);
 void SV_BroadcastCommand (char *fmt, ...);
+// Delivers the staged reliable broadcast, sv.reliable_datagram, to clients and the MVD.
+void SV_FlushReliableDatagram (void);
 int SV_ItemsStat (edict_t *ent);
 void SV_SendClientMessages (void);
 void SV_SendDemoMessage(void);

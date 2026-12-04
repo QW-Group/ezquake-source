@@ -23,7 +23,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "qwsvdef.h"
 
 static void SV_BotWriteDamage(client_t* c, int i);
-static void SV_FlushReliableDatagram(void);
 
 #define CHAN_AUTO   0
 #define CHAN_WEAPON 1
@@ -1588,17 +1587,25 @@ void SV_SendClientDatagram (client_t *client, int client_num)
 =======================
 SV_FlushReliableDatagram
 
-Delivers the staged broadcast reliable data to each connected client, writes
-the same data to an MVD recording, and clears the shared staging buffer.
+Clears the shared staging buffer, then delivers the broadcast reliable data it
+held to each connected client and writes the same data to an MVD recording.
 =======================
 */
-static void SV_FlushReliableDatagram (void)
+void SV_FlushReliableDatagram (void)
 {
-	int j;
+	byte data[MAX_MSGLEN];
+	int j, size;
 	client_t *client;
 
 	if (!sv.reliable_datagram.cursize)
 		return;
+
+	/* The MVD write can end the recording, which changes the serverinfo and stages
+	 * that update. Take the batch out first, so that no nested flush delivers it
+	 * again and what is staged meanwhile waits for the next flush. */
+	size = sv.reliable_datagram.cursize;
+	memcpy(data, sv.reliable_datagram.data, size);
+	SZ_Clear (&sv.reliable_datagram);
 
 	for (j = 0, client = svs.clients; j < MAX_CLIENTS; j++, client++)
 	{
@@ -1607,19 +1614,17 @@ static void SV_FlushReliableDatagram (void)
 		if (client->state < cs_preconnected)
 			continue;
 
-		ClientReliableCheckBlock(client, sv.reliable_datagram.cursize);
-		ClientReliableWrite_SZ(client, sv.reliable_datagram.data, sv.reliable_datagram.cursize);
+		ClientReliableCheckBlock(client, size);
+		ClientReliableWrite_SZ(client, data, size);
 	}
 
 	if (sv.mvdrecording)
 	{
-		if (MVDWrite_Begin(dem_all, 0, sv.reliable_datagram.cursize))
+		if (MVDWrite_Begin(dem_all, 0, size))
 		{
-			MVD_SZ_Write(sv.reliable_datagram.data, sv.reliable_datagram.cursize);
+			MVD_SZ_Write(data, size);
 		}
 	}
-
-	SZ_Clear (&sv.reliable_datagram);
 }
 
 /*
