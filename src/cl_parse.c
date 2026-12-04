@@ -2726,6 +2726,7 @@ void CL_ParseVWepPrecache (char *str)
 void CL_ParseServerInfoChange (void) 
 {
 	char key[MAX_INFO_STRING], value[MAX_INFO_STRING];
+	size_t keylen, valuelen;
 
 	strlcpy (key, MSG_ReadString(), sizeof(key));
 	strlcpy (value, MSG_ReadString(), sizeof(value));
@@ -2748,7 +2749,20 @@ void CL_ParseServerInfoChange (void)
 		}
 	}
 
-	Info_SetValueForKey (cl.serverinfo, key, value, MAX_SERVERINFO_STRING);
+	// Star keys and long values are taken, as in FTE: servers send the keys that do not
+	// fit in the fullserverinfo string this way. Info_ValueForKey could not read back a
+	// key or value of MAX_INFO_VALUE characters or more, and Info_SetValueForStarKeyEx
+	// would cut a pair longer than its 1024-byte buffer.
+	keylen = strlen (key);
+	valuelen = strlen (value);
+	if (keylen < MAX_INFO_VALUE && valuelen < MAX_INFO_VALUE && keylen + valuelen + 2 < 1024)
+	{
+		Info_SetValueForStarKeyEx (cl.serverinfo, key, value, sizeof(cl.serverinfo), false);
+	}
+	else
+	{
+		Com_DPrintf ("SERVERINFO: %s ignored, too long\n", key);
+	}
 
 	CL_ProcessServerInfo ();
 }
