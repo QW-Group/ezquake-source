@@ -712,6 +712,12 @@ This message can be up to around 5k with worst case string lengths.
 #define STATUS_INFO_MINSIZE 512
 #define STATUS_INFO_MAXSIZE 1024
 
+// A network client is a bot when it says so in its connect userinfo.
+static qbool SV_ClientIsBot(client_t *cl)
+{
+	return cl->isBot || *Info_Get(&cl->_userinfo_ctx_, "*bot");
+}
+
 // Formats the status reply line of a client into line, size bytes; 1024 hold the longest.
 // Returns false for a client the options leave out.
 static qbool SVC_StatusLine(client_t *cl, int opt, char *line, int size)
@@ -770,10 +776,7 @@ static qbool SVC_StatusLine(client_t *cl, int opt, char *line, int size)
 	}
 
 	if (opt & STATUS_SHOWCLIENTTYPE) {
-		// A network client is a bot when it says so in its connect userinfo.
-		qbool bot = cl->isBot || *Info_Get(&cl->_userinfo_ctx_, "*bot");
-
-		strlcat(line, bot ? " \"b\"" : " \"h\"", size);
+		strlcat(line, SV_ClientIsBot(cl) ? " \"b\"" : " \"h\"", size);
 	}
 
 	strlcat(line, "\n", size);
@@ -813,6 +816,214 @@ static void SVC_Status (void)
 	if (opt & STATUS_SHOWQTV)
 		QTV_Streams_List (true);
 	SV_EndRedirect ();
+}
+
+// copy s to out (when not NULL) without characters that would break a dpmaster reply,
+// returns the number of characters kept.
+static size_t SV_InfoResponseClean(char *out, const char *s)
+{
+	size_t n = 0;
+
+	for (; *s; s++) {
+		if (*s == '\\' || *s == '\n' || *s == '\r' || *s == '"') {
+			continue;
+		}
+		if (out) {
+			out[n] = *s;
+		}
+		n++;
+	}
+
+	return n;
+}
+
+// append \key\value to a dpmaster reply of length *len, without characters that would break it.
+// A pair that does not fit in size bytes with the terminating NUL is left out whole.
+static void SV_InfoResponseAdd(char *buf, size_t size, size_t *len, const char *key, const char *value)
+{
+	if (*len + 2 + SV_InfoResponseClean(NULL, key) + SV_InfoResponseClean(NULL, value) >= size) {
+		return;
+	}
+
+	buf[(*len)++] = '\\';
+	*len += SV_InfoResponseClean(buf + *len, key);
+	buf[(*len)++] = '\\';
+	*len += SV_InfoResponseClean(buf + *len, value);
+	buf[*len] = 0;
+}
+
+// Leaky buckets, after ioquake3, that limit getinfo/getstatus replies, as a short request
+// gets a long one. Addresses with the same hash share a bucket.
+typedef struct {
+	double last;
+	int burst;
+} sv_ratelimit_t;
+
+#define GETINFO_RATELIMIT_BUCKETS 256
+
+static sv_ratelimit_t getinfo_address_buckets[GETINFO_RATELIMIT_BUCKETS];
+static sv_ratelimit_t getinfo_global_bucket;
+
+// allow burst requests, then one per period seconds
+static qbool SV_RateLimited(sv_ratelimit_t *bucket, int burst, double period)
+{
+	double now = Sys_DoubleTime();
+	double interval = now - bucket->last;
+	int expired = (int)(interval / period);
+
+	if (interval < 0 || expired > bucket->burst) {
+		bucket->burst = 0;
+		bucket->last = now;
+	}
+	else if (expired > 0) {
+		bucket->burst -= expired;
+		bucket->last += expired * period;
+	}
+
+	if (bucket->burst < burst) {
+		bucket->burst++;
+		return false;
+	}
+
+	return true;
+}
+
+static qbool SV_GetInfoRateLimited(const netadr_t *from)
+{
+	const byte *ip = (from->type == NA_IPV6) ? from->ip6 : from->ip;
+	int i, n = (from->type == NA_IPV6) ? 16 : 4;
+	unsigned int hash = 0;
+
+	for (i = 0; i < n; i++) {
+		hash = hash * 31 + ip[i];
+	}
+
+	return SV_RateLimited(&getinfo_address_buckets[hash % GETINFO_RATELIMIT_BUCKETS], 10, 1.0) ||
+		SV_RateLimited(&getinfo_global_bucket, 10, 0.1);
+}
+
+// getinfo/getstatus reply buffer: a reply may be larger than a netchan packet
+#define GETINFO_RESPONSE_SIZE 8192
+
+// dpmaster game name and protocol; the w after the number marks a QuakeWorld server
+#define GETINFO_GAMENAME "FTE-Quake"
+#define GETINFO_PROTOCOL "3w"
+
+/*
+===================
+SV_GetInfoResponse
+
+Writes the reply to getinfo, or to getstatus with a line per player, to buf and returns
+its length. getstatus is answered like getinfo when the player lines do not all fit.
+===================
+*/
+static size_t SV_GetInfoResponse(char *buf, size_t size, qbool fullstatus, const char *challenge)
+{
+	// keys that are sent with their dpmaster names or would mislead
+	static const char *skip[] = { "hostname", "maxclients", "map", "*gamedir", "challenge", "gamename",
+		"protocol", "clients", "bots", "sv_maxclients", "mapname", "modname", NULL };
+	char key[MAX_INFO_VALUE], value[MAX_INFO_VALUE];
+	const char *s, *gamedir;
+	client_t *cl;
+	size_t len;
+	int i, clients = 0, bots = 0;
+
+	// clients counts the bots too
+	for (i = 0, cl = svs.clients; i < MAX_CLIENTS; i++, cl++) {
+		if ((cl->state != cs_connected && cl->state != cs_spawned) || cl->spectator) {
+			continue;
+		}
+		clients++;
+		if (SV_ClientIsBot(cl)) {
+			bots++;
+		}
+	}
+
+	gamedir = Info_ValueForKey(svs.info, "*gamedir");
+	if (!gamedir[0]) {
+		gamedir = "qw";
+	}
+
+	strlcpy(buf, "\xff\xff\xff\xff", size);
+	len = strlcat(buf, fullstatus ? "statusResponse\n" : "infoResponse\n", size);
+	if (challenge[0]) {
+		SV_InfoResponseAdd(buf, size, &len, "challenge", challenge);
+	}
+	SV_InfoResponseAdd(buf, size, &len, "gamename", GETINFO_GAMENAME);
+	SV_InfoResponseAdd(buf, size, &len, "protocol", GETINFO_PROTOCOL);
+	SV_InfoResponseAdd(buf, size, &len, "clients", va("%d", clients));
+	SV_InfoResponseAdd(buf, size, &len, "bots", va("%d", bots));
+	SV_InfoResponseAdd(buf, size, &len, "sv_maxclients", va("%d", (int)maxclients.value));
+	SV_InfoResponseAdd(buf, size, &len, "mapname", sv.mapname);
+	SV_InfoResponseAdd(buf, size, &len, "hostname", Info_ValueForKey(svs.info, "hostname"));
+	SV_InfoResponseAdd(buf, size, &len, "modname", gamedir);
+
+	// and the rest of the serverinfo, smaller pairs may still fit after one that does not
+	for (s = svs.info; (s = Info_NextPair(s, key, value));) {
+		// compare the key as it is sent
+		key[SV_InfoResponseClean(key, key)] = 0;
+		for (i = 0; skip[i] && strcmp(skip[i], key); i++)
+			;
+		if (!skip[i] && key[0]) {
+			SV_InfoResponseAdd(buf, size, &len, key, value);
+		}
+	}
+
+	if (fullstatus) {
+		// every player line or none, a cut list would pass for the whole one
+		if (len + 1 >= size) {
+			return SV_GetInfoResponse(buf, size, false, challenge);
+		}
+		buf[len++] = '\n';
+		buf[len] = 0;
+		for (i = 0, cl = svs.clients; i < MAX_CLIENTS; i++, cl++) {
+			char name[CLIENT_NAME_LEN];
+			const char *line;
+			size_t linelen;
+
+			if ((cl->state != cs_connected && cl->state != cs_spawned) || cl->spectator) {
+				continue;
+			}
+
+			// a name from userinfo cannot have these, a login name set by sv_forcenick can
+			name[SV_InfoResponseClean(name, cl->name)] = 0;
+			line = va("%d %d \"%s\"\n", cl->old_frags, SV_CalcPing(cl), name);
+			linelen = strlen(line);
+			if (len + linelen >= size) {
+				return SV_GetInfoResponse(buf, size, false, challenge);
+			}
+			memcpy(buf + len, line, linelen + 1);
+			len += linelen;
+		}
+	}
+
+	return len;
+}
+
+/*
+===================
+SVC_GetInfo
+
+dpmaster protocol: "getinfo <challenge>" from a server browser or query tool.
+getstatus also lists the players.
+===================
+*/
+static void SVC_GetInfo(qbool fullstatus)
+{
+	char response[GETINFO_RESPONSE_SIZE];
+	const char *challenge = (Cmd_Argc() > 1) ? Cmd_Argv(1) : "";
+	size_t size = sizeof(response);
+
+	if (SV_GetInfoRateLimited(&net_from)) {
+		return;
+	}
+
+	// the loopback queue of a listen server holds MAX_UDP_PACKET bytes
+	if (net_from.type == NA_LOOPBACK) {
+		size = MAX_UDP_PACKET;
+	}
+
+	NET_SendPacket(NS_SERVER, (int)SV_GetInfoResponse(response, size, fullstatus, challenge), response, net_from);
 }
 
 /*
@@ -2087,6 +2298,10 @@ static void SV_ConnectionlessPacket (void)
 		SVC_DemoListRegex ();
 	else if (!strcmp(c,"qtvusers"))
 		SVC_QTVUsers ();
+	else if (!strcmp(c, "getinfo"))
+		SVC_GetInfo (false);
+	else if (!strcmp(c, "getstatus"))
+		SVC_GetInfo (true);
 #ifdef SV_HAS_BROADCAST
 	else if (!strcmp(c,"broadcast"))
 		SVC_Broadcast ();
