@@ -1,6 +1,7 @@
 url "QuakeServers URL" http://www.quakeservers.net/lists/servers/global.txt
 master "QuakeServers.net" master.quakeservers.net:27000
 master "Asgaard" qwmaster.fodquake.net:27000
+master "Frag-Net" master.frag-net.com:27950
 file "Global" global.txt
 master "Poland" 217.153.59.106:27000
 file "European Servers" eu-sv.txt
