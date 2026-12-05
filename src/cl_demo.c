@@ -5629,7 +5629,7 @@ qbool CL_Demo_NotForTrackedPlayer(void)
 {
 	int tracknum = Cam_TrackNum();
 
-	if (cls.lasttype == dem_multiple && ((tracknum == -1) || !(cls.lastto & (1 << tracknum))))
+	if (cls.lasttype == dem_multiple && ((tracknum == -1) || !(cls.lastto & (1u << tracknum))))
 		return true;
 	if (cls.lasttype == dem_single && ((tracknum == -1) || (cls.lastto != cl.spec_track)))
 		return true;
