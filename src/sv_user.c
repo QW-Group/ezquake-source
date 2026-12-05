@@ -561,9 +561,11 @@ static void Cmd_New_f (void)
 	MSG_WriteByte (&sv_client->netchan.message, svc_cdtrack);
 	MSG_WriteByte (&sv_client->netchan.message, sv.edicts->v->sounds);
 
-	// send server info string
-	MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
-	MSG_WriteString (&sv_client->netchan.message, va("fullserverinfo \"%s\"\n", svs.info) );
+	// send server info string, as much as older clients take and as fits with 128 bytes
+	// left for what is written to this message unchecked until the client spawns;
+	// Cmd_Begin_f sends the rest
+	SV_WriteFullServerinfo (&sv_client->netchan.message, sv_client->serverinfo_sent,
+	                        sizeof(sv_client->serverinfo_sent), 128);
 
 	//bliP: player logging
 	SV_LogPlayer(sv_client, "connect", 1);
@@ -1064,6 +1066,39 @@ static void SV_SpawnSpectator (void)
 	}
 }
 
+static void SV_SendServerinfoPair(client_t *client, char *key, char *value)
+{
+	ClientReliableWrite_Begin(client, svc_serverinfo, 1 + (int)strlen(key) + 1 + (int)strlen(value) + 1);
+	ClientReliableWrite_String(client, key);
+	ClientReliableWrite_String(client, value);
+}
+
+// Sends as svc_serverinfo the removal of each key of the fullserverinfo string the client
+// was sent that the serverinfo no longer has, and each pair of the serverinfo that the
+// string lacks or holds with another value. Removals and values that get no longer come
+// first, so the client's copy needs no more room than the string or the serverinfo.
+static void SV_SendServerinfoDiff(client_t *client)
+{
+	char key[MAX_INFO_VALUE], value[MAX_INFO_VALUE], *sent;
+	const char *s;
+	int pass;
+
+	for (s = client->serverinfo_sent; (s = Info_NextPair(s, key, value));) {
+		if (!*Info_ValueForKey(svs.info, key)) {
+			SV_SendServerinfoPair(client, key, "");
+		}
+	}
+
+	for (pass = 0; pass < 2; pass++) {
+		for (s = svs.info; (s = Info_NextPair(s, key, value));) {
+			sent = Info_ValueForKey(client->serverinfo_sent, key);
+			if (strcmp(value, sent) && (strlen(value) > strlen(sent)) == (pass == 1)) {
+				SV_SendServerinfoPair(client, key, value);
+			}
+		}
+	}
+}
+
 /*
 ==================
 Cmd_Begin_f
@@ -1088,6 +1123,13 @@ static void Cmd_Begin_f (void)
 	}
 
 	sv_client->state = cs_spawned;
+
+	// The serverinfo keys the string of Cmd_New_f left out, and changes the client may
+	// have missed since. Not sent right behind the string: released clients run a stuffed
+	// fullserverinfo at the end of the frame it arrived in, which overwrites updates that
+	// come with it, and the signon steps discard reliable data left in back buffers.
+	// Before the mod's connect functions, so what they send comes after all of it.
+	SV_SendServerinfoDiff (sv_client);
 
 	if (!sv.loadgame)
 	{
@@ -1150,10 +1192,10 @@ static void Cmd_Begin_f (void)
 		edict_t *ent;
 
 		ent = EDICT_NUM( 1 + (sv_client - svs.clients) );
-		MSG_WriteByte (&sv_client->netchan.message, svc_setangle);
+		ClientReliableWrite_Begin (sv_client, svc_setangle, 1 + 3 * msg_anglesize);
 		for (i = 0; i < 2; i++)
-			MSG_WriteAngle (&sv_client->netchan.message, ent->v->v_angle[i]);
-		MSG_WriteAngle (&sv_client->netchan.message, 0);
+			ClientReliableWrite_Angle (sv_client, ent->v->v_angle[i]);
+		ClientReliableWrite_Angle (sv_client, 0);
 	}
 
 	sv_client->lastservertimeupdate = -99; // update immediately

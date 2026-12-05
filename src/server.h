@@ -330,6 +330,9 @@ typedef struct client_s
 
 	char			stufftext_buf[MAX_STUFFTEXT];
 
+	// the fullserverinfo string of the last Cmd_New_f, which Cmd_Begin_f completes
+	char			serverinfo_sent[MAX_FULLSERVERINFO_STRING];
+
 	// Use SV_ClientConnectedTime & SV_ClientGameTime instead
 	double          connection_started_realtime; // or time of disconnect for zombies
 	double          connection_started_curtime;  // like connection_started but curtime (not affected by pause)
@@ -1056,6 +1059,8 @@ void SV_BroadcastPrintf(int level, char *fmt, ...);
 #define BPRINT_IGNORECONSOLE (1<<3) // broad cast print will not be put in server console
 void SV_BroadcastPrintfEx (int level, int flags, char *fmt, ...);
 void SV_BroadcastCommand (char *fmt, ...);
+// Delivers the staged reliable broadcast, sv.reliable_datagram, to clients and the MVD.
+void SV_FlushReliableDatagram (void);
 int SV_ItemsStat (edict_t *ent);
 void SV_SendClientMessages (void);
 void SV_SendDemoMessage(void);
@@ -1084,6 +1089,9 @@ void SV_VoiceSendPacket(client_t *client, sizebuf_t *buf);
 void SV_Status_f (void);
 void SV_ServerinfoChanged (char *key, char *string);
 void SV_SendServerInfoChange (char *key, char *value);
+// Writes a fullserverinfo stufftext with the serverinfo packed into first, size bytes, and
+// short enough to leave reserve bytes of msg free. The string is empty if no pair fits.
+void SV_WriteFullServerinfo (sizebuf_t *msg, char *first, int size, int reserve);
 void SV_KickClient(client_t* client, const char* reason);
 
 //

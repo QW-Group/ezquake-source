@@ -2531,7 +2531,7 @@ static void CL_PEXT_Fix(void)
 	}
 }
 
-// Called by CL_FullServerinfo_f and CL_ParseServerInfoChange
+// Called by CL_SetFullServerinfo and CL_ParseServerInfoChange
 void CL_ProcessServerInfo (void) 
 {
 	char *p, *minlight;
@@ -2648,6 +2648,23 @@ void CL_ProcessServerInfo (void)
 	}
 }
 
+// Replaces the serverinfo with the string of a fullserverinfo command.
+void CL_SetFullServerinfo(const char *info)
+{
+	char *p;
+
+	// Whole pairs: a pair too long to read would hide every key after it, and a
+	// string too long for the buffer is cut between two pairs.
+	Info_PackString(info, cl.serverinfo, sizeof(cl.serverinfo), NULL);
+
+	p = Info_ValueForKey(cl.serverinfo, "*cheats");
+	if (*p) {
+		Com_Printf("== Cheats are enabled ==\n");
+	}
+
+	CL_ProcessServerInfo();
+}
+
 // Parse a string looking like this: //vwep vwplayer w_axe w_shot w_shot2
 void CL_ParseVWepPrecache (char *str)
 {
@@ -2709,6 +2726,7 @@ void CL_ParseVWepPrecache (char *str)
 void CL_ParseServerInfoChange (void) 
 {
 	char key[MAX_INFO_STRING], value[MAX_INFO_STRING];
+	size_t keylen, valuelen;
 
 	strlcpy (key, MSG_ReadString(), sizeof(key));
 	strlcpy (value, MSG_ReadString(), sizeof(value));
@@ -2731,7 +2749,20 @@ void CL_ParseServerInfoChange (void)
 		}
 	}
 
-	Info_SetValueForKey (cl.serverinfo, key, value, MAX_SERVERINFO_STRING);
+	// Star keys and long values are taken, as in FTE: servers send the keys that do not
+	// fit in the fullserverinfo string this way. Info_ValueForKey could not read back a
+	// key or value of MAX_INFO_VALUE characters or more, and Info_SetValueForStarKeyEx
+	// would cut a pair longer than its 1024-byte buffer.
+	keylen = strlen (key);
+	valuelen = strlen (value);
+	if (keylen < MAX_INFO_VALUE && valuelen < MAX_INFO_VALUE && keylen + valuelen + 2 < 1024)
+	{
+		Info_SetValueForStarKeyEx (cl.serverinfo, key, value, sizeof(cl.serverinfo), false);
+	}
+	else
+	{
+		Com_DPrintf ("SERVERINFO: %s ignored, too long\n", key);
+	}
 
 	CL_ProcessServerInfo ();
 }
@@ -3366,9 +3397,51 @@ void CL_ParsePrint (void)
 	CL_ProcessPrint (level, s0);
 }
 
+// True when cbuf_svc ends in a line that Cbuf_ExecuteEx would join with the next stufftext.
+static qbool CL_StufftextLinePending(void)
+{
+	extern cvar_t cl_curlybraces;
+	const char *text = cbuf_svc.text_buf + cbuf_svc.text_start;
+	size_t len = cbuf_svc.text_end - cbuf_svc.text_start;
+
+	if (!len) {
+		return false;
+	}
+	if (text[len - 1] != '\n') {
+		return true;
+	}
+	// with cl_curlybraces a backslash escapes the newline
+	if (len >= 2 && text[len - 2] == '\r') {
+		len--;
+	}
+	return cl_curlybraces.integer && len >= 2 && text[len - 2] == '\\';
+}
+
+// Returns the string of a stufftext that is the single line fullserverinfo "<string>",
+// cut off at its closing quote, or NULL. Anything else, and a carriage return in the
+// string, which Cbuf_ExecuteEx would drop, is left to the command buffer.
+static char *CL_FullServerinfoStufftext(char *s)
+{
+	const size_t prefix = sizeof("fullserverinfo \"") - 1;
+	char *arg;
+	size_t len;
+
+	if (strncmp(s, "fullserverinfo \"", prefix) || CL_StufftextLinePending()) {
+		return NULL;
+	}
+	arg = s + prefix;
+	len = strlen(arg);
+	if (len < 2 || strcmp(arg + len - 2, "\"\n") || strcspn(arg, "\"\n\r") != len - 2) {
+		return NULL;
+	}
+	arg[len - 2] = 0;
+	return arg;
+}
+
 void CL_ParseStufftext (void) 
 {
 	char *s = MSG_ReadString();
+	char *arg;
 
 	// Always process demomarks, regardless of who inserted them
 	if (!strcmp(s, "//demomark\n"))
@@ -3581,6 +3654,13 @@ void CL_ParseStufftext (void)
 		}
 	}
 #endif
+	else if ((arg = CL_FullServerinfoStufftext(s)))
+	{
+		// Apply it now: svc_serverinfo updates that follow are applied when parsed and
+		// would be overwritten when a queued command ran, and the command line would cut
+		// the string at 1007 characters.
+		CL_SetFullServerinfo(arg);
+	}
 	else
 	{
 		Cbuf_AddTextEx(&cbuf_svc, s);
