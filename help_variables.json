@@ -2761,6 +2761,23 @@
         }
       ]
     },
+    "cl_voip_demo_tracked": {
+      "default": "0",
+      "desc": "During MVD and QTV playback, plays team voice only when it was sent to the player you are tracking.",
+      "group-id": "32",
+      "remarks": "Voice sent to everyone, and all voice while not tracking a player, is always played. Demos recorded by a server without the voice receiver fix can carry the wrong receivers.",
+      "type": "boolean",
+      "values": [
+        {
+          "description": "",
+          "name": "false"
+        },
+        {
+          "description": "",
+          "name": "true"
+        }
+      ]
+    },
     "cl_voip_demorecord": {
       "default": "1",
       "desc": "Controls whether VoIP audio is recorded into demos; currently registered but the flag is not read in existing code -- may be reserved for future implementation.",
