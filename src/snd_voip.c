@@ -35,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // Codec ids as FTE numbers them, in bits 4-6 of the generation byte
 #define VOIP_SPEEX_OLD 0
 #define VOIP_OPUS 2
+#define VOIP_NO_CODEC 0xff // not a codec: the sender's decoder starts over on its next packet
 
 #define VOIP_OPUS_RATE 48000
 #define VOIP_OPUS_FRAME 960 // 20 ms, what we send
@@ -71,6 +72,7 @@ static cvar_t cl_voip_showmeter_y = { "cl_voip_showmeter_y", "0" };             
 static cvar_t cl_voip_codec = { "cl_voip_codec", "1", CVAR_NOTFROMSERVER };            // 0: speex, 1: opus
 static cvar_t cl_voip_bitrate = { "cl_voip_bitrate", "24000", CVAR_NOTFROMSERVER };    // Opus bits per second
 static cvar_t cl_voip_test = { "cl_voip_test", "0", CVAR_NOTFROMSERVER };              // Hear your own voice locally
+static cvar_t cl_voip_demo_tracked = { "cl_voip_demo_tracked", "0" };                  // MVD/QTV: play team voice only when it was sent to the tracked player
 
 static float voicevolumemod = 1; // voice volume modifier.
 
@@ -508,6 +510,13 @@ void S_Voip_Parse (void)
 
 	sender &= MAX_CLIENTS - 1;
 
+	// Team voice in an MVD carries its receivers; free-fly still hears all of it.
+	// The skipped packets aren't losses to conceal later, so the decoder starts over.
+	if (cls.mvdplayback && cl_voip_demo_tracked.integer && Cam_TrackNum() != -1 && CL_Demo_NotForTrackedPlayer()) {
+		voice.deccodec[sender] = VOIP_NO_CODEC;
+		return;
+	}
+
 	if (cl_voip_test.integer && sender == cl.playernum) {
 		return;	/*heard locally already*/
 	}
@@ -807,6 +816,7 @@ void S_Voip_RegisterCvars (void)
 	Cvar_Register (&cl_voip_codec);
 	Cvar_Register (&cl_voip_bitrate);
 	Cvar_Register (&cl_voip_test);
+	Cvar_Register (&cl_voip_demo_tracked);
 
 	Cmd_AddCommand ("+voip", S_Voip_Enable_f);
 	Cmd_AddCommand ("-voip", S_Voip_Disable_f);
