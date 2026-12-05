@@ -279,8 +279,8 @@ jobs:
         path: ezQuake-macOS-universal.zip
         compression-level: 9
 
-  upload:
-    if: github.repository == 'QW-group/ezquake-source' && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'release')
+  github-release:
+    if: github.repository == 'QW-group/ezquake-source' && github.event_name == 'release'
     needs: [macos-universal]
     runs-on: ubuntu-latest
     steps:
@@ -290,8 +290,7 @@ jobs:
           path: artifacts
           pattern: '!ezquakesv-*'
 
-      - name: Download server artifacts for GitHub Release
-        if: github.event_name == 'release'
+      - name: Download server artifacts
         uses: actions/download-artifact@v8
         with:
           path: server-artifacts
@@ -304,7 +303,6 @@ jobs:
           submodules: true
           # To get correct revision when generating version.json for source release tarball
           fetch-depth: 0
-        if: github.event_name == 'release'
 
       - name: Get release date
         run: |
@@ -312,7 +310,6 @@ jobs:
           RELEASE_DATE=$(git log -1 --format=%cI "$REF_NAME")
           echo "RELEASE_DATE=$RELEASE_DATE" >> $GITHUB_ENV
         working-directory: ezquake
-        if: github.event_name == 'release'
 
       - name: Collect GitHub release artifacts
         run: |
@@ -372,7 +369,6 @@ jobs:
           cat "${dist_dir}/checksums.txt"
 
           echo "GITHUB_ARTIFACTS=$dist_dir" >> $GITHUB_ENV
-        if: github.event_name == 'release'
 
       - name: Attach artifacts to GitHub release
         uses: softprops/action-gh-release@v3
@@ -380,6 +376,32 @@ jobs:
           files: ${{ env.GITHUB_ARTIFACTS }}/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  upload:
+    if: github.repository == 'QW-group/ezquake-source' && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'release')
+    needs: [macos-universal]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download client artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: '!ezquakesv-*'
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          path: ezquake
+          # To read the commit date of the release tag
+          fetch-depth: 0
+        if: github.event_name == 'release'
+
+      - name: Get release date
+        run: |
+          REF_NAME="${{ github.ref_name || github.event.release.tag_name }}"
+          RELEASE_DATE=$(git log -1 --format=%cI "$REF_NAME")
+          echo "RELEASE_DATE=$RELEASE_DATE" >> $GITHUB_ENV
+        working-directory: ezquake
         if: github.event_name == 'release'
 
       - name: Prepare Upload Environemnt
