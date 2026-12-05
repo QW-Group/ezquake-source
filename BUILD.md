@@ -49,10 +49,15 @@ and will not have to be rebuilt if only the build directory is removed.
 
 ## Standalone dedicated server
 
-On Linux and macOS, the dedicated server presets use CMake 3.25 or newer,
-Ninja Multi-Config and system libraries. Install the development packages for
-PCRE2, libcurl, zlib and minizip. Reverse QTV uses pthreads. The server build
-skips the client, SDL2 and OpenGL dependencies.
+On Linux, FreeBSD and macOS, the dedicated server presets use CMake 3.25 or
+newer, Ninja Multi-Config and system libraries. Install the development
+packages for PCRE2, libcurl, zlib and minizip. Reverse QTV uses pthreads. The
+server build skips the client, SDL2 and OpenGL dependencies. On FreeBSD, zlib
+is part of the base system and the rest comes from packages:
+
+```shell
+pkg install cmake-core ninja pkgconf pcre2 curl minizip
+```
 
 ```shell
 cmake --preset server-only
@@ -72,12 +77,12 @@ build-server-only/Release/ezquakesv -basedir /path/to/quake -game ktx -progtype 
 Server commands can be entered on standard input. Use `quit` or send SIGTERM
 to stop the server.
 
-On Linux and macOS, add `-d` to run the server in the background. It stays in
-the current working directory and redirects stdin, stdout and stderr to
-`/dev/null`. The launcher exits before the server opens its port or loads the
-map. A `restart` keeps the detached process ID. Use SIGTERM to stop it. When
-running under a service manager such as systemd, omit `-d` so it can track the
-process and collect its output.
+On Linux, FreeBSD and macOS, add `-d` to run the server in the background. It
+stays in the current working directory and redirects stdin, stdout and stderr
+to `/dev/null`. The launcher exits before the server opens its port or loads
+the map. A `restart` keeps the detached process ID. Use SIGTERM to stop it.
+When running under a service manager such as systemd, omit `-d` so it can
+track the process and collect its output.
 
 On Windows, run the server presets from an x64 Visual Studio Developer
 Command Prompt. Install the Desktop development with C++ workload, CMake
@@ -109,6 +114,19 @@ sudo apt install libpcre2-8-0 libcurl4t64 zlib1g libminizip1t64
 ```
 
 Install `ca-certificates` if you use HTTPS features such as Central.
+After extracting the archive, run `ldd ./ezquakesv` to check whether any
+shared libraries are missing.
+
+### Running the prebuilt FreeBSD server
+
+The `ezquakesv-freebsd-x86_64.tar.gz` release archive contains an amd64
+executable built on FreeBSD 14.5, which also runs on FreeBSD 15. It needs the
+packages for PCRE2, curl and minizip:
+
+```shell
+pkg install pcre2 curl minizip
+```
+
 After extracting the archive, run `ldd ./ezquakesv` to check whether any
 shared libraries are missing.
 

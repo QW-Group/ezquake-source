@@ -262,14 +262,14 @@ if(EZQUAKE_SERVER_ONLY)
                 ${SOURCE_DIR}/sv_sys_win.c
                 ${SOURCE_DIR}/sys_win_shared.c
         )
-    elseif(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+    elseif(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|FreeBSD)$")
         set(server_system
                 ${SOURCE_DIR}/localtime_posix.c
                 ${SOURCE_DIR}/sv_sys_posix.c
                 ${SOURCE_DIR}/sys_posix.c
         )
     else()
-        message(FATAL_ERROR "The standalone server supports Linux, macOS and Windows.")
+        message(FATAL_ERROR "The standalone server supports Linux, FreeBSD, macOS and Windows.")
     endif()
 
     add_executable(ezquakesv
