@@ -401,7 +401,7 @@ ParseHex
 ===============
 */
 int	ParseHex( const char *text ) {
-	int		value;
+	unsigned int	value;
 	int		c;
 
 	value = 0;
@@ -420,7 +420,8 @@ int	ParseHex( const char *text ) {
 		}
 	}
 
-	return value;
+	// System call imports are negative, such as fffffef3
+	return (int)value;
 }
 
 /*
