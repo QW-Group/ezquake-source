@@ -726,6 +726,9 @@ void Host_Init (int argc, char **argv, int default_memsize)
 	}
 	atexit(SDL_Quit);
 
+	// Early, as the shutdown after an error writes to the serverinfo; CL_Disconnect skips the write while it is NULL.
+	CL_InitServerinfo ();
+
 	Host_InitMemory (default_memsize);
 
 	Cbuf_Init ();

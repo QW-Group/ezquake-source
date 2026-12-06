@@ -2652,9 +2652,13 @@ void CL_ProcessServerInfo (void)
 void CL_SetFullServerinfo(const char *info)
 {
 	char *p;
+	int dropped;
 
 	// Whole pairs only: one too long to read would hide every key after it.
-	Info_PackString(info, cl.serverinfo, sizeof(cl.serverinfo), NULL);
+	dropped = Info_PackString(info, cl.serverinfo, cl.serverinfo_size, NULL);
+	if (dropped > 0) {
+		Com_Printf("Serverinfo: %d key%s did not fit in cl_serverinfo_bytelimit\n", dropped, dropped == 1 ? "" : "s");
+	}
 
 	p = Info_ValueForKey(cl.serverinfo, "*cheats");
 	if (*p) {
@@ -2757,7 +2761,7 @@ void CL_ParseServerInfoChange (void)
 	valuelen = strlen (value);
 	if (keylen < MAX_INFO_VALUE && valuelen < MAX_INFO_VALUE && keylen + valuelen + 2 < 1024)
 	{
-		Info_SetValueForStarKeyEx (cl.serverinfo, key, value, sizeof(cl.serverinfo), false);
+		Info_SetValueForStarKeyEx (cl.serverinfo, key, value, cl.serverinfo_size, false);
 	}
 	else
 	{

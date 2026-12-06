@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "common.h"
+#include <limits.h>
 #include <sys/stat.h>
 
 #ifdef _WIN32
@@ -28,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <shlobj.h>
 #include <errno.h>
 #else
+#include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
 #endif
@@ -1275,6 +1277,48 @@ int Info_PackString(const char *info, char *out, int outsize, const char *priori
 	}
 
 	return left;
+}
+
+qbool Info_ResizeServerinfo(char **info, int *size, const char *name, const char *value)
+{
+	char *end, *resized;
+	long newsize;
+	int used = (int)strlen(*info) + 1;
+	int oldsize = *size;
+
+#ifndef SERVERONLY
+	// a print trigger runs while code is reading the serverinfo
+	if (cbuf_current == &cbuf_safe) {
+		Com_Printf("%s cannot be changed in message triggers\n", name);
+		return false;
+	}
+#endif
+	// the sizes are int, and long is wider on some platforms
+	errno = 0;
+	newsize = strtol(value, &end, 10);
+	if (end == value || *end || errno == ERANGE || newsize < MIN_SERVERINFO_BYTELIMIT || newsize > INT_MAX) {
+		Com_Printf("%s must be an integer of at least %d\n", name, MIN_SERVERINFO_BYTELIMIT);
+		return false;
+	}
+	if (newsize < used) {
+		Com_Printf("%s must be at least %d to hold the current serverinfo\n", name, used);
+		return false;
+	}
+
+	if (newsize != oldsize) {
+		resized = Q_tryrealloc(*info, (size_t)newsize);
+		if (!resized) {
+			Com_Printf("%s: not enough memory for %ld bytes\n", name, newsize);
+			return false;
+		}
+		if (newsize > oldsize) {
+			// zeroed, as Q_malloc leaves a new buffer
+			memset(resized + oldsize, 0, (size_t)(newsize - oldsize));
+		}
+		*info = resized;
+	}
+	*size = (int)newsize;
+	return true;
 }
 
 //============================================================

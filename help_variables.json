@@ -2566,6 +2566,13 @@
         }
       ]
     },
+    "cl_serverinfo_bytelimit": {
+      "default": "8192",
+      "desc": "Size in bytes of the client's copy of the serverinfo, which holds a string of one character less.",
+      "group-id": "21",
+      "remarks": "At least 512, and not less than the copy holds now; a size that cannot be allocated is refused. Keys of a fullserverinfo string that do not fit are left out, with one line printed for the string; a serverinfo update that does not fit is ignored, with a line printed for each. A server sets the size of its own serverinfo.",
+      "type": "integer"
+    },
     "cl_shownet": {
       "default": "0",
       "desc": "This variable toggles the display of current net info.",

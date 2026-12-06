@@ -166,6 +166,10 @@ typedef enum
 #define	MAX_INFO_VALUE 512
 // Older clients keep the fullserverinfo string in a buffer of this size.
 #define	MAX_FULLSERVERINFO_STRING 512
+// Smallest and default size of a serverinfo buffer; the smallest holds a whole
+// fullserverinfo string.
+#define	MIN_SERVERINFO_BYTELIMIT MAX_FULLSERVERINFO_STRING
+#define	SERVERINFO_BYTELIMIT "8192"
 
 #define	MAX_KEY_STRING      (MAX_INFO_KEY)     // mvdsv compatibility
 #define	MAX_EXT_INFO_STRING (MAX_INFO_STRING)  // mvdsv compatibility
@@ -337,6 +341,10 @@ int Info_PackString(const char *info, char *out, int outsize, const char *priori
 // Keys a cut serverinfo string keeps first: what a client reads while it loads the map,
 // the match state, what a server browser shows, what limits the client, then the star keys.
 #define SERVERINFO_PRIORITY "*z_ext,deathmatch,status,hostname,map,timelimit,fraglimit,maxclients,maxspectators,maxfps,fpd,teamplay,*admin,*gamedir,*version,*"
+
+// Resizes the serverinfo buffer *info of *size bytes to the size in value; prints why,
+// for the cvar name, and returns false for an invalid size, a failed allocation or a message trigger.
+qbool Info_ResizeServerinfo(char **info, int *size, const char *name, const char *value);
 
 // Same as Info_SetValueForStarKey() but allow do not check for key and value length is less than MAX_INFO_KEY.
 // Please do NOT use it unless you sure.

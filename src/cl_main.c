@@ -102,6 +102,12 @@ cvar_t	cl_crypt_rcon = {"cl_crypt_rcon", "1", CVAR_NOTFROMSERVER};
 
 cvar_t	cl_timeout = {"cl_timeout", "60", CVAR_NOTFROMSERVER};
 
+static void OnChange_cl_serverinfo_bytelimit(cvar_t *var, char *value, qbool *cancel)
+{
+	*cancel = !Info_ResizeServerinfo(&cl.serverinfo, &cl.serverinfo_size, var->name, value);
+}
+static cvar_t cl_serverinfo_bytelimit = {"cl_serverinfo_bytelimit", SERVERINFO_BYTELIMIT, CVAR_NOTFROMSERVER, OnChange_cl_serverinfo_bytelimit};
+
 cvar_t	cl_delay_packet = {"cl_delay_packet", "0", CVAR_NOTFROMSERVER, Rulesets_OnChange_cl_delay_packet};
 cvar_t  cl_delay_packet_target = { "cl_delay_packet_target", "0", CVAR_NOTFROMSERVER, Rulesets_OnChange_cl_delay_packet };
 cvar_t  cl_delay_packet_dev = { "cl_delay_packet_deviation", "0", CVAR_NOTFROMSERVER, Rulesets_OnChange_cl_delay_packet };
@@ -1374,7 +1380,8 @@ void SCR_ClearWeaponStats(void);
 
 void CL_ClearState (void) 
 {
-	int i;
+	int i, serverinfo_size;
+	char *serverinfo;
 	extern cshift_t	cshift_empty;
 	extern void CL_ProcessServerInfo (void);
 
@@ -1394,6 +1401,10 @@ void CL_ClearState (void)
 
 	CL_ClearPredict();
 
+	// The serverinfo buffer has the size of cl_serverinfo_bytelimit and outlives the wipe.
+	serverinfo = cl.serverinfo;
+	serverinfo_size = cl.serverinfo_size;
+
 	if (cls.state == ca_active) {
 		int ideal_track = cl.ideal_track;
 		int autocam = cl.autocam;
@@ -1408,6 +1419,10 @@ void CL_ClearState (void)
 		// Wipe the entire cl structure.
 		memset(&cl, 0, sizeof(cl));
 	}
+
+	cl.serverinfo = serverinfo;
+	cl.serverinfo_size = serverinfo_size;
+	cl.serverinfo[0] = 0;
 
 	// default weapon selection if nothing else replaces it
 	cl.weapon_order[0] = 2;
@@ -1552,7 +1567,9 @@ void CL_Disconnect (void)
 	SZ_Clear(&cls.cmdmsg);
 
 	// So join/observe not confused
-	Info_SetValueForStarKey(cl.serverinfo, "*z_ext", "", sizeof(cl.serverinfo));
+	if (cl.serverinfo) {
+		Info_SetValueForStarKey(cl.serverinfo, "*z_ext", "", cl.serverinfo_size);
+	}
 	cl.z_ext = 0;
 
 	// well, we need free qtv users before new connection
@@ -2107,6 +2124,17 @@ static void CL_InitLocal(void)
 	Cvar_Register(&cl_delay_packet_dev);
 	Cvar_Register(&cl_earlypackets);
 
+	Cvar_Register(&cl_serverinfo_bytelimit);
+	// Registration adopts a value from the command line or a config without calling OnChange.
+	{
+		qbool invalid = false;
+
+		OnChange_cl_serverinfo_bytelimit(&cl_serverinfo_bytelimit, cl_serverinfo_bytelimit.string, &invalid);
+		if (invalid) {
+			Cvar_Set(&cl_serverinfo_bytelimit, SERVERINFO_BYTELIMIT);
+		}
+	}
+
 #if defined(PROTOCOL_VERSION_FTE) || defined(PROTOCOL_VERSION_FTE2) || defined(PROTOCOL_VERSION_MVD1)
 	Cvar_Register(&cl_pext);
 	Cvar_Register(&cl_pext_replacementdeltas);
@@ -2290,6 +2318,12 @@ void ReloadPaletteAndColormap(void)
 }
 
 void EX_FileList_Init(void);
+
+void CL_InitServerinfo (void)
+{
+	cl.serverinfo_size = Q_atoi(SERVERINFO_BYTELIMIT);
+	cl.serverinfo = Q_malloc(cl.serverinfo_size);
+}
 
 void CL_Init (void) 
 {
