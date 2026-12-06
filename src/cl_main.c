@@ -1087,7 +1087,7 @@ void CL_Connect_BestRoute_f(void)
 	}
 	else {
 		netadr_t adr;
-		if (!NET_StringToAdr(Cmd_Argv(1), &adr)) {
+		if (!NET_StringToUDPAdr(Cmd_Argv(1), &adr)) {
 			Com_Printf("Invalid address\n");
 			return;
 		}
@@ -1289,7 +1289,7 @@ void CL_Observe_BestRoute_f(void)
 	}
 	else {
 		netadr_t adr;
-		if (!NET_StringToAdr(Cmd_Argv(1), &adr)) {
+		if (!NET_StringToUDPAdr(Cmd_Argv(1), &adr)) {
 			Com_Printf("Invalid address\n");
 			return;
 		}

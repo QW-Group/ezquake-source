@@ -543,6 +543,11 @@ qbool NET_StringToAdr(const char *s, netadr_t *a)
 	return NET_ResolveAddress(s, a, AF_INET, SOCK_DGRAM);
 }
 
+qbool NET_StringToUDPAdr(const char *s, netadr_t *a)
+{
+	return NET_ResolveAddress(s, a, AF_UNSPEC, SOCK_DGRAM);
+}
+
 qbool NET_StringToTCPAdr(const char *s, netadr_t *a)
 {
 	return NET_ResolveAddress(s, a, AF_UNSPEC, SOCK_STREAM);
