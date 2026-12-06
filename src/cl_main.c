@@ -2625,6 +2625,8 @@ void CL_Frame(double time)
 	static double	extraphysframetime;	//#fps
 	qbool need_server_frame = false;
 
+	SB_PingTree_ProcessBuildRequest();
+
 	extratime += time;
 	minframetime = CL_MinFrameTime();
 	CL_MultiviewFrameStart ();

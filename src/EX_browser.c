@@ -3181,10 +3181,9 @@ void SB_Serverlist_Unserialize_f(void)
 	fclose(f);
 }
 
-void SB_ProxyDumpPing(netadr_t adr, short dist)
+static void SB_ProxyDumpPing(netadr_t address, int rtt)
 {
-	Com_Printf("%3d.%3d.%3d.%3d:%5d   %d\n",
-			adr.ip[0], adr.ip[1], adr.ip[2], adr.ip[3], (int) adr.port, dist);
+	Com_Printf("%s   %d\n", NET_AdrToString(address), rtt);
 }
 
 void SB_ProxyGetPings_f(void)

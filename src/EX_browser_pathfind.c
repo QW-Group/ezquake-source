@@ -60,25 +60,17 @@ extern cvar_t sb_listcache;
 #define INVALID_NODE (-1)
 typedef int nodeid_t;
 
-// only pings 0-999 are in our interest; and -1 for invalid ping
-#define DIST_INFINITY SHRT_MAX
-typedef short dist_t;
-
-// trick around language limits - allows to copy 4 bytes with "="
-typedef struct ipaddr_t {
-	byte data[4];
-} ipaddr_t;
+#define DIST_INFINITY INT_MAX
+typedef int dist_t;
 
 typedef struct ping_node_t {
-	ipaddr_t ipaddr;
+	netadr_t address;
 	nodeid_t prev;           // previous node on the shortest path
 	nodeid_t nlist_start;    // index of the first neighbour
 	nodeid_t nlist_end;      // index of the last neighbour + 1
 	dist_t dist;              // distance (= ping)
 	qbool visited;
-	unsigned short proxport; // if there's a proxy on this address,
-	                         // this is the port it's running on
-	                         // and it is already in the network format
+	qbool proxy;
 } ping_node_t;
 
 typedef struct ping_neighbour_t {
@@ -99,7 +91,8 @@ typedef struct proxy_request_queue_t {
 	qbool allrecved;	// all proxies have been successfully scanned
 } proxy_request_queue;
 
-static ping_node_t ping_nodes[MAX_SERVERS];
+static ping_node_t *ping_nodes;
+static int ping_nodes_capacity;
 static nodeid_t ping_nodes_count = 0;
 #define MAX_SERVERS_BLOCKSIZE (MAX_SERVERS*MAX_NONLEAVES)
 static ping_neighbour_t* ping_neighbours;
@@ -108,113 +101,92 @@ static nodeid_t ping_neighbours_count = 0;
 
 static nodeid_t startnode_id = 0;
 
-static qbool building_pingtree = false; // when true, the pingtree build thread is still working
-static qbool pingtree_built = false;
+static SDL_atomic_t building_pingtree;
+static SDL_atomic_t pingtree_built;
+// The refresh worker requests a build. Only the main thread starts it.
+static SDL_atomic_t pingtree_build_requested;
+static SDL_mutex *pingtree_read_lock;
+static SDL_Thread *pingtree_thread;
 
-static sem_t phase2thread_lock;
-
-static void SB_PingTree_Assertions(void)
+// Readers hold the mutex only while inspecting a completed graph. The builder
+// sets its flag before modifying any nodes, and never holds the mutex on I/O.
+static qbool SB_PingTree_Begin(void)
 {
-	if (ping_nodes_count >= MAX_SERVERS) {
-		Sys_Error("EX_Browser_pathfind: max nodes count reached");
-	}
+	qbool can_build;
 
-	if (ping_neighbours_count >= ping_neighbours_max) {
-		while (ping_neighbours_count >= ping_neighbours_max)
-			ping_neighbours_max += MAX_SERVERS_BLOCKSIZE;
-		ping_neighbours = Q_realloc(ping_neighbours, ping_neighbours_max * sizeof(ping_neighbour_t));
-		if (!ping_neighbours) {
-			Sys_Error("EX_Browser_pathfind: max neighbours count reached");
-		}
+	SDL_LockMutex(pingtree_read_lock);
+	can_build = !SDL_AtomicGet(&building_pingtree);
+	if (can_build) {
+		SDL_AtomicSet(&building_pingtree, 1);
+		SDL_AtomicSet(&pingtree_built, 0);
 	}
-
-	if (startnode_id != 0) {
-		// a bit paranoid check, startnode is always the first node
-		Sys_Error("EX_browser_pathfind: startnode_id != 0");
-	}
+	SDL_UnlockMutex(pingtree_read_lock);
+	return can_build;
 }
 
-static int SB_PingTree_FindIp(ipaddr_t ipaddr)
+static qbool SB_PingTree_BeginRead(void)
 {
-	int i;
+	SDL_LockMutex(pingtree_read_lock);
+	if (SDL_AtomicGet(&building_pingtree)) {
+		SDL_UnlockMutex(pingtree_read_lock);
+		return false;
+	}
+	return true;
+}
 
-	// xxx make the lookup faster than linear
-	for (i = 0; i < ping_nodes_count; i++) {
-		if (memcmp(&ping_nodes[i].ipaddr, &ipaddr, sizeof(ipaddr_t)) == 0) {
-			return i;
+static nodeid_t SB_PingTree_FindAddress(const netadr_t *address)
+{
+	nodeid_t id;
+
+	for (id = 0; id < ping_nodes_count; id++) {
+		if (NET_CompareAdr(ping_nodes[id].address, *address)) {
+			return id;
 		}
 	}
-
 	return INVALID_NODE;
 }
 
-static int SB_PingTree_AddNode(ipaddr_t ipaddr, unsigned short proxport)
+static nodeid_t SB_PingTree_AddNode(netadr_t address, qbool proxy)
 {
-	int id = SB_PingTree_FindIp(ipaddr);
+	nodeid_t id = SB_PingTree_FindAddress(&address);
 
 	if (id != INVALID_NODE) {
-		if (proxport && !ping_nodes[id].proxport) {
-			ping_nodes[id].proxport = proxport;
-		}
+		ping_nodes[id].proxy |= proxy;
 		return id;
 	}
 
+	if (ping_nodes_count == ping_nodes_capacity) {
+		ping_nodes_capacity += MAX_SERVERS;
+		ping_nodes = Q_realloc(ping_nodes, ping_nodes_capacity * sizeof(*ping_nodes));
+	}
 	id = ping_nodes_count++;
-
-	SB_PingTree_Assertions();
-	ping_nodes[id].ipaddr = ipaddr;
-	ping_nodes[id].prev = INVALID_NODE;
-	ping_nodes[id].nlist_start = INVALID_NODE;
-	ping_nodes[id].nlist_end = INVALID_NODE;
-	ping_nodes[id].dist = DIST_INFINITY;
-	ping_nodes[id].proxport = proxport;
-	ping_nodes[id].visited = false;
-	SB_PingTree_Assertions();
-
+	ping_nodes[id] = (ping_node_t){
+		.address = address,
+		.prev = INVALID_NODE,
+		.nlist_start = INVALID_NODE,
+		.nlist_end = INVALID_NODE,
+		.dist = DIST_INFINITY,
+		.proxy = proxy,
+	};
 	return id;
 }
 
-static int SB_PingTree_AddNeighbour(nodeid_t neighbour_id, dist_t dist)
+static void SB_PingTree_AddNeighbour(nodeid_t neighbour_id, dist_t dist)
 {
-	int id = ping_neighbours_count++;
-
-	SB_PingTree_Assertions();
-	ping_neighbours[id].id = neighbour_id;
-	ping_neighbours[id].dist = dist;
-	SB_PingTree_Assertions();
-
-	return id;
-}
-
-static ipaddr_t SB_DummyIpAddr(void)
-{
-	ipaddr_t dummy = {{0, 0, 0, 0}};
-	return dummy;
-}
-
-static void SB_PingTree_AddSelf(void)
-{
-	startnode_id = SB_PingTree_AddNode(SB_DummyIpAddr(), 0);
+	if (ping_neighbours_count == ping_neighbours_max) {
+		ping_neighbours_max += MAX_SERVERS_BLOCKSIZE;
+		ping_neighbours = Q_realloc(ping_neighbours, ping_neighbours_max * sizeof(*ping_neighbours));
+	}
+	ping_neighbours[ping_neighbours_count++] = (ping_neighbour_t){ neighbour_id, dist };
 }
 
 static void SB_PingTree_Clear(void)
 {
+	netadr_t local = {.type = NA_LOOPBACK};
+
 	ping_nodes_count = 0;
 	ping_neighbours_count = 0;
-	SB_PingTree_AddSelf();
-}
-
-static ipaddr_t SB_Netaddr2Ipaddr(const netadr_t *netadr)
-{
-	ipaddr_t retval;
-	memcpy(retval.data, &netadr->ip, 4);
-	return retval;
-}
-
-// The proxy ping-list protocol identifies each destination by four IPv4 bytes.
-static nodeid_t SB_PingTree_FindAddress(const netadr_t *address)
-{
-	return address->type == NA_IP ? SB_PingTree_FindIp(SB_Netaddr2Ipaddr(address)) : INVALID_NODE;
+	startnode_id = SB_PingTree_AddNode(local, false);
 }
 
 static qbool SB_PingTree_IsServerDead(const server_data *data)
@@ -222,78 +194,44 @@ static qbool SB_PingTree_IsServerDead(const server_data *data)
 	return data->ping < 0;
 }
 
-static qbool SB_PingTree_IsProxyFiltered(const server_data *data)
+static qbool SB_PingTree_IsProxyFiltered(const server_data *data, const char *ignored_proxies)
 {
-	if (!data->qwfwd) {
-		return false;
-	}
-	else if (sb_ignore_proxy.string[0] == '\0') {
-		return false;
-	}
-	else {
-		char ip_str[32];
-		const byte *ip = data->address.ip;
-		int port = (int) ntohs(data->address.port);
-		
-		snprintf(&ip_str[0], sizeof(ip_str), "%d.%d.%d.%d:%d", ip[0], ip[1], ip[2], ip[3], port);
+	return data->qwfwd && strstr(ignored_proxies, NET_AdrToString(data->address)) != NULL;
+}
 
-		return strstr(sb_ignore_proxy.string, ip_str) != NULL;
+static void SB_PingTree_AddServer(const server_data *data, const char *ignored_proxies)
+{
+	if ((data->address.type == NA_IP || data->address.type == NA_IPV6) &&
+		!SB_PingTree_IsServerDead(data) && !SB_PingTree_IsProxyFiltered(data, ignored_proxies)) {
+		nodeid_t id = SB_PingTree_AddNode(data->address, data->qwfwd && data->address.type == NA_IP);
+		SB_PingTree_AddNeighbour(id, data->ping);
 	}
 }
 
-static nodeid_t SB_PingTree_AddServer(const server_data *data)
+static void SB_PingTree_AddProxyPing(netadr_t address, int rtt)
 {
-	nodeid_t node_id = INVALID_NODE;
+	nodeid_t id = SB_PingTree_AddNode(address, false);
 
-	if (data->address.type == NA_IP && !SB_PingTree_IsServerDead(data) && !SB_PingTree_IsProxyFiltered(data)) {
-			node_id = SB_PingTree_AddNode(SB_Netaddr2Ipaddr(&data->address),
-				data->qwfwd ? data->address.port : 0);
-
-		SB_PingTree_AddNeighbour(node_id, data->ping);
+	if (rtt >= 0) {
+		SB_PingTree_AddNeighbour(id, rtt);
 	}
-	
-	return node_id;
-}
-
-static void SB_PingTree_AddProxyPing(netadr_t adr, dist_t dist)
-{
-	nodeid_t id_neighbour;
-	ipaddr_t ip = SB_Netaddr2Ipaddr(&adr);
-
-	id_neighbour = SB_PingTree_FindIp(ip); // most of the servers should be found
-	if (id_neighbour == INVALID_NODE) {
-		// strange - there is no direct route to this server, but a proxy can reach it (!)
-		id_neighbour = SB_PingTree_AddNode(ip, 0);
-	}
-	
-	SB_PingTree_AddNeighbour(id_neighbour, dist);
 }
 
 static void SB_Proxy_ParseReply(const byte *buf, size_t buflen, proxy_ping_report_callback callback)
 {
 	size_t entries = buflen / PROXY_REPLY_ENTRY_LEN;
-	int i;
+	size_t i;
 
-	Com_DPrintf("Reading %d entries from a proxy reply\n", entries);
+	Com_DPrintf("Reading %d entries from a proxy reply\n", (int)entries);
 
-	for (i = 0; i < entries; i++) {
-		netadr_t adr;
-		dist_t dist = 0;
+	for (i = 0; i < entries; i++, buf += PROXY_REPLY_ENTRY_LEN) {
+		netadr_t address = {.type = NA_IP};
+		int rtt = (short)(buf[6] | (buf[7] << 8));
 
-		adr.type = NA_IP;
-		memcpy(adr.ip, buf, 4);
-		buf += 4;
-		
-		adr.port = 0;
-		adr.port |= 0x00FF & *buf++;
-		adr.port |= 0xFF00 & (*buf++ << 8);
-
-		dist |= 0x00FF & *buf++;
-		dist |= 0xFF00 & (*buf++ << 8);
-
-		if (dist >= 0) {
-			// "server not reachable" is reported as 65536, in our case -1
-			callback(adr, dist);
+		memcpy(address.ip, buf, sizeof(address.ip));
+		address.port = htons(buf[4] | (buf[5] << 8));
+		if (rtt >= 0 && address.port) {
+			callback(address, rtt);
 		}
 	}
 }
@@ -309,6 +247,10 @@ void SB_Proxy_QueryForPingList(const netadr_t *address, proxy_ping_report_callba
 	socket_t sock;
 	int i, ret;
 	socklen_t inaddrlen;
+
+	if (address->type != NA_IP) {
+		return;
+	}
 
 	snprintf(&adrstr[0], sizeof(adrstr), "%d.%d.%d.%d", (int) address->ip[0], (int) address->ip[1], (int) address->ip[2], (int) address->ip[3]);
 
@@ -351,7 +293,7 @@ _select:
 	closesocket(sock);
 }
 
-static void SB_PingTree_AddNodes(void)
+static void SB_PingTree_AddNodes(const char *ignored_proxies)
 {
 	int i;
 	
@@ -359,7 +301,7 @@ static void SB_PingTree_AddNodes(void)
 	SB_ServerList_Lock();
 	ping_nodes[startnode_id].nlist_start = ping_neighbours_count;
 	for (i = 0; i < serversn; i++) {
-		SB_PingTree_AddServer(servers[i]);
+		SB_PingTree_AddServer(servers[i], ignored_proxies);
 	}
 	ping_nodes[startnode_id].nlist_end = ping_neighbours_count;
 	SB_ServerList_Unlock();
@@ -367,11 +309,7 @@ static void SB_PingTree_AddNodes(void)
 
 static netadr_t SB_NodeNetadr_Get(nodeid_t id)
 {
-	netadr_t ret;
-	ret.type = NA_IP;
-	ret.port = ping_nodes[id].proxport;
-	memcpy(&ret.ip, ping_nodes[id].ipaddr.data, 4);
-	return ret;
+	return ping_nodes[id].address;
 }
 
 int SB_PingTree_SendQueryThread(void *thread_arg)
@@ -433,7 +371,9 @@ int SB_PingTree_SendQueryThread(void *thread_arg)
 	return 0;
 }
 
-#define PROXY_SERIALIZE_FILE_VERSION 1
+// Version 1 readers have a fixed-size route graph.
+#define PROXY_SERIALIZE_FILE_VERSION 2
+#define PROXY_SERIALIZE_LEGACY_FILE_VERSION 1
 
 // Keep the original IPv4 cache layout independent of netadr_t.
 typedef struct {
@@ -573,7 +513,7 @@ static void SB_PingTree_ScanProxies(void)
 	queue->allrecved = false;
 
 	for (i = 0; i < ping_nodes_count; i++) {
-		if (ping_nodes[i].proxport) {
+		if (ping_nodes[i].proxy) {
 			queue->items++;
 		}
 	}
@@ -591,7 +531,7 @@ static void SB_PingTree_ScanProxies(void)
 	}
 
 	for (i = 0; i < ping_nodes_count; i++) {
-		if (ping_nodes[i].proxport) {
+		if (ping_nodes[i].proxy) {
 			queue->data[request].done = false;
 			queue->data[request].nodeid = i;
 			queue->data[request].sock = UDP_OpenSocket(PORT_ANY);
@@ -669,7 +609,13 @@ static void SB_PingTree_Dijkstra(void)
 
 		ping_nodes[cur].visited = true;
 		for (i = ping_nodes[cur].nlist_start; i < ping_nodes[cur].nlist_end; i++) {
-			dist_t altdist = ping_nodes[cur].dist + ping_neighbours[i].dist;
+			dist_t edge = ping_neighbours[i].dist;
+			dist_t altdist = ping_nodes[cur].dist;
+
+			if (altdist > DIST_INFINITY - edge) {
+				continue;
+			}
+			altdist += edge;
 			if (altdist < ping_nodes[ping_neighbours[i].id].dist) {
 				// so-called Relax()
 				ping_nodes[ping_neighbours[i].id].dist = altdist;
@@ -679,10 +625,10 @@ static void SB_PingTree_Dijkstra(void)
 	}
 }
 
-static void SB_PingTree_Phase1(void)
+static void SB_PingTree_Phase1(const char *ignored_proxies)
 {
 	SB_PingTree_Clear();
-	SB_PingTree_AddNodes();
+	SB_PingTree_AddNodes(ignored_proxies);
 }
 
 static void SB_PingTree_UpdateServerList(void)
@@ -701,23 +647,49 @@ static void SB_PingTree_UpdateServerList(void)
 	SB_ServerList_Unlock();
 }
 
-int SB_PingTree_Phase2(void *ignored_arg)
+int SB_PingTree_Phase2(void *arg)
 {
+	char *ignored_proxies = arg;
+
+	SB_PingTree_Phase1(ignored_proxies);
+	Q_free(ignored_proxies);
 	SB_PingTree_ScanProxies();
 	SB_PingTree_Dijkstra();
 	SB_PingTree_UpdateServerList();
 
+	SDL_AtomicSet(&pingtree_built, 1);
+	SDL_AtomicSet(&building_pingtree, 0);
 	sb_queuedtriggers |= SB_TRIGGER_NOTIFY_PINGTREE;
-	Sys_SemPost(&phase2thread_lock);
-	building_pingtree = false;
-	pingtree_built = true;
 	return 0;
 }
 
 /// Has the Ping Tree been already built?
 qbool SB_PingTree_Built(void)
 {
-	return ping_nodes_count > 0;
+	return SDL_AtomicGet(&pingtree_built);
+}
+
+void SB_PingTree_RequestBuild(void)
+{
+	SDL_AtomicSet(&pingtree_build_requested, 1);
+}
+
+void SB_PingTree_ProcessBuildRequest(void)
+{
+	if (SDL_AtomicGet(&pingtree_build_requested) && SDL_AtomicCAS(&pingtree_build_requested, 1, 0)) {
+		SB_PingTree_Build();
+	}
+}
+
+static void SB_PingTree_Join(void)
+{
+	if (pingtree_thread) {
+		// A fatal error can enter shutdown from the worker itself.
+		if (SDL_GetThreadID(pingtree_thread) != SDL_ThreadID()) {
+			SDL_WaitThread(pingtree_thread, NULL);
+		}
+		pingtree_thread = NULL;
+	}
 }
 
 /// Creates whole graph structure for looking up shortest paths to servers (ping-wise).
@@ -725,29 +697,36 @@ qbool SB_PingTree_Built(void)
 /// Grabs data from the server browser and then from the proxies.
 void SB_PingTree_Build(void)
 {
-	if (building_pingtree) {
+	char *ignored_proxies;
+
+	if (!SB_PingTree_Begin()) {
 		Com_Printf("Ping Tree is still being built...\n");
 		return;
 	}
-	// no race condition here, as this must always get executed by the main thread
-	building_pingtree = true;
 	Com_Printf("Building the Ping Tree...\n");
 
-	// first quick phase is initialization + quick read of data from the server browser
-	SB_PingTree_Phase1();
-	// second longer phase is querying the proxies for their ping data + dijkstra algo
-	Sys_SemWait(&phase2thread_lock);
-	if (Sys_CreateDetachedThread(SB_PingTree_Phase2, NULL) < 0) {
+	SB_PingTree_Join();
+	// Cvar changes can replace and free the string while the worker is preparing.
+	ignored_proxies = Q_strdup(sb_ignore_proxy.string);
+	pingtree_thread = SDL_CreateThread(SB_PingTree_Phase2, "ping tree", ignored_proxies);
+	if (!pingtree_thread) {
+		Q_free(ignored_proxies);
 		Com_Printf("Failed to create SB_PingTree_Phase2 thread\n");
+		SDL_AtomicSet(&building_pingtree, 0);
 	}
 }
 
 /// Prints the shortest path to given IP address
 void SB_PingTree_DumpPath(const netadr_t *addr)
 {
-	nodeid_t target = SB_PingTree_FindAddress(addr);
+	nodeid_t target;
 
-	if (target == INVALID_NODE) {
+	if (!SB_PingTree_BeginRead()) {
+		return;
+	}
+	target = SB_PingTree_FindAddress(addr);
+
+	if (target == INVALID_NODE || ping_nodes[target].prev == INVALID_NODE) {
 		Com_Printf("No route found to given host\n");
 	}
 	else {
@@ -755,44 +734,47 @@ void SB_PingTree_DumpPath(const netadr_t *addr)
 
 		Com_Printf("Shortest path length: %d ms\nRoute: \n", ping_nodes[current].dist);
 		while (current != startnode_id && current != INVALID_NODE) {
-			byte *ip = ping_nodes[current].ipaddr.data;
-			Com_Printf("%4d ms  %d.%d.%d.%d:%d\n", ping_nodes[current].dist, 
-				ip[0], ip[1], ip[2], ip[3],	ntohs(ping_nodes[current].proxport));
+			Com_Printf("%4d ms  %s\n", ping_nodes[current].dist,
+				NET_AdrToString(ping_nodes[current].address));
 			current = ping_nodes[current].prev;
 		}
 		Com_Printf("%4d ms  localhost (your machine)\n", 0);
 	}
+	SDL_UnlockMutex(pingtree_read_lock);
 }
 
 int SB_PingTree_GetPathLen(const netadr_t *addr)
 {
-	nodeid_t target = SB_PingTree_FindAddress(addr);
+	nodeid_t target, current;
+	int proxies = 0;
 
-	if (target == INVALID_NODE || ping_nodes[target].prev == INVALID_NODE) {
+	if (!SB_PingTree_BeginRead()) {
 		return -1;
 	}
-	else if (ping_nodes[target].prev == startnode_id) {
-		return 0;
+	target = SB_PingTree_FindAddress(addr);
+	if (target == INVALID_NODE || ping_nodes[target].prev == INVALID_NODE) {
+		proxies = -1;
 	}
 	else {
-		nodeid_t current = ping_nodes[target].prev;
-		int proxies = 0;
-
-		while (current != startnode_id && current != INVALID_NODE) {
+		for (current = ping_nodes[target].prev; current != startnode_id && current != INVALID_NODE;
+			current = ping_nodes[current].prev) {
 			proxies++;
-			current = ping_nodes[current].prev;
 		}
-
-		return proxies;
 	}
+	SDL_UnlockMutex(pingtree_read_lock);
+	return proxies;
 }
 
 /// Connects to given QW server using the best available route
 void SB_PingTree_ConnectBestPath(const netadr_t *addr)
 {
 	extern cvar_t cl_proxyaddr;
-	nodeid_t target = SB_PingTree_FindAddress(addr);
+	nodeid_t target = INVALID_NODE;
+	qbool can_read = SB_PingTree_BeginRead();
 
+	if (can_read) {
+		target = SB_PingTree_FindAddress(addr);
+	}
 	if (target == INVALID_NODE || ping_nodes[target].prev == INVALID_NODE) {
 		Com_Printf("No route found, trying to connect directly...\n");
 		Cvar_Set(&cl_proxyaddr, "");
@@ -802,28 +784,37 @@ void SB_PingTree_ConnectBestPath(const netadr_t *addr)
 		Cvar_Set(&cl_proxyaddr, "");
 	}
 	else {
-		char proxylist_buf[32*MAX_NONLEAVES] = "";
+		char proxylist_buf[MAX_INFO_STRING] = "";
 		nodeid_t current = ping_nodes[target].prev;
 		int proxies = 0;
 
 		while (current != startnode_id && current != INVALID_NODE) {
-			byte *ip = ping_nodes[current].ipaddr.data;
-			char newval[2048]; /* va() used 2048b buffer..*/
+			const char *address = NET_AdrToString(ping_nodes[current].address);
+			char route[sizeof(proxylist_buf)];
+			int length = snprintf(route, sizeof(route), "%s%s%s", address, *proxylist_buf ? "@" : "", proxylist_buf);
 
-			snprintf(&newval[0], sizeof(newval), "%d.%d.%d.%d:%d%s%s", (int) ip[0], (int) ip[1], (int) ip[2],
-				(int) ip[3], (int) ntohs(ping_nodes[current].proxport), *proxylist_buf ? "@" : "", proxylist_buf);
-			strlcpy(proxylist_buf, newval, 32*MAX_NONLEAVES);
+			if (length < 0 || (size_t)length >= sizeof(route)) {
+				Com_Printf("Proxy route is too long, connecting directly...\n");
+				proxylist_buf[0] = 0;
+				proxies = 0;
+				break;
+			}
+			strlcpy(proxylist_buf, route, sizeof(proxylist_buf));
 
 			proxies++;
 			current = ping_nodes[current].prev;
 		}
 		
-		Com_Printf("Connecting using %d %s with best ping %d ms\n",
-			proxies, ((proxies == 1) ? "proxy" : "proxies"), ping_nodes[target].dist);
+		if (proxies) {
+			Com_Printf("Connecting using %d %s with best ping %d ms\n",
+				proxies, ((proxies == 1) ? "proxy" : "proxies"), ping_nodes[target].dist);
+		}
 		Cvar_Set(&cl_proxyaddr, proxylist_buf);
 	}
 
-	/* FIXME: Create a Cbuf_AddTextFmt? */
+	if (can_read) {
+		SDL_UnlockMutex(pingtree_read_lock);
+	}
 	Cbuf_AddText("connect ");
 	Cbuf_AddText(NET_AdrToString(*addr));
 	Cbuf_AddText("\n");
@@ -835,7 +826,7 @@ int SB_Proxylist_Unserialize(FILE *f)
 
 	if (fread(&version, sizeof(int), 1, f) != 1)
 		return -1;
-	if (version != PROXY_SERIALIZE_FILE_VERSION)
+	if (version != PROXY_SERIALIZE_FILE_VERSION && version != PROXY_SERIALIZE_LEGACY_FILE_VERSION)
 		return -1;
 
 	while (!ferror(f) && !feof(f)) {
@@ -863,9 +854,9 @@ int SB_Proxylist_Unserialize(FILE *f)
 		if (fread(buf, buflen, 1, f) != 1)
 			return -3;
 
-		id = SB_PingTree_FindIp(SB_Netaddr2Ipaddr(&proxy));
-		if (id == INVALID_NODE)
-			return -3;
+		id = SB_PingTree_FindAddress(&proxy);
+		if (id == INVALID_NODE || !ping_nodes[id].proxy)
+			continue;
 
 		ping_nodes[id].nlist_start = ping_neighbours_count;
 		SB_Proxy_ParseReply(buf, buflen, SB_PingTree_AddProxyPing);
@@ -890,14 +881,17 @@ void SB_Proxylist_Unserialize_f(void)
 		return;
 	}
 
-	building_pingtree = true;
-	SB_PingTree_Phase1();
+	if (!SB_PingTree_Begin()) {
+		fclose(f);
+		return;
+	}
+	SB_PingTree_Phase1(sb_ignore_proxy.string);
 	err = SB_Proxylist_Unserialize(f);
 	if (err > 0) {
 		Com_Printf("Successfully read %d proxies\n", err);
 		SB_PingTree_Dijkstra();
 		SB_PingTree_UpdateServerList();
-		pingtree_built = true;
+		SDL_AtomicSet(&pingtree_built, 1);
 	}
 	else if (err == -1) {
 		Com_Printf("Format didn't match\n");
@@ -908,23 +902,28 @@ void SB_Proxylist_Unserialize_f(void)
 	else { // err == 0
 		Com_Printf("No proxies read\n");
 	}
-	building_pingtree = false;
+	SDL_AtomicSet(&building_pingtree, 0);
 
 	fclose(f);
 }
 
 qbool SB_PingTree_IsBuilding(void)
 {
-	return building_pingtree;
+	return SDL_AtomicGet(&pingtree_build_requested) || SDL_AtomicGet(&building_pingtree);
 }
 
 void SB_PingTree_Init(void)
 {
-	Sys_SemInit(&phase2thread_lock, 1, 1);
+	pingtree_read_lock = SDL_CreateMutex();
+	if (!pingtree_read_lock) {
+		Sys_Error("Couldn't create ping tree mutex: %s", SDL_GetError());
+	}
 }
 
 void SB_PingTree_Shutdown(void)
 {
-	Sys_SemWait(&phase2thread_lock);
-	Sys_SemDestroy(&phase2thread_lock);
+	SB_PingTree_Join();
+	Q_free(ping_nodes);
+	Q_free(ping_neighbours);
+	SDL_DestroyMutex(pingtree_read_lock);
 }

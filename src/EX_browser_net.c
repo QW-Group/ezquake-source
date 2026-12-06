@@ -43,7 +43,7 @@ void PingHosts(server_data *servs[], int servsn, int count, int family);
 
 extern sem_t serverinfo_semaphore;
 // To prevent several Serverinfo threads to be started at the same time
-static int serverinfo_lock;
+static SDL_atomic_t serverinfo_lock;
 
 typedef struct infohost_s
 {
@@ -582,22 +582,23 @@ int GetServerPingsAndInfosProc(void * lpParameter)
 		SB_Serverlist_Serialize_f();
 	}
 
+	// Publish the build request before allowing another refresh.
 	if (sb_findroutes.integer && (full || !SB_PingTree_Built())) {
-		SB_PingTree_Build();
+		SB_PingTree_RequestBuild();
 	}
 
-	serverinfo_lock = 0;
+	SDL_AtomicSet(&serverinfo_lock, 0);
     return 0;
 }
 
 void GetServerPingsAndInfos(int full)
 {
-	if (serverinfo_lock || SB_PingTree_IsBuilding()) {
+	if (SDL_AtomicGet(&serverinfo_lock) || SB_PingTree_IsBuilding()) {
 		Com_Printf("Server list refresh is still pending\n");
 		return;
 	}
 
-	serverinfo_lock = 1;
+	SDL_AtomicSet(&serverinfo_lock, 1);
 
 	if (rebuild_servers_list)
 		Rebuild_Servers_List();
@@ -616,6 +617,7 @@ void GetServerPingsAndInfos(int full)
 
 	if (Sys_CreateDetachedThread (GetServerPingsAndInfosProc, (void *)(uintptr_t)full) < 0) {
 		Com_Printf("Failed to create GetServerPingsAndInfosProc thread\n");
+		SDL_AtomicSet(&serverinfo_lock, 0);
 	}
 }
 
