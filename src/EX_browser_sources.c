@@ -934,10 +934,10 @@ void Rebuild_Servers_List(void)
 {
     int i;
     int server_limit = sizeof(servers) / sizeof(servers[0]);
-    serversn = 0;
-	
-    rebuild_servers_list = 0;
+
 	SB_ServerList_Lock();
+    serversn = 0;
+    rebuild_servers_list = 0;
 
     for (i=0; i < sourcesn; i++)
     {
