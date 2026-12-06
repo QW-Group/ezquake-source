@@ -632,77 +632,75 @@ static void SB_PingTree_AddNodes(const char *ignored_proxies)
 // Version 1 readers have a fixed-size route graph.
 #define PROXY_SERIALIZE_FILE_VERSION 2
 #define PROXY_SERIALIZE_LEGACY_FILE_VERSION 1
+#define PROXY_CACHE_SIGNATURE "QWPC"
 
-// Keep the original IPv4 cache layout independent of netadr_t.
+// One cache record holds the concatenated payloads of a complete v2 reply.
+#define PROXY_CACHE_BUFFER_SIZE \
+	((PROXY_REPLY_V2_DATAGRAM - PROXY_REPLY_V2_PREFIX_LEN - PROXY_REPLY_V2_FIELDS_LEN) * PROXY_REPLY_V2_MAX_PARTS)
+
+// Keep the v1 IPv4 cache layout independent of netadr_t.
 typedef struct {
 	netadrtype_t type;
 	byte ip[4];
 	unsigned short port;
-} proxy_cache_addr_t;
+} proxy_cache_v1_addr_t;
 
-void SB_Proxylist_Serialize_Start(FILE *f)
+// The v2 signature is followed by records with big-endian fields and a final zero family byte.
+// A zero entry count marks a legacy pingstatus payload. Other records contain typed v2 entries.
+typedef struct {
+	byte family;
+	byte address[16];
+	byte port[2];
+	byte scope[4];
+	byte length[4];
+	byte entries[2];
+} proxy_cache_v2_record_t;
+
+static void SB_Proxylist_WriteBE(byte *field, size_t size, unsigned value)
+{
+	while (size) {
+		field[--size] = (byte)(value & 0xff);
+		value >>= 8;
+	}
+}
+
+static void SB_Proxylist_Serialize_Start(FILE *f)
 {
 	int version = PROXY_SERIALIZE_FILE_VERSION;
 
-	// header
-	// - version
-	fwrite(&version, sizeof(int), 1, f);
+	fwrite(&version, sizeof(version), 1, f);
+	fwrite(PROXY_CACHE_SIGNATURE, sizeof(PROXY_CACHE_SIGNATURE) - 1, 1, f);
 }
 
-void SB_Proxylist_Serialize_Reply(FILE *f, netadr_t proxy, void *buf, size_t buflen)
+static void SB_Proxylist_SerializeRecord(FILE *f, const netadr_t *proxy, size_t length, unsigned entries)
 {
-	proxy_cache_addr_t cached = {0};
+	proxy_cache_v2_record_t cached = {0};
+	const qbool ipv6 = proxy->type == NA_IPV6;
 
-	cached.type = proxy.type;
-	memcpy(cached.ip, proxy.ip, sizeof(cached.ip));
-	cached.port = proxy.port;
+	cached.family = ipv6 ? 6 : 4;
+	memcpy(cached.address, ipv6 ? proxy->ip6 : proxy->ip, ipv6 ? sizeof(proxy->ip6) : sizeof(proxy->ip));
+	SB_Proxylist_WriteBE(cached.port, sizeof(cached.port), ntohs(proxy->port));
+	SB_Proxylist_WriteBE(cached.scope, sizeof(cached.scope), ipv6 ? proxy->scope_id : 0);
+	SB_Proxylist_WriteBE(cached.length, sizeof(cached.length), (unsigned)length);
+	SB_Proxylist_WriteBE(cached.entries, sizeof(cached.entries), entries);
 	fwrite(&cached, sizeof(cached), 1, f);
-	fwrite(&buflen, sizeof(size_t), 1, f);
-	fwrite(buf, buflen, 1, f);
 }
 
-void SB_Proxylist_Serialize_End(FILE *f)
+static void SB_Proxylist_SerializeV2Reply(FILE *f, const netadr_t *proxy, const proxy_reply_t *reply)
 {
-	proxy_cache_addr_t invalid = {.type = NA_INVALID};
+	size_t length = 0;
+	unsigned entries = 0, i;
 
-	fwrite(&invalid, sizeof(invalid), 1, f);
-}
-
-// Cache IPv4 routes in the legacy record layout. IPv6 routes are learned during a live scan.
-static void SB_Proxylist_SerializeV2Reply(FILE *f, netadr_t proxy, const proxy_reply_t *reply)
-{
-	byte legacy[PROXY_REPLY_BUFFER_SIZE];
-	size_t written = 0;
-	unsigned i;
-
-	if (!f || proxy.type != NA_IP) {
+	for (i = 0; i < reply->part_count; i++) {
+		length += reply->parts[i].length;
+		entries += reply->parts[i].entries;
+	}
+	if (!entries) {
 		return;
 	}
-
-	for (i = 0; i < reply->part_count && written + PROXY_REPLY_ENTRY_LEN <= sizeof(legacy); i++) {
-		const proxy_reply_part_t *part = &reply->parts[i];
-		const byte *record = part->data;
-		unsigned entry;
-
-		for (entry = 0; entry < part->entries && written + PROXY_REPLY_ENTRY_LEN <= sizeof(legacy); entry++) {
-			if (record[0] == 4) {
-				byte *out = legacy + written;
-				memcpy(out, record + 1, 4);
-				out[4] = record[6];
-				out[5] = record[5];
-				out[6] = record[8];
-				out[7] = record[7];
-				written += PROXY_REPLY_ENTRY_LEN;
-				record += 9;
-			}
-			else {
-				record += 21;
-			}
-		}
-	}
-
-	if (written) {
-		SB_Proxylist_Serialize_Reply(f, proxy, legacy, written);
+	SB_Proxylist_SerializeRecord(f, proxy, length, entries);
+	for (i = 0; i < reply->part_count; i++) {
+		fwrite(reply->parts[i].data, 1, reply->parts[i].length, f);
 	}
 }
 
@@ -826,13 +824,16 @@ static qbool SB_PingTree_QueryPass(proxy_request_queue *queue, FILE *f, qbool la
 			// Publish only a complete reply. Save the index because parsing can grow the graph.
 			ping_nodes[item->nodeid].nlist_start = ping_neighbours_count;
 			if (legacy) {
-				if (f && node->address.type == NA_IP && received > 5) {
-					SB_Proxylist_Serialize_Reply(f, node->address, buf + 5, received - 5);
+				if (f && received > 5) {
+					SB_Proxylist_SerializeRecord(f, &node->address, received - 5, 0);
+					fwrite(buf + 5, 1, received - 5, f);
 				}
 				SB_Proxy_ParseReply(buf + 5, received - 5, SB_PingTree_AddProxyPing);
 			}
 			else {
-				SB_Proxylist_SerializeV2Reply(f, node->address, &item->reply);
+				if (f) {
+					SB_Proxylist_SerializeV2Reply(f, &node->address, &item->reply);
+				}
 				SB_Proxy_ParseV2Reply(&item->reply, SB_PingTree_AddProxyPing);
 			}
 			ping_nodes[item->nodeid].nlist_end = ping_neighbours_count;
@@ -925,7 +926,7 @@ static void SB_PingTree_ScanProxies(void)
 	Sys_TimerResolution_Clear(&timersession);
 
 	if (f) {
-		SB_Proxylist_Serialize_End(f);
+		fputc(0, f);
 		fclose(f);
 	}
 	for (index = 0; index < queue.items; index++) {
@@ -1175,27 +1176,39 @@ void SB_PingTree_ConnectBestPath(const netadr_t *addr)
 	Cbuf_AddText("\n");
 }
 
-int SB_Proxylist_Unserialize(FILE *f)
+static qbool SB_Proxylist_LoadReply(const netadr_t *proxy, const byte *buf, size_t buflen, unsigned entries)
 {
-	int version, count = 0;
+	const nodeid_t id = SB_PingTree_FindAddress(proxy);
 
-	if (fread(&version, sizeof(int), 1, f) != 1)
-		return -1;
-	if (version != PROXY_SERIALIZE_FILE_VERSION && version != PROXY_SERIALIZE_LEGACY_FILE_VERSION)
-		return -1;
+	if (id == INVALID_NODE || !ping_nodes[id].proxy) {
+		return false;
+	}
+	ping_nodes[id].nlist_start = ping_neighbours_count;
+	if (entries) {
+		SB_Proxy_ParseV2Entries(buf, buflen, entries, SB_PingTree_AddProxyPing);
+	}
+	else {
+		SB_Proxy_ParseReply(buf, buflen, SB_PingTree_AddProxyPing);
+	}
+	ping_nodes[id].nlist_end = ping_neighbours_count;
+	return true;
+}
 
-	while (!ferror(f) && !feof(f)) {
-		proxy_cache_addr_t cached;
+static int SB_Proxylist_UnserializeV1(FILE *f)
+{
+	int count = 0;
+
+	for (;;) {
+		proxy_cache_v1_addr_t cached;
 		netadr_t proxy = {0};
 		size_t buflen;
 		byte buf[PROXY_REPLY_BUFFER_SIZE];
-		nodeid_t id;
 
 		if (fread(&cached, sizeof(cached), 1, f) != 1)
 			return -3;
 
 		if (cached.type == NA_INVALID)
-			break;
+			return count;
 		if (cached.type != NA_IP)
 			return -3;
 		proxy.type = cached.type;
@@ -1204,23 +1217,72 @@ int SB_Proxylist_Unserialize(FILE *f)
 
 		if (fread(&buflen, sizeof(size_t), 1, f) != 1)
 			return -3;
-		if (buflen > PROXY_REPLY_BUFFER_SIZE)
+		if (buflen > sizeof(buf))
 			return -3;
 		if (fread(buf, buflen, 1, f) != 1)
 			return -3;
 
-		id = SB_PingTree_FindAddress(&proxy);
-		if (id == INVALID_NODE || !ping_nodes[id].proxy)
-			continue;
+		count += SB_Proxylist_LoadReply(&proxy, buf, buflen, 0);
+	}
+}
 
-		ping_nodes[id].nlist_start = ping_neighbours_count;
-		SB_Proxy_ParseReply(buf, buflen, SB_PingTree_AddProxyPing);
-		ping_nodes[id].nlist_end = ping_neighbours_count;
+static int SB_Proxylist_UnserializeV2(FILE *f)
+{
+	char signature[sizeof(PROXY_CACHE_SIGNATURE) - 1];
+	int count = 0;
 
-		count++;
+	if (fread(signature, sizeof(signature), 1, f) != 1 ||
+		memcmp(signature, PROXY_CACHE_SIGNATURE, sizeof(signature))) {
+		return -1;
 	}
 
-	return count;
+	for (;;) {
+		proxy_cache_v2_record_t cached;
+		byte buf[PROXY_CACHE_BUFFER_SIZE];
+		netadr_t proxy = {0};
+		unsigned entries;
+		size_t length, read = fread(&cached, 1, sizeof(cached), f);
+
+		if (read == 1 && cached.family == 0) {
+			return count;
+		}
+		if (read != sizeof(cached) || (cached.family != 4 && cached.family != 6)) {
+			return -3;
+		}
+		proxy.type = cached.family == 4 ? NA_IP : NA_IPV6;
+		proxy.port = htons((unsigned short)SB_Proxy_ReadBE(cached.port, sizeof(cached.port)));
+		if (proxy.type == NA_IPV6) {
+			memcpy(proxy.ip6, cached.address, sizeof(proxy.ip6));
+			proxy.scope_id = (unsigned)SB_Proxy_ReadBE(cached.scope, sizeof(cached.scope));
+		}
+		else {
+			memcpy(proxy.ip, cached.address, sizeof(proxy.ip));
+		}
+
+		length = (size_t)SB_Proxy_ReadBE(cached.length, sizeof(cached.length));
+		entries = (unsigned)SB_Proxy_ReadBE(cached.entries, sizeof(cached.entries));
+		if (!proxy.port || !length || length > sizeof(buf) || fread(buf, 1, length, f) != length ||
+			(entries && !SB_Proxy_ParseV2Entries(buf, length, entries, NULL))) {
+			return -3;
+		}
+		count += SB_Proxylist_LoadReply(&proxy, buf, length, entries);
+	}
+}
+
+static int SB_Proxylist_Unserialize(FILE *f)
+{
+	int version;
+
+	if (fread(&version, sizeof(version), 1, f) != 1) {
+		return -1;
+	}
+	if (version == PROXY_SERIALIZE_FILE_VERSION) {
+		return SB_Proxylist_UnserializeV2(f);
+	}
+	if (version == PROXY_SERIALIZE_LEGACY_FILE_VERSION) {
+		return SB_Proxylist_UnserializeV1(f);
+	}
+	return -1;
 }
 
 void SB_Proxylist_Unserialize_f(void)
