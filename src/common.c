@@ -1013,7 +1013,7 @@ void Info_SetValueForStarKeyEx (char *s, char *key, char *value, int maxsize, qb
 	if (*(v = Info_ValueForKey(s, key))) {
 		// key exists, make sure we have enough room for new value, if we don't,
 		// don't change it!
-		if ((int) (strlen(value) - strlen(v) + strlen(s)) >= maxsize) {
+		if (strlen(value) - strlen(v) + strlen(s) >= (size_t) maxsize) {
 			Com_Printf ("Info string length exceeded\n");
 			return;
 		}
@@ -1024,7 +1024,7 @@ void Info_SetValueForStarKeyEx (char *s, char *key, char *value, int maxsize, qb
 
 	snprintf (new, sizeof (new), "\\%s\\%s", key, value);
 
-	if ((int) (strlen(new) + strlen(s)) >= maxsize) {
+	if (strlen(new) + strlen(s) >= (size_t) maxsize) {
 		Com_Printf ("Info string length exceeded\n");
 		return;
 	}

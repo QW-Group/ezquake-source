@@ -143,6 +143,13 @@ cvar_t	sv_forcespec_onfull = {"sv_forcespec_onfull", "2"};
 cvar_t	sv_maxdownloadrate = {"sv_maxdownloadrate", "0"};
 cvar_t	sv_idlesleep = {"sv_idlesleep", "0"};
 cvar_t	sv_serverinfo_priority = {"sv_serverinfo_priority", SERVERINFO_PRIORITY};
+
+static void OnChange_sv_serverinfo_bytelimit(cvar_t *var, char *value, qbool *cancel)
+{
+	*cancel = !Info_ResizeServerinfo(&svs.info, &svs.info_size, var->name, value);
+}
+static cvar_t sv_serverinfo_bytelimit = {"sv_serverinfo_bytelimit", SERVERINFO_BYTELIMIT, CVAR_NOTFROMSERVER, OnChange_sv_serverinfo_bytelimit};
+
 #ifdef SV_HAS_BROADCAST
 #ifdef SERVERONLY
 #define SV_BROADCAST_DEFAULT "1"
@@ -3486,9 +3493,9 @@ static void SV_CheckVars (void)
 
 		Con_DPrintf ("Updated needpass.\n");
 		if (!v)
-			Info_SetValueForKey (svs.info, "needpass", "", MAX_SERVERINFO_STRING);
+			Info_SetValueForKey (svs.info, "needpass", "", svs.info_size);
 		else
-			Info_SetValueForKey (svs.info, "needpass", va("%i",v), MAX_SERVERINFO_STRING);
+			Info_SetValueForKey (svs.info, "needpass", va("%i",v), svs.info_size);
 	}
 
 	// check sv_maxrate
@@ -3691,6 +3698,19 @@ void SV_InitLocal (void)
 	static cvar_t qwm_homepage = { "qwm_homepage", "" };
 
 	packet_t *packet_freeblock; // initialise delayed packet free block
+
+	// First, as SV_InitOperatorCommands and the serverinfo cvars write to the serverinfo.
+	svs.info_size = Q_atoi(SERVERINFO_BYTELIMIT);
+	svs.info = Q_malloc(svs.info_size);
+	// Registration may adopt a value from the command line or a config without calling OnChange.
+	Cvar_Register (&sv_serverinfo_bytelimit);
+	{
+		qbool invalid = false;
+		OnChange_sv_serverinfo_bytelimit(&sv_serverinfo_bytelimit, sv_serverinfo_bytelimit.string, &invalid);
+		if (invalid) {
+			Cvar_Set(&sv_serverinfo_bytelimit, SERVERINFO_BYTELIMIT);
+		}
+	}
 
 	SV_InitOperatorCommands	();
 	SV_UserInit ();
@@ -3968,8 +3988,8 @@ void SV_InitLocal (void)
 	svs.mvdprotocolextension1 |= MVD_PEXT1_SERVERSIDEWEAPON2;
 #endif
 
-	Info_SetValueForStarKey (svs.info, "*version", SERVER_NAME " " SERVER_VERSION, MAX_SERVERINFO_STRING);
-	Info_SetValueForStarKey (svs.info, "*z_ext", va("%i", SERVER_EXTENSIONS), MAX_SERVERINFO_STRING);
+	Info_SetValueForStarKey (svs.info, "*version", SERVER_NAME " " SERVER_VERSION, svs.info_size);
+	Info_SetValueForStarKey (svs.info, "*z_ext", va("%i", SERVER_EXTENSIONS), svs.info_size);
 
 	// init fraglog stuff
 	svs.logsequence = 1;
@@ -4174,7 +4194,7 @@ void OnChange_logdir_var (cvar_t *var, char *value, qbool *cancel)
 void OnChange_admininfo_var (cvar_t *var, char *value, qbool *cancel)
 {
 	if (value[0])
-		Info_SetValueForStarKey (svs.info, "*admin", value, MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey (svs.info, "*admin", value, svs.info_size);
 	else
 		Info_RemoveKey (svs.info, "*admin");
 }
@@ -4299,7 +4319,7 @@ void Host_Init (int argc, char **argv, int default_memsize)
 	Con_Printf ("www authentication disabled (no curl support)\n");
 #endif
 
-	Info_SetValueForStarKey(svs.info, "*gamedir", com_gamedirfile, MAX_SERVERINFO_STRING);
+	Info_SetValueForStarKey(svs.info, "*gamedir", com_gamedirfile, svs.info_size);
 	Cbuf_InsertText ("exec server.cfg\n");
 
 	// Apply startup commands in argument order after server.cfg, as in MVDSV.

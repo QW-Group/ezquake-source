@@ -1189,7 +1189,7 @@ void PR1_LoadProgs (void)
 
 	// add prog crc to the serverinfo
 	snprintf (num, sizeof(num), "%i", CRC_Block ((byte *)progs, filesize));
-	Info_SetValueForStarKey (svs.info, "*progs", num, MAX_SERVERINFO_STRING);
+	Info_SetValueForStarKey (svs.info, "*progs", num, svs.info_size);
 
 	// byte swap the header
 	for (i = 0; i < (int) sizeof(*progs) / 4 ; i++)

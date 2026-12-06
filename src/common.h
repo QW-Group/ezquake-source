@@ -160,7 +160,6 @@ typedef enum
 
 #define	MAX_INFO_KEY 64
 //#define	MAX_INFO_STRING	1024
-#define	MAX_SERVERINFO_STRING 512
 #define	MAX_LOCALINFO_STRING 32768
 // Size of the key and value buffers of Info_ValueForKey and Info_RemoveKey.
 #define	MAX_INFO_VALUE 512

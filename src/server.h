@@ -750,7 +750,8 @@ typedef struct
 	int             heartbeat_sequence;
 	svstats_t       stats;
 
-	char            info[MAX_SERVERINFO_STRING];
+	char            *info;          // the serverinfo, info_size bytes
+	int             info_size;      // sv_serverinfo_bytelimit
 
 #ifdef PROTOCOL_VERSION_FTE
 	unsigned int fteprotocolextensions;

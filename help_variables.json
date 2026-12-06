@@ -20359,6 +20359,13 @@
       "group-id": "43",
       "type": ""
     },
+    "sv_serverinfo_bytelimit": {
+      "default": "8192",
+      "desc": "Size in bytes of the serverinfo, which holds a string of one character less.",
+      "group-id": "43",
+      "remarks": "At least 512, and not less than the serverinfo holds now; a size that cannot be allocated is refused. A key that does not fit is refused when it is set, with a line printed. A client keeps as much of the serverinfo as its own copy holds: this client as much as cl_serverinfo_bytelimit allows, older clients 511 characters.",
+      "type": "integer"
+    },
     "sv_serverinfo_priority": {
       "default": "*z_ext,deathmatch,status,hostname,map,timelimit,fraglimit,maxclients,maxspectators,maxfps,fpd,teamplay,*admin,*gamedir,*version,*",
       "desc": "Order of the serverinfo keys in the fullserverinfo string a client or a recording starts with, which holds at most 511 characters, and in the serverinfo line of a status reply.",

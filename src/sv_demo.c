@@ -1760,7 +1760,7 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 
 	//set start time
 	snprintf(epoch, sizeof(epoch), "%lu", (unsigned long)time(NULL));
-	Info_SetValueForKey (svs.info, "epoch", epoch, MAX_SERVERINFO_STRING);
+	Info_SetValueForKey (svs.info, "epoch", epoch, svs.info_size);
 
 	// send server info string, as much as older clients take and as fits in buf
 	SV_WriteFullServerinfo (&buf, first, sizeof(first), 0);

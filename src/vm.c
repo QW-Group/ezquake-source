@@ -700,7 +700,7 @@ static vmHeader_t *VM_LoadQVM( vm_t *vm, qbool alloc ) {
 
 	crc32sum = CRC_Block( ( byte * ) header, length );
 	sprintf( num, "%i",  crc32sum );
-	Info_SetValueForStarKey( svs.info, "*progs", num, MAX_SERVERINFO_STRING );
+	Info_SetValueForStarKey( svs.info, "*progs", num, svs.info_size );
 
 	// will also swap header
 	errorMsg = VM_ValidateHeader( header, length );
@@ -1223,8 +1223,8 @@ qbool VM_LoadNative( vm_t * vm)
 	}
 	dllEntry( vm->dllSyscall );
 
-	Info_SetValueForStarKey( svs.info, "*qvm", DLEXT, MAX_SERVERINFO_STRING );
-	Info_SetValueForStarKey( svs.info, "*progs", DLEXT, MAX_SERVERINFO_STRING );
+	Info_SetValueForStarKey( svs.info, "*qvm", DLEXT, svs.info_size );
+	Info_SetValueForStarKey( svs.info, "*progs", DLEXT, svs.info_size );
 	vm->type = VMI_NATIVE;
 	Con_Printf( "Game code loaded: %s." DLEXT " (native)\n", vm->name );
 	Con_DPrintf( "Native game code path: %s\n", name );

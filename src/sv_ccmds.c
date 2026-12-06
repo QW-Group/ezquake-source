@@ -1409,7 +1409,7 @@ void SV_ServerinfoChanged (char *key, char *string)
 	if (strcmp(string, Info_ValueForKey (svs.info, key))) {
 		// what a receiver holds unless the key is queued for it, before the setter changes it
 		held = (int)strlen(Info_ValueForKey (svs.info, key));
-		Info_SetValueForKey (svs.info, key, string, MAX_SERVERINFO_STRING);
+		Info_SetValueForKey (svs.info, key, string, svs.info_size);
 		SV_SendServerInfoChange (key, held);
 	}
 }
@@ -1431,7 +1431,7 @@ void SV_Serverinfo_f (void)
 	{
 		Con_Printf ("Server info settings:\n");
 		Info_Print (svs.info);
-		Con_Printf ("[%d/%d]\n", strlen(svs.info), MAX_SERVERINFO_STRING);
+		Con_Printf ("[%d/%d]\n", (int)strlen(svs.info), svs.info_size);
 		return;
 	}
 
@@ -1608,7 +1608,7 @@ void SV_Gamedir (void)
 		return;
 	}
 
-	Info_SetValueForStarKey (svs.info, "*gamedir", dir, MAX_SERVERINFO_STRING);
+	Info_SetValueForStarKey (svs.info, "*gamedir", dir, svs.info_size);
 }
 
 /*
@@ -1712,7 +1712,7 @@ void SV_Gamedir_f (void)
 #endif
 
 	if (FS_SetGamedir(dir, false)) {
-		Info_SetValueForStarKey (svs.info, "*gamedir", dir, MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey (svs.info, "*gamedir", dir, svs.info_size);
 	}
 }
 
@@ -1845,7 +1845,7 @@ void SV_InitOperatorCommands (void)
 	{
 		sv_allow_cheats = true;
 		Cvar_SetValue (&sv_cheats, 1);
-		Info_SetValueForStarKey (svs.info, "*cheats", "ON", MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey (svs.info, "*cheats", "ON", svs.info_size);
 	}
 
 	for (i = MIN_LOG; i < MAX_LOG; ++i)
