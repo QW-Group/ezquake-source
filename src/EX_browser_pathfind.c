@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "quakedef.h"
 #include <limits.h>
+#include <inttypes.h>
 #ifndef _WIN32
 #include <sys/time.h>
 #include <sys/types.h>
@@ -54,6 +55,21 @@ extern cvar_t sb_listcache;
 #define PROXY_PINGLIST_QUERY "\xff\xff\xff\xffpingstatus"
 #define PROXY_REPLY_ENTRY_LEN 8
 #define PROXY_REPLY_BUFFER_SIZE (PROXY_REPLY_ENTRY_LEN*MAX_SERVERS)
+#define PROXY_REPLY_V2 "\xff\xff\xff\xffpingstatusResponse v2\n"
+#define PROXY_REPLY_V2_PREFIX_LEN (sizeof(PROXY_REPLY_V2) - 1)
+#define PROXY_REPLY_V2_FIELDS_LEN 18
+#define PROXY_REPLY_V2_COOKIE "\xff\xff\xff\xff" "p2c"
+#define PROXY_REPLY_V2_RESTART "\xff\xff\xff\xff" "p2r"
+#define PROXY_REPLY_V2_CONTROL_PREFIX_LEN (sizeof(PROXY_REPLY_V2_COOKIE) - 1)
+#define PROXY_REPLY_V2_COOKIE_LEN (PROXY_REPLY_V2_CONTROL_PREFIX_LEN + 4 + 8)
+#define PROXY_REPLY_V2_RESTART_LEN (PROXY_REPLY_V2_COOKIE_LEN + 4 + 8)
+#define PROXY_V2_SERVER_REQUEST_BIT UINT32_C(0x80000000)
+#define PROXY_V2_COOKIE_REFRESH_SECONDS 25 // The proxy accepts a new cookie for at least 30 seconds.
+#define PROXY_REPLY_V2_DATAGRAM 1200
+#define PROXY_REPLY_V2_MAX_PARTS 64
+#define PROXY_REPLY_V2_UNKNOWN_RTT 0xffff
+#define PROXY_QUERY_BUFFER_SIZE 160
+
 // current amount of qw servers ~ 300... but neighbour count means MAX_SERVERS*MAX_NONLEAVES
 #define INVALID_NODE (-1)
 typedef int nodeid_t;
@@ -76,10 +92,32 @@ typedef struct ping_neighbour_t {
 	dist_t dist;
 } ping_neighbour_t;
 
+typedef struct {
+	byte *data;
+	size_t length;
+	unsigned entries;
+} proxy_reply_part_t;
+
+typedef struct {
+	uint32_t request_id;
+	uint64_t cookie;
+	double cookie_received_at;
+	double followup_sent_at;
+	qbool has_cookie;
+	qbool refreshing_cookie;
+	qbool restarted_this_pass;
+	uint64_t snapshot_id;
+	unsigned part_count;
+	unsigned received;
+	proxy_reply_part_t parts[PROXY_REPLY_V2_MAX_PARTS];
+} proxy_reply_t;
+
 typedef struct proxy_query_request_t {
 	socket_t sock;
 	nodeid_t nodeid;
 	qbool done;
+	qbool final_retry_sent;
+	proxy_reply_t reply;
 } proxy_query_request_t;
 
 typedef struct proxy_request_queue_t {
@@ -233,6 +271,237 @@ static void SB_Proxy_ParseReply(const byte *buf, size_t buflen, proxy_ping_repor
 	}
 }
 
+static uint64_t SB_Proxy_ReadBE(const byte *bytes, size_t count)
+{
+	uint64_t value = 0;
+	size_t i;
+
+	for (i = 0; i < count; i++) {
+		value = (value << 8) | bytes[i];
+	}
+	return value;
+}
+
+static qbool SB_Proxy_ParseV2Entries(const byte *buf, size_t length, unsigned entries,
+	proxy_ping_report_callback callback)
+{
+	unsigned i;
+
+	for (i = 0; i < entries; i++) {
+		netadr_t address = {0};
+		size_t ip_len;
+		unsigned rtt;
+
+		if (!length || (buf[0] != 4 && buf[0] != 6)) {
+			return false;
+		}
+		ip_len = buf[0] == 4 ? sizeof(address.ip) : sizeof(address.ip6);
+		if (length < 1 + ip_len + 4) {
+			return false;
+		}
+		address.type = buf[0] == 4 ? NA_IP : NA_IPV6;
+		memcpy(address.type == NA_IP ? address.ip : address.ip6, buf + 1, ip_len);
+		address.port = htons((unsigned short)SB_Proxy_ReadBE(buf + 1 + ip_len, 2));
+		rtt = (unsigned)SB_Proxy_ReadBE(buf + 3 + ip_len, 2);
+		if (!address.port) {
+			return false;
+		}
+		if (callback) {
+			callback(address, rtt == PROXY_REPLY_V2_UNKNOWN_RTT ? -1 : (int)rtt);
+		}
+		buf += 1 + ip_len + 4;
+		length -= 1 + ip_len + 4;
+	}
+	return length == 0;
+}
+
+static qbool SB_Proxy_AddPart(proxy_reply_t *reply, const byte *buf, size_t length)
+{
+	const byte *fields;
+	unsigned index, parts, entries;
+	uint64_t snapshot_id;
+	proxy_reply_part_t *part;
+
+	if (!reply->has_cookie || reply->refreshing_cookie || length < PROXY_REPLY_V2_PREFIX_LEN + PROXY_REPLY_V2_FIELDS_LEN ||
+		length > PROXY_REPLY_V2_DATAGRAM || memcmp(buf, PROXY_REPLY_V2, PROXY_REPLY_V2_PREFIX_LEN)) {
+		return false;
+	}
+
+	fields = buf + PROXY_REPLY_V2_PREFIX_LEN;
+	if (SB_Proxy_ReadBE(fields, 4) != reply->request_id) {
+		return false;
+	}
+	snapshot_id = SB_Proxy_ReadBE(fields + 4, 8);
+	index = (unsigned)SB_Proxy_ReadBE(fields + 12, 2);
+	parts = (unsigned)SB_Proxy_ReadBE(fields + 14, 2);
+	entries = (unsigned)SB_Proxy_ReadBE(fields + 16, 2);
+	if (!index || index > parts || parts > PROXY_REPLY_V2_MAX_PARTS ||
+		(reply->part_count && (snapshot_id != reply->snapshot_id || parts != reply->part_count))) {
+		return false;
+	}
+
+	part = &reply->parts[index - 1];
+	if (part->data) {
+		return false;
+	}
+	buf = fields + PROXY_REPLY_V2_FIELDS_LEN;
+	length -= PROXY_REPLY_V2_PREFIX_LEN + PROXY_REPLY_V2_FIELDS_LEN;
+	if (!SB_Proxy_ParseV2Entries(buf, length, entries, NULL)) {
+		return false;
+	}
+
+	reply->snapshot_id = snapshot_id;
+	reply->part_count = parts;
+	part->entries = entries;
+	part->length = length;
+	part->data = Q_malloc(max(1, length));
+	memcpy(part->data, buf, length);
+	return ++reply->received == reply->part_count;
+}
+
+static void SB_Proxy_ParseV2Reply(const proxy_reply_t *reply, proxy_ping_report_callback callback)
+{
+	unsigned i, entries = 0;
+
+	for (i = 0; i < reply->part_count; i++) {
+		const proxy_reply_part_t *part = &reply->parts[i];
+		SB_Proxy_ParseV2Entries(part->data, part->length, part->entries, callback);
+		entries += part->entries;
+	}
+	Com_DPrintf("Reading %u entries from a v2 proxy reply\n", entries);
+}
+
+static void SB_Proxy_ClearSnapshot(proxy_reply_t *reply)
+{
+	unsigned i;
+
+	for (i = 0; i < reply->part_count; i++) {
+		Q_free(reply->parts[i].data);
+	}
+	reply->snapshot_id = 0;
+	reply->part_count = 0;
+	reply->received = 0;
+}
+
+static void SB_Proxy_PrepareQuery(const proxy_reply_t *reply, char *request)
+{
+	uint64_t missing_parts = 0;
+	unsigned i;
+
+	if (!reply->has_cookie || reply->refreshing_cookie) {
+		snprintf(request, PROXY_QUERY_BUFFER_SIZE, PROXY_PINGLIST_QUERY " v2 %08" PRIx32 "\n",
+			reply->request_id);
+		return;
+	}
+	if (!reply->part_count) {
+		snprintf(request, PROXY_QUERY_BUFFER_SIZE, PROXY_PINGLIST_QUERY " v2 fetch %08" PRIx32
+			" %016" PRIx64 "\n", reply->request_id, reply->cookie);
+		return;
+	}
+
+	for (i = 0; i < reply->part_count; i++) {
+		if (!reply->parts[i].data) {
+			missing_parts |= UINT64_C(1) << i;
+		}
+	}
+	snprintf(request, PROXY_QUERY_BUFFER_SIZE, PROXY_PINGLIST_QUERY " v2 retry %08" PRIx32
+		" %016" PRIx64 " %016" PRIx64 " %016" PRIx64 "\n",
+		reply->request_id, reply->snapshot_id, missing_parts, reply->cookie);
+}
+
+static uint32_t SB_Proxy_NextRequestID(void)
+{
+	static SDL_atomic_t request_id;
+
+	// Reserve the high bit for IDs issued by the proxy during a restart.
+	return ((uint32_t)SDL_AtomicAdd(&request_id, 1) + 1) & ~PROXY_V2_SERVER_REQUEST_BIT;
+}
+
+static qbool SB_Proxy_HandleControl(proxy_reply_t *reply, socket_t sock, const byte *buf, size_t length,
+	qbool defer_followup)
+{
+	const byte *fields = buf + PROXY_REPLY_V2_CONTROL_PREFIX_LEN;
+	const qbool restart = length == PROXY_REPLY_V2_RESTART_LEN &&
+		!memcmp(buf, PROXY_REPLY_V2_RESTART, PROXY_REPLY_V2_CONTROL_PREFIX_LEN);
+	char request[PROXY_QUERY_BUFFER_SIZE];
+	uint64_t cookie;
+
+	if ((!restart && (length != PROXY_REPLY_V2_COOKIE_LEN ||
+			memcmp(buf, PROXY_REPLY_V2_COOKIE, PROXY_REPLY_V2_CONTROL_PREFIX_LEN))) ||
+		SB_Proxy_ReadBE(fields, 4) != reply->request_id) {
+		return false;
+	}
+	cookie = SB_Proxy_ReadBE(fields + 4, 8);
+	if (restart) {
+		const uint32_t new_id = (uint32_t)SB_Proxy_ReadBE(fields + 12, 4);
+
+		if (!reply->has_cookie || reply->refreshing_cookie || reply->restarted_this_pass ||
+			cookie != reply->cookie || new_id == reply->request_id) {
+			return true;
+		}
+		// A new request ID keeps delayed parts from the old snapshot out of the new one.
+		SB_Proxy_ClearSnapshot(reply);
+		reply->request_id = new_id;
+		cookie = SB_Proxy_ReadBE(fields + 16, 8);
+		reply->restarted_this_pass = true;
+	}
+	else if (reply->has_cookie && !reply->refreshing_cookie) {
+		return true;
+	}
+
+	reply->cookie = cookie;
+	reply->cookie_received_at = Sys_DoubleTime();
+	reply->has_cookie = true;
+	reply->refreshing_cookie = false;
+	if (defer_followup) {
+		// The due request will use the new cookie.
+		return true;
+	}
+
+	// Continue the exchange within the current pass.
+	SB_Proxy_PrepareQuery(reply, request);
+	if (send(sock, request, (int)strlen(request), 0) == SOCKET_ERROR) {
+		Com_DPrintf("Proxy follow-up send failed: %d\n", qerrno);
+	}
+	else {
+		reply->followup_sent_at = Sys_DoubleTime();
+	}
+	return true;
+}
+
+static void SB_Proxy_PreparePass(proxy_reply_t *reply)
+{
+	reply->restarted_this_pass = false;
+	reply->followup_sent_at = 0;
+	if (reply->has_cookie && !reply->refreshing_cookie &&
+		Sys_DoubleTime() - reply->cookie_received_at >= PROXY_V2_COOKIE_REFRESH_SECONDS) {
+		// A delayed challenge response from the previous request cannot refresh the cookie.
+		reply->request_id = SB_Proxy_NextRequestID();
+		reply->refreshing_cookie = true;
+	}
+}
+
+static double SB_Proxy_FinalReceiveDeadline(double deadline, double receive_timeout, double followup_sent_at)
+{
+	// Give follow-up requests time to complete within two extra receive windows.
+	return min(max(deadline, followup_sent_at + receive_timeout), deadline + 2 * receive_timeout);
+}
+
+static qbool SB_Proxy_RetryMissingParts(const proxy_reply_t *reply, socket_t sock)
+{
+	char request[PROXY_QUERY_BUFFER_SIZE];
+
+	if (!reply->has_cookie || reply->refreshing_cookie || !reply->received || reply->received == reply->part_count) {
+		return false;
+	}
+	SB_Proxy_PrepareQuery(reply, request);
+	if (send(sock, request, (int)strlen(request), 0) == SOCKET_ERROR) {
+		Com_DPrintf("Proxy final retry send failed: %d\n", qerrno);
+		return false;
+	}
+	return true;
+}
+
 static socket_t SB_Proxy_OpenSocket(const netadr_t *address)
 {
 	struct sockaddr_storage peer;
@@ -250,13 +519,15 @@ static socket_t SB_Proxy_OpenSocket(const netadr_t *address)
 	return sock;
 }
 
-static qbool SB_Proxy_IsLegacyReply(const byte *buf, size_t length)
+static qbool SB_Proxy_IsLegacyReply(const proxy_reply_t *reply, const byte *buf, size_t length)
 {
-	return length >= 5 && !memcmp(buf, "\xff\xff\xff\xffn", 5);
+	return !reply->part_count && length >= 5 &&
+		!memcmp(buf, "\xff\xff\xff\xffn", 5);
 }
 
 void SB_Proxy_QueryForPingList(const netadr_t *address, proxy_ping_report_callback callback)
 {
+	proxy_reply_t reply = {.request_id = SB_Proxy_NextRequestID()};
 	socket_t sock = SB_Proxy_OpenSocket(address);
 	const int passes = sb_proxretries.integer;
 	const double receive_timeout = max(0, sb_proxtimeout.integer) / 1000.0;
@@ -267,37 +538,80 @@ void SB_Proxy_QueryForPingList(const netadr_t *address, proxy_ping_report_callba
 	}
 
 	for (i = 0; i < passes; i++) {
+		char request[PROXY_QUERY_BUFFER_SIZE];
 		const double deadline = Sys_DoubleTime() + receive_timeout;
+		const qbool last_pass = i + 1 == passes;
+		double retry_deadline = 0;
 
-		if (send(sock, PROXY_PINGLIST_QUERY, sizeof(PROXY_PINGLIST_QUERY) - 1, 0) == SOCKET_ERROR) {
-			continue;
+		SB_Proxy_PreparePass(&reply);
+		SB_Proxy_PrepareQuery(&reply, request);
+		if (send(sock, request, (int)strlen(request), 0) == SOCKET_ERROR) {
+			const int error = qerrno;
+#ifdef _WIN32
+			const qbool temporary = error == WSAEWOULDBLOCK || error == WSAEINTR || error == WSAENOBUFS;
+#else
+			const qbool temporary = error == EAGAIN || error == EWOULDBLOCK || error == EINTR || error == ENOBUFS;
+#endif
+			Com_DPrintf("Proxy query send failed: %d\n", error);
+			// Pending parts can still arrive after a temporary send failure.
+			if (!last_pass || !reply.received || reply.refreshing_cookie || !temporary) {
+				continue;
+			}
 		}
 		for (;;) {
 			byte buf[PROXY_REPLY_BUFFER_SIZE];
-			double remaining = deadline - Sys_DoubleTime();
+			double receive_deadline = deadline, remaining;
 			struct timeval timeout;
 			fd_set fd;
-			int received;
+			int ready = 0, received;
 
-			if (remaining <= 0) {
+			if (retry_deadline) {
+				receive_deadline = retry_deadline;
+			}
+			else if (last_pass) {
+				receive_deadline = SB_Proxy_FinalReceiveDeadline(deadline, receive_timeout, reply.followup_sent_at);
+			}
+			remaining = receive_deadline - Sys_DoubleTime();
+			if (remaining > 0) {
+				timeout.tv_sec = (long)remaining;
+				timeout.tv_usec = (long)((remaining - timeout.tv_sec) * 1000000.0);
+				FD_ZERO(&fd);
+				FD_SET(sock, &fd);
+				ready = select((int)sock + 1, &fd, NULL, NULL, &timeout);
+			}
+			if (ready < 0) {
 				break;
 			}
-			timeout.tv_sec = (long)remaining;
-			timeout.tv_usec = (long)((remaining - timeout.tv_sec) * 1000000.0);
-			FD_ZERO(&fd);
-			FD_SET(sock, &fd);
-			if (select((int)sock + 1, &fd, NULL, NULL, &timeout) <= 0) {
-				break;
+			if (!ready) {
+				if (!last_pass || retry_deadline || !receive_timeout || !SB_Proxy_RetryMissingParts(&reply, sock)) {
+					break;
+				}
+				retry_deadline = Sys_DoubleTime() + receive_timeout;
+				continue;
 			}
 			received = recv(sock, (char *)buf, sizeof(buf), 0);
-			if (received >= 0 && SB_Proxy_IsLegacyReply(buf, received)) {
+			if (received < 0) {
+				continue;
+			}
+			if (retry_deadline && Sys_DoubleTime() >= retry_deadline) {
+				break;
+			}
+			if (SB_Proxy_HandleControl(&reply, sock, buf, received, false)) {
+				continue;
+			}
+			if (SB_Proxy_IsLegacyReply(&reply, buf, received)) {
 				SB_Proxy_ParseReply(buf + 5, received - 5, callback);
+				goto done;
+			}
+			if (SB_Proxy_AddPart(&reply, buf, received)) {
+				SB_Proxy_ParseV2Reply(&reply, callback);
 				goto done;
 			}
 		}
 	}
 
 done:
+	SB_Proxy_ClearSnapshot(&reply);
 	closesocket(sock);
 }
 
@@ -354,20 +668,60 @@ void SB_Proxylist_Serialize_End(FILE *f)
 	fwrite(&invalid, sizeof(invalid), 1, f);
 }
 
-static qbool SB_PingTree_QueryPass(proxy_request_queue *queue, FILE *f)
+// Cache IPv4 routes in the legacy record layout. IPv6 routes are learned during a live scan.
+static void SB_Proxylist_SerializeV2Reply(FILE *f, netadr_t proxy, const proxy_reply_t *reply)
+{
+	byte legacy[PROXY_REPLY_BUFFER_SIZE];
+	size_t written = 0;
+	unsigned i;
+
+	if (!f || proxy.type != NA_IP) {
+		return;
+	}
+
+	for (i = 0; i < reply->part_count && written + PROXY_REPLY_ENTRY_LEN <= sizeof(legacy); i++) {
+		const proxy_reply_part_t *part = &reply->parts[i];
+		const byte *record = part->data;
+		unsigned entry;
+
+		for (entry = 0; entry < part->entries && written + PROXY_REPLY_ENTRY_LEN <= sizeof(legacy); entry++) {
+			if (record[0] == 4) {
+				byte *out = legacy + written;
+				memcpy(out, record + 1, 4);
+				out[4] = record[6];
+				out[5] = record[5];
+				out[6] = record[8];
+				out[7] = record[7];
+				written += PROXY_REPLY_ENTRY_LEN;
+				record += 9;
+			}
+			else {
+				record += 21;
+			}
+		}
+	}
+
+	if (written) {
+		SB_Proxylist_Serialize_Reply(f, proxy, legacy, written);
+	}
+}
+
+static qbool SB_PingTree_QueryPass(proxy_request_queue *queue, FILE *f, qbool last_pass)
 {
 	const double send_interval = 1.0 / max(1.0, sb_proxinfopersec.value);
 	const double receive_timeout = max(0, sb_proxtimeout.integer) / 1000.0;
 	size_t next = 0, i;
+	double retry_deadline = 0;
 
 	for (;;) {
 		qbool all_received = true;
 		qbool send_due;
 		const double next_send_at = queue->last_send_time + send_interval;
+		double latest_followup = 0;
 		double deadline, remaining;
 		struct timeval timeout;
 		fd_set recvset;
-		int maxsock = 0, ready;
+		int maxsock = 0, ready = 0;
 
 		// A reply can complete a proxy before its next scheduled request.
 		while (next < queue->items && queue->data[next].done) {
@@ -377,11 +731,14 @@ static qbool SB_PingTree_QueryPass(proxy_request_queue *queue, FILE *f)
 		FD_ZERO(&recvset);
 		for (i = 0; i < queue->items; i++) {
 			proxy_query_request_t *item = &queue->data[i];
-			if (!item->done) {
+			if (!item->done && (!retry_deadline || item->final_retry_sent)) {
 				FD_SET(item->sock, &recvset);
 #ifndef _WIN32
 				maxsock = max(maxsock, item->sock);
 #endif
+				if (last_pass) {
+					latest_followup = max(latest_followup, item->reply.followup_sent_at);
+				}
 				all_received = false;
 			}
 		}
@@ -390,21 +747,24 @@ static qbool SB_PingTree_QueryPass(proxy_request_queue *queue, FILE *f)
 		}
 
 		deadline = next < queue->items ? next_send_at : queue->last_send_time + receive_timeout;
+		if (retry_deadline) {
+			deadline = retry_deadline;
+		}
+		else if (last_pass && next == queue->items) {
+			deadline = SB_Proxy_FinalReceiveDeadline(deadline, receive_timeout, latest_followup);
+		}
 		remaining = deadline - Sys_DoubleTime();
 		send_due = next < queue->items && (!queue->last_send_time || remaining <= 0);
 		if (send_due) {
 			// Read one batch of ready replies before forming the scheduled request.
 			remaining = 0;
 		}
-		else if (remaining <= 0) {
-			if (receive_timeout > 0) {
-				return false;
-			}
-			remaining = 0;
+		if (send_due || remaining > 0 || !receive_timeout) {
+			remaining = max(0, remaining);
+			timeout.tv_sec = (long)remaining;
+			timeout.tv_usec = (long)((remaining - timeout.tv_sec) * 1000000.0);
+			ready = select(maxsock + 1, &recvset, NULL, NULL, &timeout);
 		}
-		timeout.tv_sec = (long)remaining;
-		timeout.tv_usec = (long)((remaining - timeout.tv_sec) * 1000000.0);
-		ready = select(maxsock + 1, &recvset, NULL, NULL, &timeout);
 		if (ready < 0) {
 #ifndef _WIN32
 			if (errno == EINTR) {
@@ -414,7 +774,24 @@ static qbool SB_PingTree_QueryPass(proxy_request_queue *queue, FILE *f)
 			return false;
 		}
 		if (!ready && !send_due) {
-			if (next == queue->items) {
+			double cutoff;
+
+			if (next < queue->items) {
+				continue;
+			}
+			if (!last_pass || retry_deadline || !receive_timeout) {
+				return false;
+			}
+			// The extra window is only for proxies with parts still missing.
+			cutoff = Sys_DoubleTime() + receive_timeout;
+			for (i = 0; i < queue->items && Sys_DoubleTime() < cutoff; i++) {
+				proxy_query_request_t *item = &queue->data[i];
+				if (!item->done && SB_Proxy_RetryMissingParts(&item->reply, item->sock)) {
+					item->final_retry_sent = true;
+					retry_deadline = cutoff;
+				}
+			}
+			if (!retry_deadline) {
 				return false;
 			}
 			continue;
@@ -425,20 +802,39 @@ static qbool SB_PingTree_QueryPass(proxy_request_queue *queue, FILE *f)
 			ping_node_t *node = &ping_nodes[item->nodeid];
 			byte buf[PROXY_REPLY_BUFFER_SIZE];
 			int received;
+			qbool legacy;
 
 			if (item->done || !FD_ISSET(item->sock, &recvset)) {
 				continue;
 			}
 			received = recv(item->sock, (char *)buf, sizeof(buf), 0);
-			if (received < 0 || !SB_Proxy_IsLegacyReply(buf, received)) {
+			if (received < 0) {
 				continue;
 			}
 
-			ping_nodes[item->nodeid].nlist_start = ping_neighbours_count;
-			if (f && node->address.type == NA_IP && received > 5) {
-				SB_Proxylist_Serialize_Reply(f, node->address, buf + 5, received - 5);
+			if (retry_deadline && Sys_DoubleTime() >= retry_deadline) {
+				return false;
 			}
-			SB_Proxy_ParseReply(buf + 5, received - 5, SB_PingTree_AddProxyPing);
+			if (SB_Proxy_HandleControl(&item->reply, item->sock, buf, received, send_due && i == next)) {
+				continue;
+			}
+			legacy = SB_Proxy_IsLegacyReply(&item->reply, buf, received);
+			if (!legacy && !SB_Proxy_AddPart(&item->reply, buf, received)) {
+				continue;
+			}
+
+			// Publish only a complete reply. Save the index because parsing can grow the graph.
+			ping_nodes[item->nodeid].nlist_start = ping_neighbours_count;
+			if (legacy) {
+				if (f && node->address.type == NA_IP && received > 5) {
+					SB_Proxylist_Serialize_Reply(f, node->address, buf + 5, received - 5);
+				}
+				SB_Proxy_ParseReply(buf + 5, received - 5, SB_PingTree_AddProxyPing);
+			}
+			else {
+				SB_Proxylist_SerializeV2Reply(f, node->address, &item->reply);
+				SB_Proxy_ParseV2Reply(&item->reply, SB_PingTree_AddProxyPing);
+			}
 			ping_nodes[item->nodeid].nlist_end = ping_neighbours_count;
 			item->done = true;
 			while (next < queue->items && queue->data[next].done) {
@@ -448,8 +844,10 @@ static qbool SB_PingTree_QueryPass(proxy_request_queue *queue, FILE *f)
 
 		if (send_due && next < queue->items) {
 			proxy_query_request_t *item = &queue->data[next++];
+			char request[PROXY_QUERY_BUFFER_SIZE];
 
-			if (send(item->sock, PROXY_PINGLIST_QUERY, sizeof(PROXY_PINGLIST_QUERY) - 1, 0) == SOCKET_ERROR) {
+			SB_Proxy_PrepareQuery(&item->reply, request);
+			if (send(item->sock, request, (int)strlen(request), 0) == SOCKET_ERROR) {
 				Com_DPrintf("Proxy query send failed: %d\n", qerrno);
 			}
 			queue->last_send_time = Sys_DoubleTime();
@@ -462,7 +860,7 @@ static void SB_PingTree_ScanProxies(void)
 	proxy_request_queue queue = {0};
 	const int passes = sb_proxretries.integer;
 	int i;
-	size_t capacity = 0;
+	size_t capacity = 0, index;
 	FILE *f = NULL;
 #ifdef _WIN32
 	timerresolution_session_t timersession = {0, 0};
@@ -494,6 +892,7 @@ static void SB_PingTree_ScanProxies(void)
 			proxy_query_request_t *item = &queue.data[queue.items++];
 			item->sock = sock;
 			item->nodeid = i;
+			item->reply.request_id = SB_Proxy_NextRequestID();
 		}
 	}
 	if (!queue.items) {
@@ -513,7 +912,13 @@ static void SB_PingTree_ScanProxies(void)
 	Sys_TimerResolution_InitSession(&timersession);
 	Sys_TimerResolution_RequestMinimum(&timersession);
 	for (i = 0; i < passes; i++) {
-		if (SB_PingTree_QueryPass(&queue, f)) {
+		for (index = 0; index < queue.items; index++) {
+			proxy_query_request_t *item = &queue.data[index];
+			if (!item->done) {
+				SB_Proxy_PreparePass(&item->reply);
+			}
+		}
+		if (SB_PingTree_QueryPass(&queue, f, i + 1 == passes)) {
 			break;
 		}
 	}
@@ -523,8 +928,9 @@ static void SB_PingTree_ScanProxies(void)
 		SB_Proxylist_Serialize_End(f);
 		fclose(f);
 	}
-	for (i = 0; i < queue.items; i++) {
-		closesocket(queue.data[i].sock);
+	for (index = 0; index < queue.items; index++) {
+		SB_Proxy_ClearSnapshot(&queue.data[index].reply);
+		closesocket(queue.data[index].sock);
 	}
 	Q_free(queue.data);
 }

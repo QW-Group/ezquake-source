@@ -3183,7 +3183,12 @@ void SB_Serverlist_Unserialize_f(void)
 
 static void SB_ProxyDumpPing(netadr_t address, int rtt)
 {
-	Com_Printf("%s   %d\n", NET_AdrToString(address), rtt);
+	if (rtt >= 0) {
+		Com_Printf("%s   %d\n", NET_AdrToString(address), rtt);
+	}
+	else {
+		Com_Printf("%s   pending\n", NET_AdrToString(address));
+	}
 }
 
 void SB_ProxyGetPings_f(void)
