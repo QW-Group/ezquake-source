@@ -106,6 +106,7 @@ char *ValueForKey(server_data *s, char *k)
 
 void SetPing(server_data *s, int ping)
 {
+	SB_ServerList_Lock();
     if (ping < 0)
         strlcpy (s->display.ping, "n/a", sizeof (s->display.ping));
     else
@@ -114,6 +115,7 @@ void SetPing(server_data *s, int ping)
     s->ping = ping;
 	
 	SB_Server_SetBestPing(s, -1);
+	SB_ServerList_Unlock();
 }
 
 void SB_Server_SetBestPing(server_data *s, int bestping)
@@ -287,7 +289,9 @@ void Parse_Serverinfo(server_data *s, char *info)
     }
 
     // fill-in display
+	SB_ServerList_Lock();
 	s->qwfwd = SB_IsServerQWfwd(s);
+	SB_ServerList_Unlock();
 
     tmp = ValueForKey(s, "hostname");
     if (tmp != NULL)
@@ -604,7 +608,7 @@ int GetServerPingsAndInfosProc(void * lpParameter)
     rebuild_all_players = 1;
     ping_phase = 0;
 
-	sb_queuedtriggers |= SB_TRIGGER_REFRESHDONE;
+	SB_QueueTrigger(SB_TRIGGER_REFRESHDONE);
 
 	if (sb_listcache.integer) {
 		SB_Serverlist_Serialize_f();
@@ -619,16 +623,21 @@ int GetServerPingsAndInfosProc(void * lpParameter)
     return 0;
 }
 
+qbool SB_ServerInfo_IsRefreshing(void)
+{
+	return SDL_AtomicGet(&serverinfo_lock);
+}
+
 void GetServerPingsAndInfos(int full)
 {
-	if (SDL_AtomicGet(&serverinfo_lock) || SB_PingTree_IsBuilding()) {
+	if (SB_ServerInfo_IsRefreshing() || SB_PingTree_IsBuilding()) {
 		Com_Printf("Server list refresh is still pending\n");
 		return;
 	}
 
 	SDL_AtomicSet(&serverinfo_lock, 1);
 
-	if (rebuild_servers_list)
+	if (SDL_AtomicGet(&rebuild_servers_list))
 		Rebuild_Servers_List();
 
 	if (rebuild_all_players  &&  show_serverinfo == NULL)

@@ -52,10 +52,19 @@ extern cvar_t sb_listcache;
 #define MAX_NONLEAVES 40
 
 #define PROXY_PINGLIST_QUERY "\xff\xff\xff\xffpingstatus"
-#define PROXY_PINGLIST_QUERY_LEN (sizeof(PROXY_PINGLIST_QUERY)-1)
+#define PROXY_TCP_QUERY "pingstatus v=2\n"
+#define PROXY_TCP_HEADER_LEN 11
+#define PROXY_TCP_MAX_PAYLOAD (128 * 1024)
+#define PROXY_TCP_CONNECT_TIMEOUT 1.5
+#define PROXY_TCP_HEADER_TIMEOUT 3.5
+#define PROXY_TCP_IDLE_TIMEOUT 2.0
+#define PROXY_TCP_TOTAL_TIMEOUT 6.0
+#define PROXY_TCP_MAX_ACTIVE 32
+#define PROXY_MAX_SOCKETS min(64, FD_SETSIZE)
+#define PROXY_REPLY_V2_UNKNOWN_RTT 0xffff
+#define PROXY_LEGACY_HEADER_LEN 5
 #define PROXY_REPLY_ENTRY_LEN 8
 #define PROXY_REPLY_BUFFER_SIZE (PROXY_REPLY_ENTRY_LEN*MAX_SERVERS)
-
 // current amount of qw servers ~ 300... but neighbour count means MAX_SERVERS*MAX_NONLEAVES
 #define INVALID_NODE (-1)
 typedef int nodeid_t;
@@ -78,18 +87,51 @@ typedef struct ping_neighbour_t {
 	dist_t dist;
 } ping_neighbour_t;
 
-typedef struct proxy_query_request_t {
-	socket_t sock;
+typedef enum {
+	PROXY_TCP_PENDING,
+	PROXY_TCP_CONNECTING,
+	PROXY_TCP_SENDING,
+	PROXY_TCP_READING,
+	PROXY_UDP_FALLBACK,
+	PROXY_QUERY_DONE,
+} proxy_query_state_t;
+
+typedef struct {
+	double send_interval;
+	double receive_timeout;
+	int udp_passes;
+} proxy_query_settings_t;
+
+typedef struct {
+	byte *data;
+	size_t length;
+	unsigned entries;
+} proxy_query_reply_t;
+
+typedef struct {
+	netadr_t address;
 	nodeid_t nodeid;
-	qbool done;
+	socket_t sock;
+	proxy_query_state_t state;
+	double deadline;
+	double tcp_started;
+	int udp_attempts;
+	size_t sent;
+	byte header[PROXY_TCP_HEADER_LEN];
+	size_t header_received;
+	byte *payload;
+	size_t payload_length;
+	size_t payload_received;
+	unsigned entries;
+	proxy_query_reply_t *reply;
 } proxy_query_request_t;
 
-typedef struct proxy_request_queue_t {
-	proxy_query_request_t *data;
-	size_t items;
-	qbool sending_done; // sending thread ended
-	qbool allrecved;	// all proxies have been successfully scanned
-} proxy_request_queue;
+typedef struct {
+	char *address;
+	proxy_query_settings_t settings;
+	proxy_query_reply_t reply;
+	qbool resolved;
+} proxy_list_query_t;
 
 static ping_node_t *ping_nodes;
 static int ping_nodes_capacity;
@@ -103,10 +145,25 @@ static nodeid_t startnode_id = 0;
 
 static SDL_atomic_t building_pingtree;
 static SDL_atomic_t pingtree_built;
+static SDL_atomic_t pingtree_stopping;
 // The refresh worker requests a build. Only the main thread starts it.
 static SDL_atomic_t pingtree_build_requested;
 static SDL_mutex *pingtree_read_lock;
 static SDL_Thread *pingtree_thread;
+static SDL_Thread *proxy_list_thread;
+static SDL_atomic_t proxy_list_done;
+static proxy_list_query_t proxy_list_query;
+
+static void SB_JoinThread(SDL_Thread **thread)
+{
+	if (*thread) {
+		// A fatal error can enter shutdown from the worker itself.
+		if (SDL_GetThreadID(*thread) != SDL_ThreadID()) {
+			SDL_WaitThread(*thread, NULL);
+		}
+		*thread = NULL;
+	}
+}
 
 // Readers hold the mutex only while inspecting a completed graph. The builder
 // sets its flag before modifying any nodes, and never holds the mutex on I/O.
@@ -127,7 +184,7 @@ static qbool SB_PingTree_Begin(void)
 static qbool SB_PingTree_BeginRead(void)
 {
 	SDL_LockMutex(pingtree_read_lock);
-	if (SDL_AtomicGet(&building_pingtree)) {
+	if (SDL_AtomicGet(&building_pingtree) || !SDL_AtomicGet(&pingtree_built)) {
 		SDL_UnlockMutex(pingtree_read_lock);
 		return false;
 	}
@@ -189,22 +246,12 @@ static void SB_PingTree_Clear(void)
 	startnode_id = SB_PingTree_AddNode(local, false);
 }
 
-static qbool SB_PingTree_IsServerDead(const server_data *data)
+static void SB_PingTree_AddServer(netadr_t address, int ping, qbool proxy, const char *ignored_proxies)
 {
-	return data->ping < 0;
-}
-
-static qbool SB_PingTree_IsProxyFiltered(const server_data *data, const char *ignored_proxies)
-{
-	return data->qwfwd && strstr(ignored_proxies, NET_AdrToString(data->address)) != NULL;
-}
-
-static void SB_PingTree_AddServer(const server_data *data, const char *ignored_proxies)
-{
-	if ((data->address.type == NA_IP || data->address.type == NA_IPV6) &&
-		!SB_PingTree_IsServerDead(data) && !SB_PingTree_IsProxyFiltered(data, ignored_proxies)) {
-		nodeid_t id = SB_PingTree_AddNode(data->address, data->qwfwd && data->address.type == NA_IP);
-		SB_PingTree_AddNeighbour(id, data->ping);
+	if ((address.type == NA_IP || address.type == NA_IPV6) && ping >= 0 &&
+		(!proxy || !strstr(ignored_proxies, NET_AdrToString(address)))) {
+		nodeid_t id = SB_PingTree_AddNode(address, proxy);
+		SB_PingTree_AddNeighbour(id, ping);
 	}
 }
 
@@ -236,348 +283,708 @@ static void SB_Proxy_ParseReply(const byte *buf, size_t buflen, proxy_ping_repor
 	}
 }
 
-void SB_Proxy_QueryForPingList(const netadr_t *address, proxy_ping_report_callback callback)
+static uint32_t SB_Proxy_ReadBE(const byte *bytes, size_t count)
 {
-	byte buf[PROXY_REPLY_BUFFER_SIZE];
-	char packet[] = PROXY_PINGLIST_QUERY;
-	char adrstr[32];
-	struct sockaddr_in addr_to, addr_from;
-	struct timeval timeout;
-	fd_set fd;
-	socket_t sock;
-	int i, ret;
-	socklen_t inaddrlen;
+	uint32_t value = 0;
+	size_t i;
 
-	if (address->type != NA_IP) {
-		return;
+	for (i = 0; i < count; i++) {
+		value = (value << 8) | bytes[i];
 	}
-
-	snprintf(&adrstr[0], sizeof(adrstr), "%d.%d.%d.%d", (int) address->ip[0], (int) address->ip[1], (int) address->ip[2], (int) address->ip[3]);
-
-	addr_to.sin_addr.s_addr = inet_addr((const char *)adrstr);
-	if (addr_to.sin_addr.s_addr == INADDR_NONE) {
-		return;
-	}
-	addr_to.sin_family = AF_INET;
-	addr_to.sin_port = address->port;
-
-	sock = UDP_OpenSocket(PORT_ANY);
-	for (i = 0; i < sb_proxretries.integer; i++) {
-		ret = sendto(sock, packet, strlen(packet), 0, (struct sockaddr *)&addr_to, sizeof(struct sockaddr));
-		if (ret == -1) // failure, try again
-			continue;
-
-_select:
-		FD_ZERO(&fd);
-		FD_SET(sock, &fd);
-		timeout.tv_sec = 0;
-		timeout.tv_usec = sb_proxtimeout.integer * 1000;
-		ret = select(sock+1, &fd, NULL, NULL, &timeout);
-		if (ret <= 0) { // timed out or error
-			Com_DPrintf("select() gave errno = %d : %s\n", errno, strerror(errno));
-			continue;
-		}
-
-		inaddrlen = sizeof(struct sockaddr_in);
-		ret = recvfrom(sock, (char *) buf, sizeof(buf), 0, (struct sockaddr *)&addr_from, &inaddrlen);
-
-		if (ret == -1) // failure, try again
-			continue;
-		if (addr_from.sin_addr.s_addr != addr_to.sin_addr.s_addr) // martian, discard and see if a valid response came in after it
-			goto _select;
-		if (strncmp("\xff\xff\xff\xffn", (char *) buf, 5) == 0)
-			SB_Proxy_ParseReply(buf+5, ret-5, callback);
-
-		break;
-	}
-	closesocket(sock);
+	return value;
 }
 
-static void SB_PingTree_AddNodes(const char *ignored_proxies)
+static qbool SB_Proxy_ParseV2Entries(const byte *buf, size_t length, unsigned entries,
+	proxy_ping_report_callback callback)
+{
+	unsigned i;
+
+	for (i = 0; i < entries; i++) {
+		netadr_t address = {0};
+		size_t ip_len;
+		unsigned rtt;
+
+		if (!length || (buf[0] != 4 && buf[0] != 6)) {
+			return false;
+		}
+		ip_len = buf[0] == 4 ? sizeof(address.ip) : sizeof(address.ip6);
+		if (length < 1 + ip_len + 4) {
+			return false;
+		}
+		address.type = buf[0] == 4 ? NA_IP : NA_IPV6;
+		memcpy(address.type == NA_IP ? address.ip : address.ip6, buf + 1, ip_len);
+		address.port = htons((unsigned short)SB_Proxy_ReadBE(buf + 1 + ip_len, 2));
+		rtt = (unsigned)SB_Proxy_ReadBE(buf + 3 + ip_len, 2);
+		if (!address.port) {
+			return false;
+		}
+		if (callback) {
+			callback(address, rtt == PROXY_REPLY_V2_UNKNOWN_RTT ? -1 : (int)rtt);
+		}
+		buf += 1 + ip_len + 4;
+		length -= 1 + ip_len + 4;
+	}
+	return length == 0;
+}
+
+static socket_t SB_Proxy_OpenUDPSocket(const netadr_t *address, qbool quiet)
+{
+	struct sockaddr_storage peer;
+	socklen_t length = NetadrToSockadr(address, &peer);
+	socket_t sock;
+
+	if (!length) {
+		return INVALID_SOCKET;
+	}
+	sock = UDP_OpenSocketForFamilyEx(peer.ss_family, PORT_ANY, quiet);
+	if (sock == INVALID_SOCKET) {
+		return INVALID_SOCKET;
+	}
+#ifndef _WIN32
+	if (sock >= FD_SETSIZE) {
+		closesocket(sock);
+		return INVALID_SOCKET;
+	}
+#endif
+	if (connect(sock, (struct sockaddr *)&peer, length) == SOCKET_ERROR) {
+		closesocket(sock);
+		return INVALID_SOCKET;
+	}
+	return sock;
+}
+
+typedef struct {
+	server_data *servers[MAX_SERVERS];
+	int count;
+	unsigned int generation;
+} pingtree_server_list_t;
+
+static void SB_PingTree_AddNodes(const pingtree_server_list_t *list, const char *ignored_proxies)
 {
 	int i;
-	
+
 	// add our neighbours - servers we directly ping
-	SB_ServerList_Lock();
 	ping_nodes[startnode_id].nlist_start = ping_neighbours_count;
-	for (i = 0; i < serversn; i++) {
-		SB_PingTree_AddServer(servers[i], ignored_proxies);
+	for (i = 0; i < list->count; i++) {
+		const server_data *server = list->servers[i];
+		SB_PingTree_AddServer(server->address, server->ping, server->qwfwd, ignored_proxies);
 	}
 	ping_nodes[startnode_id].nlist_end = ping_neighbours_count;
-	SB_ServerList_Unlock();
-}
-
-static netadr_t SB_NodeNetadr_Get(nodeid_t id)
-{
-	return ping_nodes[id].address;
-}
-
-int SB_PingTree_SendQueryThread(void *thread_arg)
-{
-	proxy_request_queue *queue = (proxy_request_queue *) thread_arg;
-	int i, ret;
-	double interval_ms;
-#ifdef _WIN32
-	timerresolution_session_t timersession = {0, 0};
-#endif
-
-	// Null check for queue
-	if (!queue) {
-		Com_DPrintf("SB_PingTree_SendQueryThread: queue is NULL\n");
-		return -1;
-	}
-
-	// Null check for queue data
-	if (!queue->data) {
-		Com_DPrintf("SB_PingTree_SendQueryThread: queue->data is NULL\n");
-		return -1;
-	}
-
-	interval_ms = (1.0 / sb_proxinfopersec.value) * 1000.0;
-
-	Sys_TimerResolution_InitSession(&timersession);
-	Sys_TimerResolution_RequestMinimum(&timersession);
-
-	for (i = 0; i < queue->items; i++) {
-		if (!queue->data[i].done) {
-			struct sockaddr_storage addr_to;
-			netadr_t netadr;
-
-			// Validate nodeid
-			if (queue->data[i].nodeid < 0 || queue->data[i].nodeid >= ping_nodes_count) {
-				Com_DPrintf("SB_PingTree_SendQueryThread: invalid nodeid %d\n", queue->data[i].nodeid);
-				continue;
-			}
-
-			netadr = SB_NodeNetadr_Get(queue->data[i].nodeid);
-
-			NetadrToSockadr(&netadr, &addr_to);
-			ret = sendto(queue->data[i].sock,
-				PROXY_PINGLIST_QUERY, PROXY_PINGLIST_QUERY_LEN, 0,
-				(struct sockaddr *) &addr_to, sizeof (struct sockaddr));
-			if (ret < 0) {
-				Com_DPrintf("SB_PingTree_SendQueryThread sendto returned %d\n", ret);
-			}
-			Sys_MSleep(interval_ms);
-		}
-
-		if (queue->allrecved) break;
-	}
-
-	Sys_TimerResolution_Clear(&timersession);
-
-	queue->sending_done = true;
-
-	return 0;
 }
 
 // Version 1 readers have a fixed-size route graph.
-#define PROXY_SERIALIZE_FILE_VERSION 2
+#define PROXY_SERIALIZE_FILE_VERSION 3
+#define PROXY_SERIALIZE_V2_FILE_VERSION 2
 #define PROXY_SERIALIZE_LEGACY_FILE_VERSION 1
+#define PROXY_CACHE_SIGNATURE "QWPC"
 
-// Keep the original IPv4 cache layout independent of netadr_t.
+// Keep the v1 IPv4 cache layout independent of netadr_t.
 typedef struct {
 	netadrtype_t type;
 	byte ip[4];
 	unsigned short port;
-} proxy_cache_addr_t;
+} proxy_cache_v1_addr_t;
 
-void SB_Proxylist_Serialize_Start(FILE *f)
+typedef struct {
+	byte family;
+	byte address[16];
+	byte port[2];
+	byte scope[4];
+} proxy_cache_endpoint_t;
+
+// V3 starts with a big-endian direct-route count and these records.
+typedef struct {
+	proxy_cache_endpoint_t endpoint;
+	byte ping[4];
+	byte proxy;
+} proxy_cache_direct_record_t;
+
+// V2 and V3 share the reply records and end with a zero family byte.
+// A zero entry count marks a legacy pingstatus payload.
+typedef struct {
+	proxy_cache_endpoint_t endpoint;
+	byte length[4];
+	byte entries[2];
+} proxy_cache_reply_record_t;
+
+static void SB_Proxylist_WriteBE(byte *field, size_t size, unsigned value)
 {
-	int version = PROXY_SERIALIZE_FILE_VERSION;
-
-	// header
-	// - version
-	fwrite(&version, sizeof(int), 1, f);
+	while (size) {
+		field[--size] = (byte)(value & 0xff);
+		value >>= 8;
+	}
 }
 
-void SB_Proxylist_Serialize_Reply(FILE *f, netadr_t proxy, void *buf, size_t buflen)
+static proxy_cache_endpoint_t SB_Proxylist_PackEndpoint(const netadr_t *address)
 {
-	proxy_cache_addr_t cached = {0};
+	proxy_cache_endpoint_t cached = {0};
+	const qbool ipv6 = address->type == NA_IPV6;
 
-	cached.type = proxy.type;
-	memcpy(cached.ip, proxy.ip, sizeof(cached.ip));
-	cached.port = proxy.port;
+	cached.family = ipv6 ? 6 : 4;
+	memcpy(cached.address, ipv6 ? address->ip6 : address->ip, ipv6 ? sizeof(address->ip6) : sizeof(address->ip));
+	SB_Proxylist_WriteBE(cached.port, sizeof(cached.port), ntohs(address->port));
+	SB_Proxylist_WriteBE(cached.scope, sizeof(cached.scope), ipv6 ? address->scope_id : 0);
+	return cached;
+}
+
+static qbool SB_Proxylist_UnpackEndpoint(const proxy_cache_endpoint_t *cached, netadr_t *address)
+{
+	const qbool ipv6 = cached->family == 6;
+
+	if (cached->family != 4 && !ipv6) {
+		return false;
+	}
+	*address = (netadr_t){.type = ipv6 ? NA_IPV6 : NA_IP};
+	address->port = htons((unsigned short)SB_Proxy_ReadBE(cached->port, sizeof(cached->port)));
+	memcpy(ipv6 ? address->ip6 : address->ip, cached->address, ipv6 ? sizeof(address->ip6) : sizeof(address->ip));
+	if (ipv6) {
+		address->scope_id = SB_Proxy_ReadBE(cached->scope, sizeof(cached->scope));
+	}
+	return address->port != 0;
+}
+
+static void SB_Proxylist_Serialize_Start(FILE *f)
+{
+	const int version = PROXY_SERIALIZE_FILE_VERSION;
+	const ping_node_t *start = &ping_nodes[startnode_id];
+	byte count[2];
+	nodeid_t edge;
+
+	fwrite(&version, sizeof(version), 1, f);
+	fwrite(PROXY_CACHE_SIGNATURE, sizeof(PROXY_CACHE_SIGNATURE) - 1, 1, f);
+	SB_Proxylist_WriteBE(count, sizeof(count), start->nlist_end - start->nlist_start);
+	fwrite(count, sizeof(count), 1, f);
+	// Restore the direct edges from this graph, even if servers_data is from another refresh.
+	for (edge = start->nlist_start; edge < start->nlist_end; edge++) {
+		const ping_neighbour_t *neighbour = &ping_neighbours[edge];
+		const ping_node_t *node = &ping_nodes[neighbour->id];
+		proxy_cache_direct_record_t cached = {
+			.endpoint = SB_Proxylist_PackEndpoint(&node->address),
+			.proxy = node->proxy != 0,
+		};
+
+		SB_Proxylist_WriteBE(cached.ping, sizeof(cached.ping), neighbour->dist);
+		fwrite(&cached, sizeof(cached), 1, f);
+	}
+}
+
+static void SB_Proxylist_SerializeRecord(FILE *f, const netadr_t *proxy, size_t length, unsigned entries)
+{
+	proxy_cache_reply_record_t cached = {.endpoint = SB_Proxylist_PackEndpoint(proxy)};
+
+	SB_Proxylist_WriteBE(cached.length, sizeof(cached.length), (unsigned)length);
+	SB_Proxylist_WriteBE(cached.entries, sizeof(cached.entries), entries);
 	fwrite(&cached, sizeof(cached), 1, f);
-	fwrite(&buflen, sizeof(size_t), 1, f);
-	fwrite(buf, buflen, 1, f);
 }
 
-void SB_Proxylist_Serialize_End(FILE *f)
+static void SB_Proxy_EndRequest(proxy_query_request_t *item, proxy_query_state_t state)
 {
-	proxy_cache_addr_t invalid = {.type = NA_INVALID};
-
-	fwrite(&invalid, sizeof(invalid), 1, f);
+	if (item->sock != INVALID_SOCKET) {
+		closesocket(item->sock);
+		item->sock = INVALID_SOCKET;
+	}
+	Q_free(item->payload);
+	item->state = state;
+	item->deadline = 0;
 }
 
-static qbool SB_PingTree_RecvQuery(proxy_request_queue *queue, FILE *f)
+static qbool SB_Proxy_TCPActive(const proxy_query_request_t *item)
 {
-	qbool last_cycle = false;
-	fd_set recvset;
-	int maxsock = 0;
-	int i, ret;
-	struct timeval timeout;
-	qbool allrecved = false;
+	return item->state == PROXY_TCP_CONNECTING || item->state == PROXY_TCP_SENDING ||
+		item->state == PROXY_TCP_READING;
+}
 
-	timeout.tv_sec = 0;
-	timeout.tv_usec = sb_proxtimeout.integer * 1000;
-
-	for (;;) {
-		if (queue->sending_done) {
-			last_cycle = true;
-		}
-		
-		allrecved = true;
-		FD_ZERO(&recvset);
-		for (i = 0; i < queue->items; i++) {
-			if (!queue->data[i].done) {
-				socket_t sock = queue->data[i].sock;
-				FD_SET(sock, &recvset);
-#ifndef _WIN32
-				if (sock > maxsock) {
-					maxsock = sock;
-				}
+static qbool SB_Proxy_WouldBlock(int error)
+{
+#ifdef _WIN32
+	return error == WSAEWOULDBLOCK || error == WSAEINTR;
+#else
+	return error == EAGAIN || error == EWOULDBLOCK || error == EINTR;
 #endif
-				allrecved = false;
+}
+
+static void SB_Proxy_StartTCP(proxy_query_request_t *item, double now)
+{
+	struct sockaddr_storage peer;
+	socklen_t length = NetadrToSockadr(&item->address, &peer);
+
+	item->state = PROXY_UDP_FALLBACK;
+	if (!length) {
+		return;
+	}
+	item->sock = TCP_OpenBrowserSocket(peer.ss_family);
+	if (item->sock == INVALID_SOCKET) {
+		return;
+	}
+
+#ifdef SO_NOSIGPIPE
+	{
+		int enabled = 1;
+
+		if (setsockopt(item->sock, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&enabled, sizeof(enabled)) == SOCKET_ERROR) {
+			SB_Proxy_EndRequest(item, PROXY_UDP_FALLBACK);
+			return;
+		}
+	}
+#endif
+
+	item->tcp_started = now;
+	if (connect(item->sock, (struct sockaddr *)&peer, length) == 0) {
+		item->state = PROXY_TCP_SENDING;
+		item->deadline = now + PROXY_TCP_HEADER_TIMEOUT;
+	}
+	else {
+#ifdef _WIN32
+		const int in_progress = WSAEWOULDBLOCK;
+#else
+		const int in_progress = EINPROGRESS;
+#endif
+
+		if (qerrno == in_progress) {
+			item->state = PROXY_TCP_CONNECTING;
+			item->deadline = now + PROXY_TCP_CONNECT_TIMEOUT;
+		}
+		else {
+			SB_Proxy_EndRequest(item, PROXY_UDP_FALLBACK);
+		}
+	}
+}
+
+static void SB_Proxy_ReportReply(const byte *buf, size_t length, unsigned entries, proxy_ping_report_callback callback)
+{
+	if (entries) {
+		SB_Proxy_ParseV2Entries(buf, length, entries, callback);
+	}
+	else if (length) {
+		SB_Proxy_ParseReply(buf, length, callback);
+	}
+}
+
+static void SB_Proxy_AcceptReply(proxy_query_request_t *item, const byte *buf, size_t length,
+	unsigned entries, FILE *cache)
+{
+	if (item->reply) {
+		if (item->payload) {
+			item->reply->data = item->payload;
+			item->payload = NULL;
+		}
+		else if (length) {
+			item->reply->data = Q_malloc(length);
+			memcpy(item->reply->data, buf, length);
+		}
+		item->reply->length = length;
+		item->reply->entries = entries;
+	}
+	else {
+		ping_nodes[item->nodeid].nlist_start = ping_neighbours_count;
+		if (cache && length) {
+			SB_Proxylist_SerializeRecord(cache, &item->address, length, entries);
+			fwrite(buf, 1, length, cache);
+		}
+		SB_Proxy_ReportReply(buf, length, entries, SB_PingTree_AddProxyPing);
+		ping_nodes[item->nodeid].nlist_end = ping_neighbours_count;
+	}
+	SB_Proxy_EndRequest(item, PROXY_QUERY_DONE);
+}
+
+static qbool SB_Proxy_ReadTCPBlock(socket_t sock, byte *buf, size_t length, size_t *received)
+{
+	int result = recv(sock, (char *)buf + *received, (int)(length - *received), 0);
+
+	if (result <= 0) {
+		return result == SOCKET_ERROR && SB_Proxy_WouldBlock(qerrno);
+	}
+	*received += result;
+	return true;
+}
+
+static qbool SB_Proxy_ReadTCP(proxy_query_request_t *item, FILE *cache)
+{
+	const size_t received = item->header_received + item->payload_received;
+
+	if (item->header_received < sizeof(item->header)) {
+		if (!SB_Proxy_ReadTCPBlock(item->sock, item->header, sizeof(item->header), &item->header_received)) {
+			return false;
+		}
+		if (item->header_received < sizeof(item->header)) {
+			return true;
+		}
+		item->payload_length = SB_Proxy_ReadBE(item->header + 5, 4);
+		item->entries = SB_Proxy_ReadBE(item->header + 9, 2);
+		if (memcmp(item->header, "QWPS", 4) || item->header[4] != 2 ||
+			item->payload_length > PROXY_TCP_MAX_PAYLOAD ||
+			item->payload_length < item->entries * 9u || item->payload_length > item->entries * 21u) {
+			return false;
+		}
+		if (item->payload_length) {
+			item->payload = Q_malloc(item->payload_length);
+		}
+	}
+	if (item->payload_received < item->payload_length &&
+		!SB_Proxy_ReadTCPBlock(item->sock, item->payload, item->payload_length, &item->payload_received)) {
+		return false;
+	}
+	if (item->payload_received == item->payload_length) {
+		if (!SB_Proxy_ParseV2Entries(item->payload, item->payload_length, item->entries, NULL)) {
+			return false;
+		}
+		SB_Proxy_AcceptReply(item, item->payload, item->payload_length, item->entries, cache);
+	}
+	else if (item->header_received + item->payload_received > received) {
+		// Progress can extend the read deadline up to the total time limit.
+		item->deadline = min(item->tcp_started + PROXY_TCP_TOTAL_TIMEOUT, Sys_DoubleTime() + PROXY_TCP_IDLE_TIMEOUT);
+	}
+	return true;
+}
+
+static qbool SB_Proxy_WriteTCP(proxy_query_request_t *item)
+{
+	const size_t length = sizeof(PROXY_TCP_QUERY) - 1;
+#ifdef MSG_NOSIGNAL
+	const int flags = MSG_NOSIGNAL;
+#else
+	const int flags = 0;
+#endif
+	int result;
+
+	if (item->state == PROXY_TCP_CONNECTING) {
+		int error;
+		socklen_t size = sizeof(error);
+
+		if (getsockopt(item->sock, SOL_SOCKET, SO_ERROR, (char *)&error, &size) == SOCKET_ERROR || error) {
+			return false;
+		}
+		item->state = PROXY_TCP_SENDING;
+		item->deadline = item->tcp_started + PROXY_TCP_HEADER_TIMEOUT;
+	}
+	result = send(item->sock, PROXY_TCP_QUERY + item->sent, (int)(length - item->sent), flags);
+	if (result <= 0) {
+		return result == SOCKET_ERROR && SB_Proxy_WouldBlock(qerrno);
+	}
+	item->sent += result;
+	if (item->sent == length) {
+		item->state = PROXY_TCP_READING;
+	}
+	return true;
+}
+
+static void SB_Proxy_SendUDP(proxy_query_request_t *item, double now, double receive_timeout)
+{
+	if (item->sock == INVALID_SOCKET) {
+		item->sock = SB_Proxy_OpenUDPSocket(&item->address, item->reply != NULL);
+		if (item->sock == INVALID_SOCKET) {
+			item->state = PROXY_QUERY_DONE;
+			return;
+		}
+	}
+	item->udp_attempts++;
+	item->deadline = now + receive_timeout;
+	if (send(item->sock, PROXY_PINGLIST_QUERY, sizeof(PROXY_PINGLIST_QUERY) - 1, 0) == SOCKET_ERROR && !item->reply) {
+		Com_DPrintf("Proxy query send failed: %d\n", qerrno);
+	}
+}
+
+static void SB_Proxy_ReadUDP(proxy_query_request_t *item, FILE *cache)
+{
+	byte buf[PROXY_LEGACY_HEADER_LEN + PROXY_REPLY_BUFFER_SIZE + 1];
+	const int length = recv(item->sock, (char *)buf, sizeof(buf), 0);
+
+	if (length >= PROXY_LEGACY_HEADER_LEN && (size_t)length < sizeof(buf) &&
+		!memcmp(buf, "\xff\xff\xff\xffn", PROXY_LEGACY_HEADER_LEN)) {
+		SB_Proxy_AcceptReply(item, buf + PROXY_LEGACY_HEADER_LEN, length - PROXY_LEGACY_HEADER_LEN,
+			0, cache);
+	}
+}
+
+static proxy_query_settings_t SB_Proxy_QuerySettings(void)
+{
+	return (proxy_query_settings_t) {
+		.send_interval = 1.0 / max(1.0, sb_proxinfopersec.value),
+		.receive_timeout = max(1, sb_proxtimeout.integer) / 1000.0,
+		.udp_passes = sb_proxretries.integer,
+	};
+}
+
+static qbool SB_Proxy_RunQueries(proxy_query_request_t *items, size_t count, FILE *cache,
+	proxy_query_settings_t settings)
+{
+	double next_tcp_at = 0, next_udp_at = 0;
+#ifdef _WIN32
+	timerresolution_session_t timersession = {0, 0};
+#endif
+	qbool finished = false;
+	size_t i;
+
+	if (count && !items[0].reply) {
+		Sys_TimerResolution_InitSession(&timersession);
+		Sys_TimerResolution_RequestMinimum(&timersession);
+	}
+	while (!SDL_AtomicGet(&pingtree_stopping)) {
+		const double now = Sys_DoubleTime();
+		// Check for shutdown even when all remaining endpoints are silent.
+		double wake_at = now + 0.1;
+		proxy_query_request_t *tcp = NULL, *udp = NULL;
+		size_t sockets = 0, tcp_active = 0, pending = 0;
+		fd_set readfds, writefds, errorfds;
+		int maxsock = 0, ready = 0;
+
+		FD_ZERO(&readfds);
+		FD_ZERO(&writefds);
+		FD_ZERO(&errorfds);
+		for (i = 0; i < count; i++) {
+			proxy_query_request_t *item = &items[i];
+
+			if (SB_Proxy_TCPActive(item) && item->deadline <= now) {
+				SB_Proxy_EndRequest(item, PROXY_UDP_FALLBACK);
+			}
+			if (item->state == PROXY_UDP_FALLBACK && item->udp_attempts >= settings.udp_passes && item->deadline <= now) {
+				SB_Proxy_EndRequest(item, PROXY_QUERY_DONE);
+			}
+			if (item->state == PROXY_QUERY_DONE) {
+				continue;
+			}
+			pending++;
+			if (item->state == PROXY_TCP_PENDING && !tcp) {
+				tcp = item;
+			}
+			if (item->sock == INVALID_SOCKET) {
+				continue;
+			}
+
+			sockets++;
+#ifndef _WIN32
+			maxsock = max(maxsock, item->sock);
+#endif
+			if (SB_Proxy_TCPActive(item)) {
+				tcp_active++;
+			}
+			if (item->state == PROXY_TCP_CONNECTING || item->state == PROXY_TCP_SENDING) {
+				FD_SET(item->sock, &writefds);
+				// Winsock reports failed asynchronous connects in the exception set.
+				FD_SET(item->sock, &errorfds);
+			}
+			else {
+				FD_SET(item->sock, &readfds);
+			}
+			if (item->deadline > now) {
+				wake_at = min(wake_at, item->deadline);
 			}
 		}
-		if (allrecved) {
-			queue->allrecved = true;
+		if (!pending) {
+			finished = true;
 			break;
 		}
 
-		ret = select((maxsock + 1), &recvset, NULL, NULL, &timeout);
+		for (i = 0; i < count; i++) {
+			proxy_query_request_t *item = &items[i];
 
-		if (ret == 0 && last_cycle == true) {
-			break; // ret = 0 means we got timeout
+			if (item->state != PROXY_UDP_FALLBACK || item->udp_attempts >= settings.udp_passes || item->deadline > now ||
+				(sockets >= PROXY_MAX_SOCKETS && item->sock == INVALID_SOCKET)) {
+				continue;
+			}
+			// Give new fallbacks a chance before sending retries.
+			if (!udp || item->udp_attempts < udp->udp_attempts || (item->udp_attempts == udp->udp_attempts &&
+				item->deadline < udp->deadline)) {
+				udp = item;
+			}
+		}
+		if (udp) {
+			wake_at = min(wake_at, next_udp_at);
+		}
+		if (tcp && tcp_active < PROXY_TCP_MAX_ACTIVE && sockets < PROXY_MAX_SOCKETS) {
+			wake_at = min(wake_at, next_tcp_at);
 		}
 
-		if (ret == 0) {
-			continue; // not all proxies were queried yet
-		}
+		if (sockets) {
+			const double remaining = max(0.0, wake_at - now);
+			struct timeval timeout;
 
-		if (ret < 0) {
-			Com_DPrintf("select returned %d\n", ret);
-			break;
-		}
-
-		for (i = 0; i < queue->items; i++) {
-			if (!queue->data[i].done && FD_ISSET(queue->data[i].sock, &recvset)) {
-				byte buf[PROXY_REPLY_BUFFER_SIZE];
-				struct sockaddr_storage addr_from;
-				socklen_t addr_from_len = sizeof(struct sockaddr_in);
-
-				ret = recvfrom(queue->data[i].sock, (char *) buf, PROXY_REPLY_BUFFER_SIZE, 0, (struct sockaddr *) &addr_from, &addr_from_len);
-				if (ret == -1) {
-					Com_DPrintf("SB_PingTree_RecvQuery recvfrom failed\n");
+			timeout.tv_sec = (long)remaining;
+			timeout.tv_usec = (long)((remaining - timeout.tv_sec) * 1000000.0);
+			ready = select(maxsock + 1, &readfds, &writefds, &errorfds, &timeout);
+			if (ready == SOCKET_ERROR) {
+				if (SB_Proxy_WouldBlock(qerrno)) {
 					continue;
 				}
+				break;
+			}
+		}
+		else if (wake_at > now) {
+			SDL_Delay((Uint32)ceil((wake_at - now) * 1000.0));
+		}
 
-				if (strncmp("\xff\xff\xff\xffn", (char *) buf, 5) == 0) {
-					nodeid_t id = queue->data[i].nodeid;
-					queue->data[i].done = true;
-					ping_nodes[id].nlist_start = ping_neighbours_count;
-					if (f && ret > 5)
-							SB_Proxylist_Serialize_Reply(f, SB_NodeNetadr_Get(id), buf+5, ret-5);
-					SB_Proxy_ParseReply(buf+5, ret-5, SB_PingTree_AddProxyPing);
-					ping_nodes[id].nlist_end = ping_neighbours_count;
+		for (i = 0; ready > 0 && i < count; i++) {
+			proxy_query_request_t *item = &items[i];
+			qbool tcp_failed = false;
+			const qbool was_tcp = SB_Proxy_TCPActive(item);
+
+			if (item->sock == INVALID_SOCKET) {
+				continue;
+			}
+			if (was_tcp && Sys_DoubleTime() >= item->deadline) {
+				tcp_failed = true;
+			}
+			else if (FD_ISSET(item->sock, &errorfds)) {
+				tcp_failed = true;
+			}
+			else if (FD_ISSET(item->sock, &writefds)) {
+				tcp_failed = !SB_Proxy_WriteTCP(item);
+			}
+			else if (FD_ISSET(item->sock, &readfds)) {
+				if (item->state == PROXY_TCP_READING) {
+					tcp_failed = !SB_Proxy_ReadTCP(item, cache);
 				}
 				else {
-					Com_DPrintf("Invalid reply received\n");
+					SB_Proxy_ReadUDP(item, cache);
+				}
+			}
+			if (tcp_failed) {
+				SB_Proxy_EndRequest(item, PROXY_UDP_FALLBACK);
+			}
+			if (item->sock == INVALID_SOCKET) {
+				sockets--;
+				if (was_tcp) {
+					tcp_active--;
 				}
 			}
 		}
-	}
 
-	return allrecved;
-}
+		// TCP starts and legacy UDP sends are paced independently so an old proxy
+		// can enter the fallback queue while other TCP connections are in flight.
+		if (udp && udp->state == PROXY_UDP_FALLBACK && Sys_DoubleTime() >= next_udp_at) {
+			const qbool opening = udp->sock == INVALID_SOCKET;
 
-static void SB_PingTree_ScanProxies(void)
-{
-	int i;
-	proxy_request_queue *queue = NULL;
-	size_t request = 0;
-	FILE *f = NULL;
-
-	// Allocate queue on heap
-	queue = (proxy_request_queue *) Q_malloc(sizeof(proxy_request_queue));
-	if (!queue) {
-		Com_Printf("Failed to allocate memory for proxy request queue\n");
-		return;
-	}
-
-	// Initialize queue fields
-	queue->data = NULL;
-	queue->items = 0;
-	queue->sending_done = false;
-	queue->allrecved = false;
-
-	for (i = 0; i < ping_nodes_count; i++) {
-		if (ping_nodes[i].proxy) {
-			queue->items++;
+			SB_Proxy_SendUDP(udp, Sys_DoubleTime(), settings.receive_timeout);
+			if (opening && udp->sock != INVALID_SOCKET) {
+				sockets++;
+			}
+			next_udp_at = Sys_DoubleTime() + settings.send_interval;
+		}
+		if (tcp && tcp_active < PROXY_TCP_MAX_ACTIVE && sockets < PROXY_MAX_SOCKETS &&
+			Sys_DoubleTime() >= next_tcp_at) {
+			SB_Proxy_StartTCP(tcp, Sys_DoubleTime());
+			next_tcp_at = Sys_DoubleTime() + settings.send_interval;
 		}
 	}
+	Sys_TimerResolution_Clear(&timersession);
+	for (i = 0; i < count; i++) {
+		SB_Proxy_EndRequest(&items[i], PROXY_QUERY_DONE);
+	}
+	return finished;
+}
 
-	if (!queue->items) {
-		Q_free(queue);
+static int SB_Proxy_QueryListWorker(void *arg)
+{
+	proxy_list_query_t *query = arg;
+	proxy_query_request_t item = { .sock = INVALID_SOCKET, .reply = &query->reply };
+
+	query->resolved = NET_StringToUDPAdr(query->address, &item.address);
+	if (query->resolved) {
+		SB_Proxy_RunQueries(&item, 1, NULL, query->settings);
+	}
+	SDL_AtomicSet(&proxy_list_done, 1);
+	return 0;
+}
+
+void SB_Proxy_QueryForPingList(const char *address)
+{
+	if (SDL_AtomicGet(&pingtree_stopping)) {
+		return;
+	}
+	if (proxy_list_thread) {
+		Com_Printf("A proxy pingstatus query is already in progress.\n");
 		return;
 	}
 
-	queue->data = (proxy_query_request_t *) Q_malloc(sizeof(proxy_query_request_t) * queue->items);
-	if (!queue->data) {
-		Com_Printf("Failed to allocate memory for proxy request data\n");
-		Q_free(queue);
+	proxy_list_query = (proxy_list_query_t) {
+		.address = Q_strdup(address), .settings = SB_Proxy_QuerySettings(),
+	};
+	SDL_AtomicSet(&proxy_list_done, 0);
+	proxy_list_thread = SDL_CreateThread(SB_Proxy_QueryListWorker, "proxy pingstatus", &proxy_list_query);
+	if (!proxy_list_thread) {
+		Q_free(proxy_list_query.address);
+		Com_Printf("Failed to start proxy pingstatus query\n");
+	}
+}
+
+void SB_Proxy_PollPingList(proxy_ping_report_callback callback)
+{
+	proxy_list_query_t completed;
+
+	if (!proxy_list_thread || !SDL_AtomicGet(&proxy_list_done)) {
 		return;
 	}
+
+	SB_JoinThread(&proxy_list_thread);
+	completed = proxy_list_query;
+	proxy_list_query = (proxy_list_query_t) {0};
+	if (completed.resolved) {
+		Com_Printf("List:\n");
+		SB_Proxy_ReportReply(completed.reply.data, completed.reply.length, completed.reply.entries, callback);
+		Com_Printf("End of list.\n");
+	}
+	else {
+		Com_Printf("Invalid address\n");
+	}
+	Q_free(completed.reply.data);
+	Q_free(completed.address);
+}
+
+typedef struct {
+	char path[MAX_OSPATH];
+	char temporary[MAX_OSPATH + 16];
+} proxy_cache_write_t;
+
+static void SB_PingTree_ScanProxies(proxy_cache_write_t *pending)
+{
+	proxy_query_request_t *items;
+	size_t count = 0;
+	int i;
+	FILE *cache = NULL;
+	qbool finished;
 
 	for (i = 0; i < ping_nodes_count; i++) {
 		if (ping_nodes[i].proxy) {
-			queue->data[request].done = false;
-			queue->data[request].nodeid = i;
-			queue->data[request].sock = UDP_OpenSocket(PORT_ANY);
-			request++;
+			count++;
+		}
+	}
+	items = count ? Q_malloc(count * sizeof(*items)) : NULL;
+	count = 0;
+	for (i = 0; i < ping_nodes_count; i++) {
+		if (ping_nodes[i].proxy) {
+			items[count++] = (proxy_query_request_t) {
+				.address = ping_nodes[i].address, .nodeid = i, .sock = INVALID_SOCKET,
+			};
 		}
 	}
 
 	if (sb_listcache.value) {
-		char prx_data_path[MAX_OSPATH] = {0};
-
-		snprintf(&prx_data_path[0], sizeof(prx_data_path), "%s/%s", com_homedir, "proxies_data");
-		f = fopen(prx_data_path, "wb");
-		if (f)
-			SB_Proxylist_Serialize_Start(f);
-	}
-
-	for (i = 0; i < sb_proxretries.integer; i++) {
-		queue->sending_done = false;
-		if (Sys_CreateDetachedThread(SB_PingTree_SendQueryThread, (void *) queue) < 0) {
-			Com_Printf("Failed to create SB_PingTree_SendQueryThread thread\n");
-			// If thread creation fails, don't continue with this retry
-			continue;
+		snprintf(pending->path, sizeof(pending->path), "%s/proxies_data", com_homedir);
+		for (i = 0; i < 1000; i++) {
+			snprintf(pending->temporary, sizeof(pending->temporary), "%s-%d", pending->path, i);
+			cache = Sys_FOpenExclusive(pending->temporary);
+			if (cache || errno != EEXIST) {
+				break;
+			}
 		}
-		SB_PingTree_RecvQuery(queue, f);
-		
-		// Wait for the sending thread to complete before next retry
-		while (!queue->sending_done) {
-			Sys_MSleep(10);
-		}
-		
-		if (queue->allrecved) {
-			break;
+		if (cache) {
+			SB_Proxylist_Serialize_Start(cache);
 		}
 	}
 
-	if (f) {
-		SB_Proxylist_Serialize_End(f);
-		fclose(f);
+	finished = !count || SB_Proxy_RunQueries(items, count, cache, SB_Proxy_QuerySettings());
+	if (cache) {
+		fputc(0, cache);
+		finished = !ferror(cache) && finished;
+		if (fclose(cache) != 0 || !finished) {
+			Sys_remove(pending->temporary);
+			pending->temporary[0] = 0;
+		}
 	}
-
-	for (i = 0; i < queue->items; i++) {
-		closesocket(queue->data[i].sock);
+	else {
+		pending->temporary[0] = 0;
 	}
-
-	Q_free(queue->data);
-	Q_free(queue);
+	Q_free(items);
 }
 
 static nodeid_t SB_PingTree_NearestNodeGet(void)
@@ -625,41 +1032,90 @@ static void SB_PingTree_Dijkstra(void)
 	}
 }
 
-static void SB_PingTree_Phase1(const char *ignored_proxies)
+static qbool SB_PingTree_Phase1(const char *ignored_proxies, pingtree_server_list_t *list)
 {
+	SB_ServerList_Lock();
+	if (SDL_AtomicGet(&pingtree_stopping)) {
+		SB_ServerList_Unlock();
+		return false;
+	}
+	list->generation = SB_ServerList_Generation();
+	// A pending rebuild belongs to the UI. Collect a private list for the graph.
+	if (SDL_AtomicGet(&rebuild_servers_list)) {
+		list->count = SB_ServerList_Collect(list->servers);
+	}
+	else {
+		list->count = serversn;
+		memcpy(list->servers, servers, list->count * sizeof(list->servers[0]));
+	}
 	SB_PingTree_Clear();
-	SB_PingTree_AddNodes(ignored_proxies);
+	SB_PingTree_AddNodes(list, ignored_proxies);
+	SB_ServerList_Unlock();
+	return true;
 }
 
-static void SB_PingTree_UpdateServerList(void)
+static qbool SB_PingTree_Publish(const pingtree_server_list_t *list, proxy_cache_write_t *pending)
 {
 	int i;
 
 	SB_ServerList_Lock();
-
-	for (i = 0; i < serversn; i++) {
-		nodeid_t id = SB_PingTree_FindAddress(&servers[i]->address);
-		if (id == INVALID_NODE || ping_nodes[id].prev == INVALID_NODE || ping_nodes[id].prev == startnode_id) continue;
-
-		SB_Server_SetBestPing(servers[i], ping_nodes[id].dist);
+	// Source changes can also free entries held in the local list.
+	if (SDL_AtomicGet(&pingtree_stopping) || SB_ServerList_Generation() != list->generation) {
+		SB_ServerList_Unlock();
+		return false;
 	}
 
+	for (i = 0; i < list->count; i++) {
+		server_data *server = list->servers[i];
+		nodeid_t id = SB_PingTree_FindAddress(&server->address);
+		if (id == INVALID_NODE || ping_nodes[id].prev == INVALID_NODE || ping_nodes[id].prev == startnode_id) continue;
+
+		SB_Server_SetBestPing(server, ping_nodes[id].dist);
+	}
+
+	// The file is already closed. Replace it under the same lock as publication
+	// so a change to the source list cannot slip in after the generation check.
+	if (pending && pending->temporary[0]) {
+#ifdef _WIN32
+		if (MoveFileExA(pending->temporary, pending->path, MOVEFILE_REPLACE_EXISTING))
+#else
+		if (rename(pending->temporary, pending->path) == 0)
+#endif
+			pending->temporary[0] = 0;
+	}
+	SDL_AtomicSet(&pingtree_built, 1);
 	SB_ServerList_Unlock();
+	return true;
 }
 
 int SB_PingTree_Phase2(void *arg)
 {
 	char *ignored_proxies = arg;
+	proxy_cache_write_t pending = {0};
+	pingtree_server_list_t list;
+	qbool prepared = SB_PingTree_Phase1(ignored_proxies, &list);
+	qbool published = false;
 
-	SB_PingTree_Phase1(ignored_proxies);
 	Q_free(ignored_proxies);
-	SB_PingTree_ScanProxies();
-	SB_PingTree_Dijkstra();
-	SB_PingTree_UpdateServerList();
-
-	SDL_AtomicSet(&pingtree_built, 1);
+	if (prepared) {
+		SB_PingTree_ScanProxies(&pending);
+		if (!SDL_AtomicGet(&pingtree_stopping)) {
+			SB_PingTree_Dijkstra();
+			published = SB_PingTree_Publish(&list, &pending);
+		}
+	}
+	if (pending.temporary[0]) {
+		Sys_remove(pending.temporary);
+	}
+	if (!published) {
+		SB_PingTree_RequestBuild();
+	}
+	SDL_LockMutex(pingtree_read_lock);
 	SDL_AtomicSet(&building_pingtree, 0);
-	sb_queuedtriggers |= SB_TRIGGER_NOTIFY_PINGTREE;
+	SDL_UnlockMutex(pingtree_read_lock);
+	if (published) {
+		SB_QueueTrigger(SB_TRIGGER_NOTIFY_PINGTREE);
+	}
 	return 0;
 }
 
@@ -671,24 +1127,17 @@ qbool SB_PingTree_Built(void)
 
 void SB_PingTree_RequestBuild(void)
 {
-	SDL_AtomicSet(&pingtree_build_requested, 1);
+	if (!SDL_AtomicGet(&pingtree_stopping)) {
+		SDL_AtomicSet(&pingtree_build_requested, 1);
+	}
 }
 
 void SB_PingTree_ProcessBuildRequest(void)
 {
-	if (SDL_AtomicGet(&pingtree_build_requested) && SDL_AtomicCAS(&pingtree_build_requested, 1, 0)) {
+	if (!SDL_AtomicGet(&pingtree_stopping) && SDL_AtomicGet(&pingtree_build_requested) &&
+		!SDL_AtomicGet(&building_pingtree) && !SB_ServerInfo_IsRefreshing() &&
+		SDL_AtomicCAS(&pingtree_build_requested, 1, 0)) {
 		SB_PingTree_Build();
-	}
-}
-
-static void SB_PingTree_Join(void)
-{
-	if (pingtree_thread) {
-		// A fatal error can enter shutdown from the worker itself.
-		if (SDL_GetThreadID(pingtree_thread) != SDL_ThreadID()) {
-			SDL_WaitThread(pingtree_thread, NULL);
-		}
-		pingtree_thread = NULL;
 	}
 }
 
@@ -699,13 +1148,20 @@ void SB_PingTree_Build(void)
 {
 	char *ignored_proxies;
 
+	if (SDL_AtomicGet(&pingtree_stopping)) {
+		return;
+	}
+	if (SB_ServerInfo_IsRefreshing()) {
+		SB_PingTree_RequestBuild();
+		return;
+	}
 	if (!SB_PingTree_Begin()) {
 		Com_Printf("Ping Tree is still being built...\n");
 		return;
 	}
 	Com_Printf("Building the Ping Tree...\n");
 
-	SB_PingTree_Join();
+	SB_JoinThread(&pingtree_thread);
 	// Cvar changes can replace and free the string while the worker is preparing.
 	ignored_proxies = Q_strdup(sb_ignore_proxy.string);
 	pingtree_thread = SDL_CreateThread(SB_PingTree_Phase2, "ping tree", ignored_proxies);
@@ -820,27 +1276,34 @@ void SB_PingTree_ConnectBestPath(const netadr_t *addr)
 	Cbuf_AddText("\n");
 }
 
-int SB_Proxylist_Unserialize(FILE *f)
+static qbool SB_Proxylist_LoadReply(const netadr_t *proxy, const byte *buf, size_t buflen, unsigned entries)
 {
-	int version, count = 0;
+	const nodeid_t id = SB_PingTree_FindAddress(proxy);
 
-	if (fread(&version, sizeof(int), 1, f) != 1)
-		return -1;
-	if (version != PROXY_SERIALIZE_FILE_VERSION && version != PROXY_SERIALIZE_LEGACY_FILE_VERSION)
-		return -1;
+	if (id == INVALID_NODE || !ping_nodes[id].proxy) {
+		return false;
+	}
+	ping_nodes[id].nlist_start = ping_neighbours_count;
+	SB_Proxy_ReportReply(buf, buflen, entries, SB_PingTree_AddProxyPing);
+	ping_nodes[id].nlist_end = ping_neighbours_count;
+	return true;
+}
 
-	while (!ferror(f) && !feof(f)) {
-		proxy_cache_addr_t cached;
+static int SB_Proxylist_UnserializeV1(FILE *f)
+{
+	int count = 0;
+
+	for (;;) {
+		proxy_cache_v1_addr_t cached;
 		netadr_t proxy = {0};
 		size_t buflen;
 		byte buf[PROXY_REPLY_BUFFER_SIZE];
-		nodeid_t id;
 
 		if (fread(&cached, sizeof(cached), 1, f) != 1)
 			return -3;
 
 		if (cached.type == NA_INVALID)
-			break;
+			return count;
 		if (cached.type != NA_IP)
 			return -3;
 		proxy.type = cached.type;
@@ -849,23 +1312,105 @@ int SB_Proxylist_Unserialize(FILE *f)
 
 		if (fread(&buflen, sizeof(size_t), 1, f) != 1)
 			return -3;
-		if (buflen > PROXY_REPLY_BUFFER_SIZE)
+		if (buflen > sizeof(buf))
 			return -3;
 		if (fread(buf, buflen, 1, f) != 1)
 			return -3;
 
-		id = SB_PingTree_FindAddress(&proxy);
-		if (id == INVALID_NODE || !ping_nodes[id].proxy)
-			continue;
+		count += SB_Proxylist_LoadReply(&proxy, buf, buflen, 0);
+	}
+}
 
-		ping_nodes[id].nlist_start = ping_neighbours_count;
-		SB_Proxy_ParseReply(buf, buflen, SB_PingTree_AddProxyPing);
-		ping_nodes[id].nlist_end = ping_neighbours_count;
+static qbool SB_Proxylist_UnserializeDirect(FILE *f, const char *ignored_proxies)
+{
+	byte count_field[2];
+	unsigned count, i;
 
-		count++;
+	if (fread(count_field, sizeof(count_field), 1, f) != 1) {
+		return false;
+	}
+	count = SB_Proxy_ReadBE(count_field, sizeof(count_field));
+	if (count > MAX_SERVERS) {
+		return false;
 	}
 
-	return count;
+	SB_PingTree_Clear();
+	ping_nodes[startnode_id].nlist_start = ping_neighbours_count;
+	for (i = 0; i < count; i++) {
+		proxy_cache_direct_record_t cached;
+		netadr_t address;
+		uint32_t ping;
+
+		if (fread(&cached, sizeof(cached), 1, f) != 1 ||
+			!SB_Proxylist_UnpackEndpoint(&cached.endpoint, &address) || cached.proxy > 1) {
+			return false;
+		}
+		ping = SB_Proxy_ReadBE(cached.ping, sizeof(cached.ping));
+		if (ping > INT_MAX) {
+			return false;
+		}
+		SB_PingTree_AddServer(address, (int)ping, cached.proxy, ignored_proxies);
+	}
+	ping_nodes[startnode_id].nlist_end = ping_neighbours_count;
+	return true;
+}
+
+static int SB_Proxylist_UnserializeReplies(FILE *f)
+{
+	int count = 0;
+
+	for (;;) {
+		proxy_cache_reply_record_t cached;
+		byte buf[PROXY_TCP_MAX_PAYLOAD];
+		netadr_t proxy;
+		unsigned entries;
+		size_t length, read = fread(&cached, 1, sizeof(cached), f);
+
+		if (read == 1 && cached.endpoint.family == 0) {
+			return count;
+		}
+		if (read != sizeof(cached) || !SB_Proxylist_UnpackEndpoint(&cached.endpoint, &proxy)) {
+			return -3;
+		}
+
+		length = (size_t)SB_Proxy_ReadBE(cached.length, sizeof(cached.length));
+		entries = (unsigned)SB_Proxy_ReadBE(cached.entries, sizeof(cached.entries));
+		if (!length || length > sizeof(buf) || fread(buf, 1, length, f) != length ||
+			(entries && !SB_Proxy_ParseV2Entries(buf, length, entries, NULL))) {
+			return -3;
+		}
+		count += SB_Proxylist_LoadReply(&proxy, buf, length, entries);
+	}
+}
+
+static int SB_Proxylist_Unserialize(FILE *f, const char *ignored_proxies, qbool *restored_direct)
+{
+	int version;
+	char signature[sizeof(PROXY_CACHE_SIGNATURE) - 1];
+
+	if (fread(&version, sizeof(version), 1, f) != 1) {
+		return -1;
+	}
+	if (version == PROXY_SERIALIZE_LEGACY_FILE_VERSION) {
+		return SB_Proxylist_UnserializeV1(f);
+	}
+	if (version != PROXY_SERIALIZE_FILE_VERSION && version != PROXY_SERIALIZE_V2_FILE_VERSION) {
+		return -1;
+	}
+	if (fread(signature, sizeof(signature), 1, f) != 1 ||
+		memcmp(signature, PROXY_CACHE_SIGNATURE, sizeof(signature))) {
+		if (version == PROXY_SERIALIZE_V2_FILE_VERSION && fseek(f, sizeof(int), SEEK_SET) == 0) {
+			return SB_Proxylist_UnserializeV1(f);
+		}
+		return -1;
+	}
+	if (version == PROXY_SERIALIZE_FILE_VERSION) {
+		if (!SB_Proxylist_UnserializeDirect(f, ignored_proxies)) {
+			return -3;
+		}
+		*restored_direct = true;
+	}
+	return SB_Proxylist_UnserializeReplies(f);
 }
 
 void SB_Proxylist_Unserialize_f(void)
@@ -873,7 +1418,9 @@ void SB_Proxylist_Unserialize_f(void)
 	char filename[MAX_OSPATH] = {0};
 	FILE *f;
 	int err;
-	
+	pingtree_server_list_t list;
+	qbool restored_direct = false;
+
 	snprintf(&filename[0], sizeof(filename), "%s/%s", com_homedir, "proxies_data");
 
 	if (!(f	= fopen(filename, "rb"))) {
@@ -885,13 +1432,18 @@ void SB_Proxylist_Unserialize_f(void)
 		fclose(f);
 		return;
 	}
-	SB_PingTree_Phase1(sb_ignore_proxy.string);
-	err = SB_Proxylist_Unserialize(f);
+	if (SDL_AtomicGet(&rebuild_servers_list)) {
+		Rebuild_Servers_List();
+	}
+	if (!SB_PingTree_Phase1(sb_ignore_proxy.string, &list)) {
+		SB_PingTree_RequestBuild();
+		SDL_AtomicSet(&building_pingtree, 0);
+		fclose(f);
+		return;
+	}
+	err = SB_Proxylist_Unserialize(f, sb_ignore_proxy.string, &restored_direct);
 	if (err > 0) {
 		Com_Printf("Successfully read %d proxies\n", err);
-		SB_PingTree_Dijkstra();
-		SB_PingTree_UpdateServerList();
-		SDL_AtomicSet(&pingtree_built, 1);
 	}
 	else if (err == -1) {
 		Com_Printf("Format didn't match\n");
@@ -901,6 +1453,12 @@ void SB_Proxylist_Unserialize_f(void)
 	}
 	else { // err == 0
 		Com_Printf("No proxies read\n");
+	}
+	if (err > 0 || (err == 0 && restored_direct)) {
+		SB_PingTree_Dijkstra();
+		if (!SB_PingTree_Publish(&list, NULL)) {
+			SB_PingTree_RequestBuild();
+		}
 	}
 	SDL_AtomicSet(&building_pingtree, 0);
 
@@ -914,6 +1472,7 @@ qbool SB_PingTree_IsBuilding(void)
 
 void SB_PingTree_Init(void)
 {
+	SDL_AtomicSet(&pingtree_stopping, 0);
 	pingtree_read_lock = SDL_CreateMutex();
 	if (!pingtree_read_lock) {
 		Sys_Error("Couldn't create ping tree mutex: %s", SDL_GetError());
@@ -922,7 +1481,11 @@ void SB_PingTree_Init(void)
 
 void SB_PingTree_Shutdown(void)
 {
-	SB_PingTree_Join();
+	SDL_AtomicSet(&pingtree_stopping, 1);
+	SB_JoinThread(&pingtree_thread);
+	SB_JoinThread(&proxy_list_thread);
+	Q_free(proxy_list_query.reply.data);
+	Q_free(proxy_list_query.address);
 	Q_free(ping_nodes);
 	Q_free(ping_neighbours);
 	SDL_DestroyMutex(pingtree_read_lock);

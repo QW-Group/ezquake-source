@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef __EX_BROWSER__H__
 #define __EX_BROWSER__H__
 
+#include <SDL_atomic.h>
 #include <SDL_mutex.h>
 
 #include "localtime.h"
@@ -182,7 +183,7 @@ extern server_data * show_serverinfo;
 extern SDL_sem *serverinfo_semaphore;
 
 extern int resort_servers;
-extern int rebuild_servers_list;
+extern SDL_atomic_t rebuild_servers_list;
 extern int resort_all_players;
 extern int rebuild_all_players;
 extern int ping_phase;
@@ -234,6 +235,10 @@ char * next_quote(char *s);
 
 void SB_ServerList_Lock(void);
 void SB_ServerList_Unlock(void);
+// The caller holds the server list mutex for the following operations.
+void SB_ServerList_Invalidate(void);
+unsigned int SB_ServerList_Generation(void);
+int SB_ServerList_Collect(server_data *list[MAX_SERVERS]);
 
 // sources
 qbool SB_Sources_Dump(void);
@@ -249,6 +254,7 @@ void SB_Source_Remove(int i);
 void GetServerInfo(server_data *serv);
 void GetServerPing(server_data *serv);
 void GetServerPingsAndInfos(int full);
+qbool SB_ServerInfo_IsRefreshing(void);
 void GetServerPingsAndInfos_f(void);
 void Start_Autoupdate(server_data *s);
 void Stop_Autoupdate(void);
@@ -299,7 +305,8 @@ void SB_PingTree_RequestBuild(void);
 void SB_PingTree_ProcessBuildRequest(void);
 qbool SB_PingTree_IsBuilding(void);
 void SB_PingTree_DumpPath(const netadr_t *addr);
-void SB_Proxy_QueryForPingList(const netadr_t *address, proxy_ping_report_callback callback);
+void SB_Proxy_QueryForPingList(const char *address);
+void SB_Proxy_PollPingList(proxy_ping_report_callback callback);
 void SB_PingTree_ConnectBestPath(const netadr_t *addr);
 int SB_PingTree_GetPathLen(const netadr_t *addr);
 void SB_Proxylist_Unserialize_f(void);
@@ -307,6 +314,6 @@ void SB_Proxylist_Unserialize_f(void);
 #define SB_TRIGGER_REFRESHDONE        1
 #define SB_TRIGGER_SOURCESUPDATED     2
 #define SB_TRIGGER_NOTIFY_PINGTREE    4
-extern int sb_queuedtriggers;
+void SB_QueueTrigger(int trigger);
 
 #endif  // __EX_BROWSER__H__

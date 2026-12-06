@@ -543,6 +543,11 @@ qbool NET_StringToAdr(const char *s, netadr_t *a)
 	return NET_ResolveAddress(s, a, AF_INET, SOCK_DGRAM);
 }
 
+qbool NET_StringToUDPAdr(const char *s, netadr_t *a)
+{
+	return NET_ResolveAddress(s, a, AF_UNSPEC, SOCK_DGRAM);
+}
+
 qbool NET_StringToTCPAdr(const char *s, netadr_t *a)
 {
 	return NET_ResolveAddress(s, a, AF_UNSPEC, SOCK_STREAM);
@@ -1531,45 +1536,47 @@ static socket_t TCP_OpenListenSocket(socket_t game_socket, unsigned short port)
 }
 #endif
 
-static socket_t UDP_BindSocket(const struct sockaddr *address, socklen_t address_size, qbool optional)
+static socket_t NET_BindSocket(const struct sockaddr *address, socklen_t address_size, int type, qbool quiet)
 {
-	socket_t socket = Sys_OpenSocket(address->sa_family, SOCK_DGRAM, IPPROTO_UDP);
+	const int protocol = type == SOCK_DGRAM ? IPPROTO_UDP : IPPROTO_TCP;
+	const char *name = type == SOCK_DGRAM ? "UDP" : "TCP";
+	socket_t socket = Sys_OpenSocket(address->sa_family, type, protocol);
 	int ipv6_only = 1;
 #ifdef _WIN32
 	unsigned long nonblocking = 1;
 #endif
 
 	if (socket == INVALID_SOCKET) {
-		if (!optional) {
-			Con_Printf("UDP socket: %d\n", qerrno);
+		if (!quiet) {
+			Con_Printf("%s socket: %d\n", name, qerrno);
 		}
 		return INVALID_SOCKET;
 	}
 
 	if (address->sa_family == AF_INET6 &&
 	    setsockopt(socket, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&ipv6_only, sizeof(ipv6_only)) == SOCKET_ERROR) {
-		if (!optional) {
-			Con_Printf("UDP IPV6_V6ONLY: %d\n", qerrno);
+		if (!quiet) {
+			Con_Printf("%s IPV6_V6ONLY: %d\n", name, qerrno);
 		}
 		closesocket(socket);
 		return INVALID_SOCKET;
 	}
 
-	#ifdef _WIN32
+#ifdef _WIN32
 	if (ioctlsocket(socket, FIONBIO, &nonblocking) == SOCKET_ERROR) {
 #else
 	if (fcntl(socket, F_SETFL, O_NONBLOCK) == SOCKET_ERROR) {
 #endif
-		if (!optional) {
-			Con_Printf("UDP nonblocking setup: %d\n", qerrno);
+		if (!quiet) {
+			Con_Printf("%s nonblocking setup: %d\n", name, qerrno);
 		}
 		closesocket(socket);
 		return INVALID_SOCKET;
 	}
 
 	if (bind(socket, address, address_size) == SOCKET_ERROR) {
-		if (!optional) {
-			Con_Printf("UDP bind: %d\n", qerrno);
+		if (!quiet) {
+			Con_Printf("%s bind: %d\n", name, qerrno);
 		}
 		closesocket(socket);
 		return INVALID_SOCKET;
@@ -1577,7 +1584,7 @@ static socket_t UDP_BindSocket(const struct sockaddr *address, socklen_t address
 	return socket;
 }
 
-socket_t UDP_OpenSocket(unsigned short port)
+static socket_t NET_OpenSocketIPv4(unsigned short port, int type, qbool quiet)
 {
 	struct sockaddr_in address = {0};
 	int i = COM_CheckParm(NET_IP_ARGUMENT);
@@ -1585,7 +1592,12 @@ socket_t UDP_OpenSocket(unsigned short port)
 	address.sin_family = AF_INET;
 	address.sin_addr.s_addr = i && i + 1 < COM_Argc() ? inet_addr(COM_Argv(i + 1)) : INADDR_ANY;
 	address.sin_port = port == PORT_ANY ? 0 : htons(port);
-	return UDP_BindSocket((const struct sockaddr *)&address, sizeof(address), false);
+	return NET_BindSocket((const struct sockaddr *)&address, sizeof(address), type, quiet);
+}
+
+socket_t UDP_OpenSocket(unsigned short port)
+{
+	return NET_OpenSocketIPv4(port, SOCK_DGRAM, false);
 }
 
 static qbool NET_IPv6BindAddress(int ip6, netadr_t *address)
@@ -1597,12 +1609,12 @@ static qbool NET_IPv6BindAddress(int ip6, netadr_t *address)
 }
 
 #ifndef SERVERONLY
-socket_t UDP_OpenSocketForFamily(int family, unsigned short port)
+static socket_t NET_OpenBrowserSocket(int family, unsigned short port, int type, qbool quiet)
 {
 	socket_t sock;
 
 	if (family == AF_INET) {
-		sock = UDP_OpenSocket(port);
+		sock = NET_OpenSocketIPv4(port, type, quiet);
 	}
 	else if (family == AF_INET6) {
 		netadr_t bind_address;
@@ -1614,7 +1626,7 @@ socket_t UDP_OpenSocketForFamily(int family, unsigned short port)
 			return INVALID_SOCKET;
 		bind_address.port = port == PORT_ANY ? 0 : htons(port);
 		size = NetadrToSockadr(&bind_address, &address);
-		sock = UDP_BindSocket((const struct sockaddr *)&address, size, !ip6);
+		sock = NET_BindSocket((const struct sockaddr *)&address, size, type, quiet || !ip6);
 	}
 	else {
 		return INVALID_SOCKET;
@@ -1628,6 +1640,21 @@ socket_t UDP_OpenSocketForFamily(int family, unsigned short port)
 	}
 #endif
 	return sock;
+}
+
+socket_t TCP_OpenBrowserSocket(int family)
+{
+	return NET_OpenBrowserSocket(family, PORT_ANY, SOCK_STREAM, true);
+}
+
+socket_t UDP_OpenSocketForFamilyEx(int family, unsigned short port, qbool quiet)
+{
+	return NET_OpenBrowserSocket(family, port, SOCK_DGRAM, quiet);
+}
+
+socket_t UDP_OpenSocketForFamily(int family, unsigned short port)
+{
+	return UDP_OpenSocketForFamilyEx(family, port, false);
 }
 #endif
 
@@ -1658,7 +1685,7 @@ static qbool NET_OpenGameUDP(unsigned short port, socket_t *ipv4, socket_t *ipv6
 	if (getsockname(*ipv4, (struct sockaddr *)&bound_address, &address_size) != SOCKET_ERROR) {
 		bind_address.port = bound_address.sin_port;
 		address_size = NetadrToSockadr(&bind_address, &address);
-		*ipv6 = UDP_BindSocket((const struct sockaddr *)&address, address_size, !ip6);
+		*ipv6 = NET_BindSocket((const struct sockaddr *)&address, address_size, SOCK_DGRAM, !ip6);
 	}
 	if (ip6 && *ipv6 == INVALID_SOCKET) {
 		Con_Printf("Couldn't bind IPv6 game socket to %s\n", NET_AdrToString(bind_address));

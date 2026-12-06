@@ -69,8 +69,13 @@ source_data * Create_Source(void)
 void Reset_Source(source_data *s)
 {
     int i;
+
+	SB_ServerList_Lock();
 	if (s->servers != NULL)
     {
+		// The combined list can still contain these entries until it is rebuilt.
+		if (s->serversn)
+			SB_ServerList_Invalidate();
         for (i=0; i < s->serversn; i++)
             Q_free(s->servers[i]);
         Q_free(s->servers);
@@ -78,7 +83,7 @@ void Reset_Source(source_data *s)
 	s->serversn = 0;
 	s->servers_allocated = 0;
 	s->last_update.wYear = 0;
-    //s->name[0] = 0;
+	SB_ServerList_Unlock();
 }
 
 // used only for list re-loading
@@ -223,7 +228,7 @@ static void Precache_Source(source_data *s)
 	s->servers_allocated = serversn;
 
 	if (s->checked)
-		rebuild_servers_list = 1;
+		SB_ServerList_Invalidate();
 
 	s->last_update = tm;
 }
@@ -555,7 +560,7 @@ void Update_Source(source_data *s)
 		s->servers_allocated = serversn + (s->type == type_file ? MAX_UNBOUND : 0);
 
 		if (s->checked)
-			rebuild_servers_list = 1;
+			SB_ServerList_Invalidate();
 
 		if (sb_mastercache.value)
 		{
@@ -618,7 +623,7 @@ int Update_Multiple_Sources_Proc(void * lpParameter)
 	}
 
     updating_sources = 0;
-	sb_queuedtriggers |= SB_TRIGGER_SOURCESUPDATED;
+	SB_QueueTrigger(SB_TRIGGER_SOURCESUPDATED);
     return 0;
 }
 
@@ -652,7 +657,7 @@ void SB_Sources_Update(qbool full)
 {
 	source_full_update = full;
 	Update_Multiple_Sources(sources, sourcesn);
-    if (rebuild_servers_list)
+    if (SDL_AtomicGet(&rebuild_servers_list))
         Rebuild_Servers_List();
 }
 
@@ -678,26 +683,30 @@ unsigned int SB_Sources_Marked_Count(void)
 
 void Toggle_Source(source_data *s)
 {
-    s->checked = !(s->checked);
-    rebuild_servers_list = 1;
+	SB_ServerList_Lock();
+	s->checked = !s->checked;
+	SB_ServerList_Invalidate();
+	SB_ServerList_Unlock();
 }
 
 void Mark_Source(source_data *s)
 {
-    if (!s->checked)
-    {
-        s->checked = 1;
-        rebuild_servers_list = 1;
-    }
+	SB_ServerList_Lock();
+	if (!s->checked) {
+		s->checked = 1;
+		SB_ServerList_Invalidate();
+	}
+	SB_ServerList_Unlock();
 }
 
 void Unmark_Source(source_data *s)
 {
-    if (s->checked)
-    {
-        s->checked = 0;
-        rebuild_servers_list = 1;
-    }
+	SB_ServerList_Lock();
+	if (s->checked) {
+		s->checked = 0;
+		SB_ServerList_Invalidate();
+	}
+	SB_ServerList_Unlock();
 }
 
 char * next_space(char *s)
@@ -787,10 +796,13 @@ int SB_Source_Add(const char* name, const char* address, sb_source_type_t type)
 		return -1;
 	}
 
+	SB_ServerList_Lock();
 	pos = sourcesn++;
 	sources[pos] = s;
-	Mark_Source(sources[pos]);
-	Update_Source(sources[pos]);
+	s->checked = 1;
+	SB_ServerList_Invalidate();
+	SB_ServerList_Unlock();
+	Update_Source(s);
 
 	SB_Sources_Dump();
 
@@ -799,15 +811,11 @@ int SB_Source_Add(const char* name, const char* address, sb_source_type_t type)
 
 void SB_Source_Remove(int i)
 {
-	source_data *s;
-
-	if (i < 0 || i >= MAX_SOURCES) {
+	SB_ServerList_Lock();
+	if (i < 0 || i >= sourcesn || sources[i]->type == type_dummy) {
+		SB_ServerList_Unlock();
 		return;
 	}
-
-	s = sources[i];
-	if (s->type == type_dummy)
-		return;
 
 	Q_free(sources[i]);
 
@@ -819,6 +827,8 @@ void SB_Source_Remove(int i)
 				(sourcesn-i-1)*sizeof(*sources));
 	}
 	sourcesn--;
+	SB_ServerList_Invalidate();
+	SB_ServerList_Unlock();
 
 	SB_Sources_Dump();
 }
@@ -923,57 +933,78 @@ void Reload_Sources(void)
         else if (sources[i]->type == type_master || sources[i]->type == type_url)
             Precache_Source(sources[i]);
 
-    rebuild_servers_list = 1;
+	SB_ServerList_Invalidate();
     resort_sources = 1;
 	SB_ServerList_Unlock();
 }
 
-int rebuild_servers_list = 0;
+SDL_atomic_t rebuild_servers_list;
+static unsigned int serverlist_generation;
+static server_data *collected_servers[MAX_SERVERS];
+static int collected_servers_count = -1;
+
+void SB_ServerList_Invalidate(void)
+{
+	serverlist_generation++;
+	collected_servers_count = -1;
+	SDL_AtomicSet(&rebuild_servers_list, 1);
+}
+
+unsigned int SB_ServerList_Generation(void)
+{
+	return serverlist_generation;
+}
+
+int SB_ServerList_Collect(server_data *list[MAX_SERVERS])
+{
+	int count = 0;
+	int i, j;
+
+	// The graph worker and the browser can share the collection for this generation.
+	if (collected_servers_count >= 0) {
+		memcpy(list, collected_servers, collected_servers_count * sizeof(list[0]));
+		return collected_servers_count;
+	}
+
+	for (i = 0; i < sourcesn; i++) {
+		const source_data *source = sources[i];
+		if (!source->checked)
+			continue;
+
+		for (j = 0; j < source->serversn; j++) {
+			server_data *server = source->servers[j];
+			int k;
+
+			if (!server)
+				continue;
+
+			for (k = 0; k < count; k++) {
+				if (NET_CompareAdr(list[k]->address, server->address))
+					break;
+			}
+
+			if (k == count && count < MAX_SERVERS)
+				list[count++] = server;
+		}
+	}
+	memcpy(collected_servers, list, count * sizeof(list[0]));
+	collected_servers_count = count;
+	return count;
+}
 
 void Rebuild_Servers_List(void)
 {
-    int i;
-    int server_limit = sizeof(servers) / sizeof(servers[0]);
-
 	SB_ServerList_Lock();
-    serversn = 0;
-    rebuild_servers_list = 0;
-
-    for (i=0; i < sourcesn; i++)
-    {
-        if (sources[i]->checked)
-        {
-            int j;
-            for (j=0; j < sources[i]->serversn; j++)
-            {
-                int k;
-                qbool found_duplicate = false;
-
-				if (sources[i]->servers[j] == NULL)
-					continue;
-
-                // Try and find a matching address
-                for (k = 0; k < serversn && k < server_limit; k++) {
-                    if (NET_CompareAdr(servers[k]->address, sources[i]->servers[j]->address)) {
-                        found_duplicate = true;
-                        break;
-                    }
-                }
-
-                if (! found_duplicate) {
-                    // if not on list yet
-                    if (serversn < server_limit) {
-                        servers[serversn++] = sources[i]->servers[j];
-                    }
-                }
-            }
-        }
-    }
-
-    resort_servers = 1;
-    rebuild_all_players = 1;
-    Servers_pos = 0;
-    serversn_passed = serversn;
+	if (!SDL_AtomicGet(&rebuild_servers_list)) {
+		SB_ServerList_Unlock();
+		return;
+	}
+	serversn = SB_ServerList_Collect(servers);
+	resort_servers = 1;
+	rebuild_all_players = 1;
+	Servers_pos = 0;
+	serversn_passed = serversn;
+	SDL_AtomicSet(&rebuild_servers_list, 0);
 
 	SB_ServerList_Unlock();
 }
@@ -1005,54 +1036,46 @@ void DumpSource(source_data *s)
     fclose(f);
 }
 
-static void AddUnbound(server_data *s)
-{
-    if (sources[0]->serversn >= MAX_UNBOUND)
-        return;
-
-    if (IsInSource(sources[0], s))
-        return;
-
-    sources[0]->servers[sources[0]->serversn] = s;
-    (sources[0]->serversn) ++;
-    rebuild_servers_list = true;
-}
-
 void RemoveFromFileSource(source_data *source, server_data *serv)
 {
-    int i;
-    
-    if (source->serversn <= 0)
-        return;
+	int i;
 
-    for (i=0; i < source->serversn; i++)
-        if (NET_CompareAdr(source->servers[i]->address, serv->address))
-        {
-			// Only add to unbound if not in any other sources...
-			int j = 0;
-			qbool in_other_source = false;
-			for (j = 0; j < sourcesn; ++j) {
-				if (source != sources[j]) {
-					in_other_source |= IsInSource(sources[j], serv);
-				}
-			}
+	SB_ServerList_Lock();
+	for (i = 0; i < source->serversn; i++) {
+		int j;
+		qbool in_other_source = false;
 
-            // remove from source
-            if (i != source->serversn - 1)
-            {
-                memmove(source->servers+i,
-                        source->servers+i+1,
-                        (source->serversn - i - 1) * sizeof(source_data *));
-            }
-            --source->serversn;
-            DumpSource(source);
-			if (!in_other_source) {
-				// add to unbound
-				AddUnbound(serv);
-				Mark_Source(sources[0]);
+		if (!NET_CompareAdr(source->servers[i]->address, serv->address)) {
+			continue;
+		}
+
+		for (j = 0; j < sourcesn; j++) {
+			if (source != sources[j] && IsInSource(sources[j], serv)) {
+				in_other_source = true;
+				break;
 			}
-            return;
-        }
+		}
+
+		if (i != source->serversn - 1) {
+			memmove(source->servers + i, source->servers + i + 1,
+			        (source->serversn - i - 1) * sizeof(*source->servers));
+		}
+		source->serversn--;
+		SB_ServerList_Invalidate();
+
+		if (!in_other_source) {
+			source_data *unbound = sources[0];
+			if (unbound->serversn < MAX_UNBOUND && !IsInSource(unbound, serv)) {
+				unbound->servers[unbound->serversn++] = serv;
+			}
+			Mark_Source(unbound);
+		}
+		SB_ServerList_Unlock();
+
+		DumpSource(source);
+		return;
+	}
+	SB_ServerList_Unlock();
 }
 
 void AddToFileSource(source_data *source, server_data *serv)
@@ -1074,7 +1097,7 @@ void AddToFileSource(source_data *source, server_data *serv)
 	}
 
 	source->servers[source->serversn++] = Clone_Server(serv);
-	rebuild_servers_list = true;
+	SB_ServerList_Invalidate();
 
 	SB_ServerList_Unlock();
 
