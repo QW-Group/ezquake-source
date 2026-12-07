@@ -1645,6 +1645,149 @@ static void SV_QueueFullClientUpdate (client_t *client)
 	SZ_Write(&sv.reliable_datagram, msg.data, msg.cursize);
 }
 
+// The size of the entry at entry: the length the receiver holds, then the key and a zero.
+static size_t SV_ServerinfoEntrySize(const char *entry)
+{
+	return sizeof(int) + strlen(entry + sizeof(int)) + 1;
+}
+
+static void SV_ClearServerinfoKeys(serverinfo_keys_t *keys)
+{
+	Q_free(keys->data);
+	keys->pos = keys->len = keys->size = 0;
+}
+
+// Takes the entry at pos out of the queue, which leaves no gap.
+static void SV_RemoveServerinfoKey(serverinfo_keys_t *keys, size_t pos)
+{
+	size_t size = SV_ServerinfoEntrySize(keys->data + pos);
+
+	memmove(keys->data + pos, keys->data + pos + size, keys->len - pos - size);
+	keys->len -= size;
+	if (keys->pos >= keys->len) {
+		SV_ClearServerinfoKeys(keys);
+	}
+}
+
+// Appends an entry. The entries still to send move to the start before the buffer grows.
+static void SV_AppendServerinfoKey(serverinfo_keys_t *keys, const char *key, int held)
+{
+	size_t size = sizeof(int) + strlen(key) + 1;
+
+	if (keys->len + size > keys->size && keys->pos) {
+		memmove(keys->data, keys->data + keys->pos, keys->len - keys->pos);
+		keys->len -= keys->pos;
+		keys->pos = 0;
+	}
+	if (keys->len + size > keys->size) {
+		keys->size = keys->len + size;
+		keys->size += keys->size / 2;
+		keys->data = Q_realloc(keys->data, keys->size);
+	}
+	memcpy(keys->data + keys->len, &held, sizeof(int));
+	memcpy(keys->data + keys->len + sizeof(int), key, size - sizeof(int));
+	keys->len += size;
+}
+
+void SV_QueueServerinfoKey(serverinfo_queue_t *queue, const char *key, int held, int now)
+{
+	serverinfo_keys_t *keys;
+	size_t pos;
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		keys = &queue->keys[i];
+		for (pos = keys->pos; pos < keys->len; pos += SV_ServerinfoEntrySize(keys->data + pos)) {
+			if (!strcmp(keys->data + pos + sizeof(int), key)) {
+				break;
+			}
+		}
+		if (pos < keys->len) {
+			// the receiver still holds the value it had when the key was first queued
+			memcpy(&held, keys->data + pos, sizeof(int));
+			if ((now > held) == i) {
+				return;
+			}
+			SV_RemoveServerinfoKey(keys, pos);
+			break;
+		}
+	}
+	SV_AppendServerinfoKey(&queue->keys[now > held], key, held);
+}
+
+void SV_ClearServerinfoQueue(serverinfo_queue_t *queue)
+{
+	SV_ClearServerinfoKeys(&queue->keys[0]);
+	SV_ClearServerinfoKeys(&queue->keys[1]);
+}
+
+// The queue the next key goes out from: keys[1] only when keys[0] is empty; NULL when both are.
+static serverinfo_keys_t *SV_NextServerinfoKeys(serverinfo_queue_t *queue)
+{
+	if (queue->keys[0].data) {
+		return &queue->keys[0];
+	}
+	return queue->keys[1].data ? &queue->keys[1] : NULL;
+}
+
+// Takes the first key, which the caller sent, off the queue.
+static void SV_ServerinfoKeySent(serverinfo_keys_t *keys)
+{
+	keys->pos += SV_ServerinfoEntrySize(keys->data + keys->pos);
+	if (keys->pos >= keys->len) {
+		SV_ClearServerinfoKeys(keys);
+	}
+}
+
+// Sends the client its next queued key while it has no back buffers and its message
+// is under half full; false when it sent nothing.
+static qbool SV_SendQueuedServerinfoKey(client_t *client)
+{
+	serverinfo_keys_t *keys = SV_NextServerinfoKeys(&client->serverinfo_queue);
+	char *key, *value;
+
+	if (!keys || client->num_backbuf
+	    || client->netchan.message.cursize >= client->netchan.message.maxsize / 2) {
+		return false;
+	}
+
+	// a key the serverinfo no longer has goes out with an empty value, which removes it
+	key = keys->data + keys->pos + sizeof(int);
+	value = Info_ValueForKey(svs.info, key);
+	ClientReliableWrite_Begin(client, svc_serverinfo, 1 + (int)strlen(key) + 1 + (int)strlen(value) + 1);
+	ClientReliableWrite_String(client, key);
+	ClientReliableWrite_String(client, value);
+	SV_ServerinfoKeySent(keys);
+	return true;
+}
+
+// Writes the next key queued for the MVD while the demo frame holds less than half
+// of one MVD message; false when it wrote nothing.
+static qbool SV_MVDWriteQueuedServerinfoKey(void)
+{
+	serverinfo_keys_t *keys = SV_NextServerinfoKeys(&demo.recorder.serverinfo_queue);
+	char *key, *value;
+	int size;
+
+	if (!sv.mvdrecording || !keys
+	    || demo.frames[demo.parsecount & UPDATE_MASK]._buf_.cursize >= MAX_MVD_SIZE / 2) {
+		return false;
+	}
+
+	key = keys->data + keys->pos + sizeof(int);
+	value = Info_ValueForKey(svs.info, key);
+	size = 1 + (int)strlen(key) + 1 + (int)strlen(value) + 1;
+	// a failed write ends the recording, which empties the queue
+	if (!MVDWrite_Begin(dem_all, 0, size)) {
+		return false;
+	}
+	MVD_MSG_WriteByte(svc_serverinfo);
+	MVD_MSG_WriteString(key);
+	MVD_MSG_WriteString(value);
+	SV_ServerinfoKeySent(keys);
+	return true;
+}
+
 /*
 =======================
 SV_UpdateToReliableMessages
@@ -1730,7 +1873,14 @@ static void SV_UpdateToReliableMessages (void)
 			}
 		}
 
+		// queued serverinfo keys, as many as fit without back buffers
+		while (SV_SendQueuedServerinfoKey (sv_client))
+			;
 	}
+
+	// and those queued for the MVD, as many as keep its frame small
+	while (SV_MVDWriteQueuedServerinfoKey ())
+		;
 
 	if (sv.datagram.overflowed)
 		SZ_Clear (&sv.datagram);

@@ -1317,6 +1317,7 @@ out:
 	// next fresh record start the struct is memset anyway.
 	if (!sv.mvdrecording) {
 		SV_ClearEntityHistory(&demo.recorder);
+		SV_ClearServerinfoQueue(&demo.recorder.serverinfo_queue);
 		SV_MVD_FreeRecorderCSQC();
 	}
 #ifdef SV_HAS_BROADCAST
@@ -1501,6 +1502,7 @@ qbool SV_MVD_Record (mvddest_t *dest, qbool mapchange)
     	// so demo.dest and demo.pendingdest is not overwriten
 		SV_MVD_ClearRD();
 		SV_ClearEntityHistory(&demo.recorder);
+		SV_ClearServerinfoQueue(&demo.recorder.serverinfo_queue);
 		memset(&demo, 0, offsetof(demo_t, mem_set_point));
 		if (sv.demo_format == 1) {
 			demo.prevtime = sv.time;

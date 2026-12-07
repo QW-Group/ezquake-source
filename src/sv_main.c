@@ -356,6 +356,7 @@ void SV_Shutdown (char *finalmsg)
 		Info_RemoveAll(&svs.clients[i]._userinfoshort_ctx_);
 		SV_RD_ClearClient(&svs.clients[i]);
 		SV_ClearEntityHistory(&svs.clients[i]);
+		SV_ClearServerinfoQueue(&svs.clients[i].serverinfo_queue);
 	}
 	memset (svs.clients, 0, sizeof(svs.clients));
 	svs.lastuserid = 0;
@@ -453,6 +454,7 @@ void SV_DropClient(client_t* drop)
 {
 	SV_RD_ClearClient(drop);
 	SV_ClearEntityHistory(drop);
+	SV_ClearServerinfoQueue(&drop->serverinfo_queue);
 	//bliP: cuff, mute ->
 	SV_SavePenaltyFilter (drop, ft_mute, drop->lockedtill);
 	SV_SavePenaltyFilter (drop, ft_cuff, drop->cuff_time);
@@ -1459,6 +1461,7 @@ static void SVC_DirectConnect (void)
 	// this is the only place a client_t is ever initialized
 	SV_RD_ClearClient(newcl);
 	SV_ClearEntityHistory(newcl);
+	SV_ClearServerinfoQueue(&newcl->serverinfo_queue);
 	memset (newcl, 0, sizeof(*newcl));
 
 	newcl->userid = SV_GenerateUserID();

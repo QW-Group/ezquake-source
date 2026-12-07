@@ -1367,24 +1367,38 @@ void SV_ConSay_f(void)
 	SV_Write_Log(CONSOLE_LOG, 1, text);
 }
 
-void SV_SendServerInfoChange(char *key, char *value)
+void SV_SendServerInfoChange(char *key, int held)
 {
+	client_t *client;
+	int i, now;
+
 	if (!sv.state)
 		return;
 
-	MSG_WriteByte (&sv.reliable_datagram, svc_serverinfo);
-	MSG_WriteString (&sv.reliable_datagram, key);
-	MSG_WriteString (&sv.reliable_datagram, value);
+	// SV_UpdateToReliableMessages sends the key with the value the serverinfo holds then.
+	now = (int)strlen(Info_ValueForKey(svs.info, key));
+	for (i = 0, client = svs.clients; i < MAX_CLIENTS; i++, client++) {
+		if (client->state >= cs_preconnected) {
+			SV_QueueServerinfoKey(&client->serverinfo_queue, key, held, now);
+		}
+	}
+	if (sv.mvdrecording) {
+		SV_QueueServerinfoKey(&demo.recorder.serverinfo_queue, key, held, now);
+	}
 }
 
 //Cvar system calls this when a CVAR_SERVERINFO cvar changes
 void SV_ServerinfoChanged (char *key, char *string)
 {
+	int held;
+
 	string = Cvar_ServerInfoValue(key, string);
 
 	if (strcmp(string, Info_ValueForKey (svs.info, key))) {
+		// what a receiver holds unless the key is queued for it, before the setter changes it
+		held = (int)strlen(Info_ValueForKey (svs.info, key));
 		Info_SetValueForKey (svs.info, key, string, MAX_SERVERINFO_STRING);
-		SV_SendServerInfoChange (key, string);
+		SV_SendServerInfoChange (key, held);
 	}
 }
 

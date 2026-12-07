@@ -562,6 +562,7 @@ static void Cmd_New_f (void)
 	MSG_WriteByte (&sv_client->netchan.message, sv.edicts->v->sounds);
 
 	// send server info string
+	SV_ClearServerinfoQueue (&sv_client->serverinfo_queue);
 	MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
 	MSG_WriteString (&sv_client->netchan.message, va("fullserverinfo \"%s\"\n", svs.info) );
 
