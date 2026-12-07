@@ -2390,7 +2390,7 @@ static void CL_WriteDemoPimpMessage(void)
 
 	SZ_Init(&msg, data, sizeof(data));
 	MSG_WriteLong(&msg, cls.netchan.incoming_sequence + 1);
-	MSG_WriteLong(&msg, cls.netchan.incoming_acknowledged | (cls.netchan.incoming_reliable_acknowledged << 31));
+	MSG_WriteLong(&msg, cls.netchan.incoming_acknowledged | ((unsigned)cls.netchan.incoming_reliable_acknowledged << 31));
 	MSG_WriteByte(&msg, svc_print);
 	MSG_WriteByte(&msg, PRINT_HIGH);
 	MSG_WriteString(&msg, EZ_QWD_SIGNOFF);
