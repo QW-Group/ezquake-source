@@ -2566,6 +2566,13 @@
         }
       ]
     },
+    "cl_serverinfo_bytelimit": {
+      "default": "8192",
+      "desc": "Size in bytes of the client's copy of the serverinfo, which holds a string of one character less.",
+      "group-id": "21",
+      "remarks": "At least 512, and not less than the copy holds now; a size that cannot be allocated is refused. Keys of a fullserverinfo string that do not fit are left out, with one line printed for the string; a serverinfo update that does not fit is ignored, with a line printed for each. A server sets the size of its own serverinfo.",
+      "type": "integer"
+    },
     "cl_shownet": {
       "default": "0",
       "desc": "This variable toggles the display of current net info.",
@@ -20368,6 +20375,20 @@
     "sv_sayteam_to_spec": {
       "group-id": "43",
       "type": ""
+    },
+    "sv_serverinfo_bytelimit": {
+      "default": "8192",
+      "desc": "Size in bytes of the serverinfo, which holds a string of one character less.",
+      "group-id": "43",
+      "remarks": "At least 512, and not less than the serverinfo holds now; a size that cannot be allocated is refused. A key that does not fit is refused when it is set, with a line printed. A client keeps as much of the serverinfo as its own copy holds: this client as much as cl_serverinfo_bytelimit allows, older clients 511 characters.",
+      "type": "integer"
+    },
+    "sv_serverinfo_priority": {
+      "default": "*z_ext,deathmatch,status,hostname,map,timelimit,fraglimit,maxclients,maxspectators,maxfps,fpd,teamplay,*admin,*gamedir,*version,*",
+      "desc": "Order of the serverinfo keys in the fullserverinfo string a client or a recording starts with, which holds at most 511 characters, and in the serverinfo line of a status reply.",
+      "group-id": "43",
+      "remarks": "A comma-separated list of keys, earlier ones first. * stands for the star keys the list does not name, and any other key comes after the list; those go in the order they were last set. Keys that do not fit in the string reach a client one by one when it spawns, and a recording right after the string; a status reply leaves out the keys that do not fit in its line.",
+      "type": "string"
     },
     "sv_serverip": {
       "group-id": "43",

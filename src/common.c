@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "common.h"
+#include <limits.h>
 #include <sys/stat.h>
 
 #ifdef _WIN32
@@ -28,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <shlobj.h>
 #include <errno.h>
 #else
+#include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
 #endif
@@ -1011,7 +1013,7 @@ void Info_SetValueForStarKeyEx (char *s, char *key, char *value, int maxsize, qb
 	if (*(v = Info_ValueForKey(s, key))) {
 		// key exists, make sure we have enough room for new value, if we don't,
 		// don't change it!
-		if ((int) (strlen(value) - strlen(v) + strlen(s)) >= maxsize) {
+		if (strlen(value) - strlen(v) + strlen(s) >= (size_t) maxsize) {
 			Com_Printf ("Info string length exceeded\n");
 			return;
 		}
@@ -1022,7 +1024,7 @@ void Info_SetValueForStarKeyEx (char *s, char *key, char *value, int maxsize, qb
 
 	snprintf (new, sizeof (new), "\\%s\\%s", key, value);
 
-	if ((int) (strlen(new) + strlen(s)) >= maxsize) {
+	if (strlen(new) + strlen(s) >= (size_t) maxsize) {
 		Com_Printf ("Info string length exceeded\n");
 		return;
 	}
@@ -1126,6 +1128,197 @@ void Info_Print (char *s) {
 			s++;
 		Com_Printf ("%s\n", value);
 	}
+}
+
+const char *Info_NextPair(const char *s, char *key, char *value)
+{
+	const char *v;
+	size_t keylen, valuelen;
+
+	while (1) {
+		if (*s == '\\') {
+			s++;
+		}
+		if (!*s) {
+			return NULL;
+		}
+
+		keylen = strcspn(s, "\\");
+		if (!s[keylen]) {
+			return NULL; // a key without a value ends the string
+		}
+		v = s + keylen + 1;
+		valuelen = strcspn(v, "\\");
+
+		if (keylen && keylen < MAX_INFO_VALUE && valuelen < MAX_INFO_VALUE) {
+			memcpy(key, s, keylen);
+			key[keylen] = 0;
+			memcpy(value, v, valuelen);
+			value[valuelen] = 0;
+			return v + valuelen;
+		}
+		s = v + valuelen;
+	}
+}
+
+// Returns the position after the next entry of a comma-separated list, or NULL at its end.
+// name and len get the entry without the spaces around it, which may leave it empty.
+static const char *Info_NextListName(const char *list, const char **name, int *len)
+{
+	const char *end;
+
+	if (!list || !*list) {
+		return NULL;
+	}
+	while (*list == ' ') {
+		list++;
+	}
+	end = list + strcspn(list, ",");
+	*name = list;
+	*len = (int)(end - list);
+	while (*len && list[*len - 1] == ' ') {
+		(*len)--;
+	}
+	return *end ? end + 1 : end;
+}
+
+// True when the list has the len characters at name as an entry before the entry at stop,
+// or anywhere when stop is NULL.
+static qbool Info_ListNames(const char *list, const char *stop, const char *name, int len)
+{
+	const char *n;
+	int l;
+
+	while ((list = Info_NextListName(list, &n, &l)) && n != stop) {
+		if (l == len && !memcmp(n, name, len)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// A key named in the list, as opposed to one that "*" stands for.
+static qbool Info_KeyNamed(const char *list, const char *key)
+{
+	return strcmp(key, "*") && Info_ListNames(list, NULL, key, (int)strlen(key));
+}
+
+// Reads the first pair of info whose key is the len characters at name into key and value.
+static qbool Info_FindPair(const char *info, const char *name, int len, char *key, char *value)
+{
+	const char *s = info;
+
+	while ((s = Info_NextPair(s, key, value))) {
+		if ((int)strlen(key) == len && !memcmp(key, name, len)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static qbool Info_AppendPair(char *out, int outsize, int *len, const char *key, const char *value)
+{
+	int keylen = (int)strlen(key), valuelen = (int)strlen(value);
+
+	if (*len + keylen + valuelen + 2 >= outsize) {
+		return false;
+	}
+	out[(*len)++] = '\\';
+	memcpy(out + *len, key, keylen);
+	*len += keylen;
+	out[(*len)++] = '\\';
+	memcpy(out + *len, value, valuelen);
+	*len += valuelen;
+	out[*len] = 0;
+	return true;
+}
+
+int Info_PackString(const char *info, char *out, int outsize, const char *priority)
+{
+	char key[MAX_INFO_VALUE], value[MAX_INFO_VALUE];
+	const char *s, *list, *name;
+	qbool stars = false;
+	int namelen, len = 0, left = 0;
+
+	if (outsize > 0) {
+		out[0] = 0;
+	}
+
+	for (list = priority; (list = Info_NextListName(list, &name, &namelen));) {
+		if (!namelen || Info_ListNames(priority, name, name, namelen)) {
+			continue; // empty, or named before
+		}
+
+		if (namelen != 1 || *name != '*') {
+			if (Info_FindPair(info, name, namelen, key, value) && !Info_AppendPair(out, outsize, &len, key, value)) {
+				left++;
+			}
+			continue;
+		}
+
+		stars = true;
+		for (s = info; (s = Info_NextPair(s, key, value));) {
+			if (key[0] != '*' || Info_KeyNamed(priority, key)) {
+				continue;
+			}
+			if (!Info_AppendPair(out, outsize, &len, key, value)) {
+				left++;
+			}
+		}
+	}
+
+	for (s = info; (s = Info_NextPair(s, key, value));) {
+		if ((stars && key[0] == '*') || Info_KeyNamed(priority, key)) {
+			continue;
+		}
+		if (!Info_AppendPair(out, outsize, &len, key, value)) {
+			left++;
+		}
+	}
+
+	return left;
+}
+
+qbool Info_ResizeServerinfo(char **info, int *size, const char *name, const char *value)
+{
+	char *end, *resized;
+	long newsize;
+	int used = (int)strlen(*info) + 1;
+	int oldsize = *size;
+
+#ifndef SERVERONLY
+	// a print trigger runs while code is reading the serverinfo
+	if (cbuf_current == &cbuf_safe) {
+		Com_Printf("%s cannot be changed in message triggers\n", name);
+		return false;
+	}
+#endif
+	// the sizes are int, and long is wider on some platforms
+	errno = 0;
+	newsize = strtol(value, &end, 10);
+	if (end == value || *end || errno == ERANGE || newsize < MIN_SERVERINFO_BYTELIMIT || newsize > INT_MAX) {
+		Com_Printf("%s must be an integer of at least %d\n", name, MIN_SERVERINFO_BYTELIMIT);
+		return false;
+	}
+	if (newsize < used) {
+		Com_Printf("%s must be at least %d to hold the current serverinfo\n", name, used);
+		return false;
+	}
+
+	if (newsize != oldsize) {
+		resized = Q_tryrealloc(*info, (size_t)newsize);
+		if (!resized) {
+			Com_Printf("%s: not enough memory for %ld bytes\n", name, newsize);
+			return false;
+		}
+		if (newsize > oldsize) {
+			// zeroed, as Q_malloc leaves a new buffer
+			memset(resized + oldsize, 0, (size_t)(newsize - oldsize));
+		}
+		*info = resized;
+	}
+	*size = (int)newsize;
+	return true;
 }
 
 //============================================================

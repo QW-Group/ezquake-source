@@ -603,7 +603,8 @@ typedef struct {
 typedef struct {
 	int			servercount;		///< server identification for prespawns
 
-	char		serverinfo[MAX_SERVERINFO_STRING];
+	char		*serverinfo;		///< serverinfo_size bytes; CL_ClearState keeps and empties it
+	int			serverinfo_size;	///< cl_serverinfo_bytelimit
 
 	int			protoversion;
 	// some important serverinfo keys are mirrored here:
@@ -929,6 +930,8 @@ extern byte		*host_colormap;
 // cl_main
 
 void CL_Init (void);
+// Allocates cl.serverinfo at the default size; CL_Init applies cl_serverinfo_bytelimit.
+void CL_InitServerinfo (void);
 void CL_ClearState (void);
 void CL_BeginServerConnect(void);
 void CL_Disconnect (void);

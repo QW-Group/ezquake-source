@@ -561,9 +561,11 @@ static void Cmd_New_f (void)
 	MSG_WriteByte (&sv_client->netchan.message, svc_cdtrack);
 	MSG_WriteByte (&sv_client->netchan.message, sv.edicts->v->sounds);
 
-	// send server info string
-	MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
-	MSG_WriteString (&sv_client->netchan.message, va("fullserverinfo \"%s\"\n", svs.info) );
+	// send server info string, cut to what older clients take and to leave 128 bytes for
+	// what is written unchecked until the client spawns; Cmd_Begin_f queues the rest
+	SV_ClearServerinfoQueue (&sv_client->serverinfo_queue);
+	SV_WriteFullServerinfo (&sv_client->netchan.message, sv_client->serverinfo_sent,
+	                        sizeof(sv_client->serverinfo_sent), 128);
 
 	//bliP: player logging
 	SV_LogPlayer(sv_client, "connect", 1);
@@ -1064,6 +1066,27 @@ static void SV_SpawnSpectator (void)
 	}
 }
 
+// Queues the keys in which the fullserverinfo string the client was sent and the serverinfo
+// differ, with the length of the value the client holds from the string.
+static void SV_QueueServerinfoDiff(client_t *client)
+{
+	char key[MAX_INFO_VALUE], value[MAX_INFO_VALUE], *sent;
+	const char *s;
+
+	for (s = client->serverinfo_sent; (s = Info_NextPair(s, key, value));) {
+		if (!*Info_ValueForKey(svs.info, key)) {
+			SV_QueueServerinfoKey(&client->serverinfo_queue, key, (int)strlen(value), 0);
+		}
+	}
+
+	for (s = svs.info; (s = Info_NextPair(s, key, value));) {
+		sent = Info_ValueForKey(client->serverinfo_sent, key);
+		if (strcmp(value, sent)) {
+			SV_QueueServerinfoKey(&client->serverinfo_queue, key, (int)strlen(sent), (int)strlen(value));
+		}
+	}
+}
+
 /*
 ==================
 Cmd_Begin_f
@@ -1088,6 +1111,10 @@ static void Cmd_Begin_f (void)
 	}
 
 	sv_client->state = cs_spawned;
+
+	// Queue the keys the string of Cmd_New_f left out or that changed since. From here on,
+	// as the client is spawned, a change is queued for it when it is made.
+	SV_QueueServerinfoDiff (sv_client);
 
 	if (!sv.loadgame)
 	{

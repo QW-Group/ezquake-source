@@ -36,7 +36,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define __qtime_t uint64_t
 
 void SCR_RSShot_f (void);
-void CL_ProcessServerInfo(void);
+void CL_SetFullServerinfo(const char *info);
 void SV_Serverinfo_f(void);
 void S_StopAllSounds(void);
 
@@ -1031,18 +1031,10 @@ void CL_Changing_f (void) {
 
 //Sent by server when serverinfo changes
 void CL_FullServerinfo_f (void) {
-	char *p;
-
 	if (Cmd_Argc() != 2)
 		return;
 
-	strlcpy (cl.serverinfo, Cmd_Argv(1), sizeof(cl.serverinfo));
-
-	p = Info_ValueForKey (cl.serverinfo, "*cheats");
-	if (*p)
-		Com_Printf ("== Cheats are enabled ==\n");
-
-	CL_ProcessServerInfo ();
+	CL_SetFullServerinfo (Cmd_Argv(1));
 }
 
 void CL_R_DrawViewModel_f (void) {

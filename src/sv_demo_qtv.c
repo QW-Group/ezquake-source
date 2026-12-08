@@ -2257,19 +2257,26 @@ void Qtv_List_f(void)
 }
 
 // Very similar to Qtv_list_f, but for disconnected clients.
-void QTV_Streams_List (void)
+// Prints the stream lines only when print is set; returns their total length either way.
+int QTV_Streams_List (qbool print)
 {
 	mvddest_t *dst;
+	char *line;
+	int len = 0;
 	for (dst = demo.dest; dst; dst = dst->nextdest) {
 		if (dst->desttype == DEST_STREAM && (!dst->reverse || (!dst->error && dst->qtvstreamid))) {
 			int qtv_users = QTVsv_UsersCount (dst);
 
 			if (dst->qtvaddress[0])
-				SV_AddToRedirect(va("qtv %d \"%s\" \"%d@%s\" %d\n", dst->id, dst->qtvname, dst->qtvstreamid, dst->qtvaddress, qtv_users));
+				line = va("qtv %d \"%s\" \"%d@%s\" %d\n", dst->id, dst->qtvname, dst->qtvstreamid, dst->qtvaddress, qtv_users);
 			else
-				SV_AddToRedirect(va("qtv %d \"%s\" \"\" %d\n", dst->id, dst->qtvname, qtv_users));
+				line = va("qtv %d \"%s\" \"\" %d\n", dst->id, dst->qtvname, qtv_users);
+			len += (int)strlen(line);
+			if (print)
+				SV_AddToRedirect(line);
 		}
 	}
+	return len;
 }
 
 // Expose user list to disconnected clients.

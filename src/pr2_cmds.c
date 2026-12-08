@@ -2347,6 +2347,7 @@ int PF2_Add_Bot(char *name, int bottomcolor, int topcolor, char *skin)
 	}
 
 	SV_ClearEntityHistory(newcl);
+	SV_ClearServerinfoQueue(&newcl->serverinfo_queue);
 	memset(newcl, 0, sizeof(*newcl));
 	edictnum = (newcl - svs.clients) + 1;
 	ent = EDICT_NUM(edictnum);
@@ -2435,6 +2436,7 @@ void RemoveBot(client_t *cl)
 		return;
 
 	SV_ClearEntityHistory(cl);
+	SV_ClearServerinfoQueue(&cl->serverinfo_queue);
 	pr_global_struct->self = EDICT_TO_PROG(cl->edict);
 	if ( sv_vm )
 		PR2_GameClientDisconnect(0);

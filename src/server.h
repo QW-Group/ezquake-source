@@ -274,6 +274,19 @@ typedef struct
 #define MAX_WEAPONSWITCH_OPTIONS    10
 #endif
 
+// Serverinfo keys still to send, from pos to len of the size bytes at data. An entry is the
+// length of the value the receiver holds for the key, an int, then the key and a zero.
+typedef struct serverinfo_keys_s {
+	char			*data;
+	size_t			pos, len, size;
+} serverinfo_keys_t;
+
+// keys[0] holds the keys whose value in the serverinfo is not longer than the receiver's, keys[1]
+// the others, sent only when keys[0] is empty, so a receiver as large as the server has room.
+typedef struct serverinfo_queue_s {
+	serverinfo_keys_t	keys[2];
+} serverinfo_queue_t;
+
 typedef struct client_s
 {
 	sv_client_state_t	state;
@@ -329,6 +342,11 @@ typedef struct client_s
 	byte			backbuf_data[MAX_BACK_BUFFERS][MAX_MSGLEN];
 
 	char			stufftext_buf[MAX_STUFFTEXT];
+
+	// the fullserverinfo string of the last Cmd_New_f, which Cmd_Begin_f completes
+	char			serverinfo_sent[MAX_FULLSERVERINFO_STRING];
+	// serverinfo keys still to send to the client, a few each frame
+	serverinfo_queue_t	serverinfo_queue;
 
 	// Use SV_ClientConnectedTime & SV_ClientGameTime instead
 	double          connection_started_realtime; // or time of disconnect for zombies
@@ -732,7 +750,8 @@ typedef struct
 	int             heartbeat_sequence;
 	svstats_t       stats;
 
-	char            info[MAX_SERVERINFO_STRING];
+	char            *info;          // the serverinfo, info_size bytes
+	int             info_size;      // sv_serverinfo_bytelimit
 
 #ifdef PROTOCOL_VERSION_FTE
 	unsigned int fteprotocolextensions;
@@ -845,6 +864,7 @@ extern	cvar_t	sv_maxspeed;
 extern	cvar_t	sv_mintic, sv_maxtic, sv_maxfps;
 extern	cvar_t	sv_calcphs;
 extern	cvar_t	sv_antilag, sv_antilag_no_pred, sv_antilag_projectiles;
+extern	cvar_t	sv_serverinfo_priority;
 
 extern	int current_skill;
 
@@ -1056,6 +1076,11 @@ void SV_BroadcastPrintf(int level, char *fmt, ...);
 #define BPRINT_IGNORECONSOLE (1<<3) // broad cast print will not be put in server console
 void SV_BroadcastPrintfEx (int level, int flags, char *fmt, ...);
 void SV_BroadcastCommand (char *fmt, ...);
+// Queues a key for a receiver that holds a value of held characters for it, where the serverinfo
+// holds one of now, 0 for none; a queued key keeps its held and moves only when it changes side.
+void SV_QueueServerinfoKey (serverinfo_queue_t *queue, const char *key, int held, int now);
+// Empties a queue of serverinfo keys and frees it.
+void SV_ClearServerinfoQueue (serverinfo_queue_t *queue);
 int SV_ItemsStat (edict_t *ent);
 void SV_SendClientMessages (void);
 void SV_SendDemoMessage(void);
@@ -1083,7 +1108,11 @@ void SV_VoiceSendPacket(client_t *client, sizebuf_t *buf);
 //
 void SV_Status_f (void);
 void SV_ServerinfoChanged (char *key, char *string);
-void SV_SendServerInfoChange (char *key, char *value);
+// Queues a changed key for the receivers; held is the length of the value it had before.
+void SV_SendServerInfoChange (char *key, int held);
+// Writes a fullserverinfo stufftext to msg that leaves reserve bytes of it free. The
+// string, in the order of sv_serverinfo_priority, is kept in first, size bytes.
+void SV_WriteFullServerinfo (sizebuf_t *msg, char *first, int size, int reserve);
 void SV_KickClient(client_t* client, const char* reason);
 
 //
@@ -1240,7 +1269,7 @@ void SV_QTV_ShutdownReverse(void);
 
 void DemoWriteQTV (sizebuf_t *msg);
 void QTVsv_FreeUserList(mvddest_t *d);
-void QTV_Streams_List (void);
+int QTV_Streams_List (qbool print);
 void QTV_Streams_UserList (void);
 void QTV_Client_UserList (client_t *client);
 const char* SV_MVDDemoName(void);

@@ -236,9 +236,9 @@ static void SV_LoadCSQC(void)
 	if (!SV_CSQCActive() || !(file = FS_LoadGameTempFile(sv_csqc_progname.string, &size)))
 	{
 		sv.csqcchecksum = 0;
-		Info_SetValueForStarKey(svs.info, "*csprogs", "", MAX_SERVERINFO_STRING);
-		Info_SetValueForStarKey(svs.info, "*csprogssize", "", MAX_SERVERINFO_STRING);
-		Info_SetValueForStarKey(svs.info, "*csprogsname", "", MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey(svs.info, "*csprogs", "", svs.info_size);
+		Info_SetValueForStarKey(svs.info, "*csprogssize", "", svs.info_size);
+		Info_SetValueForStarKey(svs.info, "*csprogsname", "", svs.info_size);
 		return;
 	}
 
@@ -246,10 +246,10 @@ static void SV_LoadCSQC(void)
 		char text[64];
 		sv.csqcchecksum = Com_BlockChecksum(file, size);
 		sprintf(text, "0x%x", sv.csqcchecksum);
-		Info_SetValueForStarKey(svs.info, "*csprogs", text, MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey(svs.info, "*csprogs", text, svs.info_size);
 		sprintf(text, "0x%x", (unsigned int)size);
-		Info_SetValueForStarKey(svs.info, "*csprogssize", text, MAX_SERVERINFO_STRING);
-		Info_SetValueForStarKey(svs.info, "*csprogsname", sv_csqc_progname.string, MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey(svs.info, "*csprogssize", text, svs.info_size);
+		Info_SetValueForStarKey(svs.info, "*csprogsname", sv_csqc_progname.string, svs.info_size);
 	}
 }
 #endif
@@ -484,11 +484,11 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 
 	if ((sv_cheats.value || devmap) && !sv_allow_cheats) {
 		sv_allow_cheats = true;
-		Info_SetValueForStarKey (svs.info, "*cheats", "ON", MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey (svs.info, "*cheats", "ON", svs.info_size);
 	}
 	else if ((!sv_cheats.value && !devmap) && sv_allow_cheats) {
 		sv_allow_cheats = false;
-		Info_SetValueForStarKey (svs.info, "*cheats", "", MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey (svs.info, "*cheats", "", svs.info_size);
 	}
 
 
@@ -802,7 +802,7 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	SV_CreateBaseline ();
 	sv.signon_buffer_size[sv.num_signon_buffers-1] = sv.signon.cursize;
 
-	Info_SetValueForKey (svs.info, "map", sv.mapname, MAX_SERVERINFO_STRING);
+	Info_SetValueForKey (svs.info, "map", sv.mapname, svs.info_size);
 
 	// calltimeofday.
 	{

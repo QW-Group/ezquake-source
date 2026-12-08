@@ -685,6 +685,49 @@ static int CL_WriteRDCurrentState(qbool mvd, int seq)
 	return seq;
 }
 
+/* Write a startup message and clear the buffer; return the next QWD startup sequence. */
+static int CL_WriteStartupMessage(sizebuf_t *buf, qbool mvd, int seq)
+{
+	if (mvd) {
+		CL_WriteRecordMVDMessage(buf);
+	}
+	else {
+		CL_WriteStartupDemoMessage(buf, seq++);
+	}
+	SZ_Clear(buf);
+	return seq;
+}
+
+/* Write as svc_serverinfo each key that the fullserverinfo string first lacks or holds
+ * with another value; return the next QWD startup sequence. */
+static int CL_WriteStartupServerinfoKeys(sizebuf_t *buf, char *first, qbool mvd, int seq)
+{
+	char key[MAX_INFO_VALUE], value[MAX_INFO_VALUE];
+	const char *s = cl.serverinfo;
+	int size;
+
+	while ((s = Info_NextPair(s, key, value))) {
+		if (!strcmp(value, Info_ValueForKey(first, key))) {
+			continue;
+		}
+		// a later copy of a key that the first copy hides must not replace it on playback
+		if (strcmp(value, Info_ValueForKey(cl.serverinfo, key))) {
+			continue;
+		}
+		size = 1 + (int)strlen(key) + 1 + (int)strlen(value) + 1;
+		if (buf->cursize && buf->cursize + size > MAX_MSGLEN / 2) {
+			seq = CL_WriteStartupMessage(buf, mvd, seq);
+		}
+		MSG_WriteByte(buf, svc_serverinfo);
+		MSG_WriteString(buf, key);
+		MSG_WriteString(buf, value);
+	}
+	if (buf->cursize) {
+		seq = CL_WriteStartupMessage(buf, mvd, seq);
+	}
+	return seq;
+}
+
 //
 // Write startup data to demo (called when demo started and cls.state == ca_active)
 //
@@ -692,6 +735,7 @@ static void CL_WriteStartupData (void)
 {
 	sizebuf_t buf;
 	char buf_data[MAX_MSGLEN * 2], *s;
+	char first[MAX_FULLSERVERINFO_STRING];
 	int n, i, j, seq = 1;
 	entity_t *ent;
 	entity_state_t *es, blankes;
@@ -714,13 +758,17 @@ static void CL_WriteStartupData (void)
 	MSG_WriteByte (&buf, svc_cdtrack);
 	MSG_WriteByte (&buf, 0); // None in demos
 
-	// Send server info string.
+	// Send server info string, cut to what older clients take.
+	Info_PackString (cl.serverinfo, first, sizeof(first), SERVERINFO_PRIORITY);
 	MSG_WriteByte (&buf, svc_stufftext);
-	MSG_WriteString (&buf, va("fullserverinfo \"%s\"\n", cl.serverinfo));
+	MSG_WriteString (&buf, va("fullserverinfo \"%s\"\n", first));
 
 	// Flush the buffer to the demo file and then clear it.
 	CL_WriteStartupDemoMessage (&buf, seq++);
 	SZ_Clear (&buf);
+
+	// Then the keys that did not fit.
+	seq = CL_WriteStartupServerinfoKeys (&buf, first, false, seq);
 
 	//
 	// Write the soundlist.
@@ -1049,6 +1097,7 @@ void CL_WriteMVDStartupData(void)
 {
 	sizebuf_t	buf;
 	unsigned char buf_data[MAX_MSGLEN * 4];
+	char first[MAX_FULLSERVERINFO_STRING];
 	player_info_t *player;
 	entity_state_t *es, blankes;
 	entity_t *ent;
@@ -1121,13 +1170,17 @@ void CL_WriteMVDStartupData(void)
 	MSG_WriteByte (&buf, svc_cdtrack);
 	MSG_WriteByte (&buf, 0); // None in demos.
 
-	// Send server info string.
+	// Send server info string, cut to what older clients take.
+	Info_PackString (cl.serverinfo, first, sizeof(first), SERVERINFO_PRIORITY);
 	MSG_WriteByte (&buf, svc_stufftext);
-	MSG_WriteString (&buf, va("fullserverinfo \"%s\"\n", cl.serverinfo));
+	MSG_WriteString (&buf, va("fullserverinfo \"%s\"\n", first));
 
 	// Flush packet.
 	CL_WriteRecordMVDMessage (&buf);
 	SZ_Clear (&buf);
+
+	// Then the keys that did not fit.
+	CL_WriteStartupServerinfoKeys (&buf, first, true, 0);
 
 	//
 	// Soundlist.
@@ -2337,7 +2390,7 @@ static void CL_WriteDemoPimpMessage(void)
 
 	SZ_Init(&msg, data, sizeof(data));
 	MSG_WriteLong(&msg, cls.netchan.incoming_sequence + 1);
-	MSG_WriteLong(&msg, cls.netchan.incoming_acknowledged | (cls.netchan.incoming_reliable_acknowledged << 31));
+	MSG_WriteLong(&msg, cls.netchan.incoming_acknowledged | ((unsigned)cls.netchan.incoming_reliable_acknowledged << 31));
 	MSG_WriteByte(&msg, svc_print);
 	MSG_WriteByte(&msg, PRINT_HIGH);
 	MSG_WriteString(&msg, EZ_QWD_SIGNOFF);

@@ -103,8 +103,6 @@ char *Cvar_String (const char *var_name)
 	return var->string;
 }
 
-void SV_SendServerInfoChange(char *key, char *value);
-
 char* Cvar_ServerInfoValue(char* key, char* value)
 {
 	// force serverinfo "0" vars to be "".

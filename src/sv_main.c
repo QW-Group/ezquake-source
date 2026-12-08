@@ -142,6 +142,14 @@ cvar_t	sv_serverip6 = {"sv_serverip6", ""};
 cvar_t	sv_forcespec_onfull = {"sv_forcespec_onfull", "2"};
 cvar_t	sv_maxdownloadrate = {"sv_maxdownloadrate", "0"};
 cvar_t	sv_idlesleep = {"sv_idlesleep", "0"};
+cvar_t	sv_serverinfo_priority = {"sv_serverinfo_priority", SERVERINFO_PRIORITY};
+
+static void OnChange_sv_serverinfo_bytelimit(cvar_t *var, char *value, qbool *cancel)
+{
+	*cancel = !Info_ResizeServerinfo(&svs.info, &svs.info_size, var->name, value);
+}
+static cvar_t sv_serverinfo_bytelimit = {"sv_serverinfo_bytelimit", SERVERINFO_BYTELIMIT, CVAR_NOTFROMSERVER, OnChange_sv_serverinfo_bytelimit};
+
 #ifdef SV_HAS_BROADCAST
 #ifdef SERVERONLY
 #define SV_BROADCAST_DEFAULT "1"
@@ -356,6 +364,7 @@ void SV_Shutdown (char *finalmsg)
 		Info_RemoveAll(&svs.clients[i]._userinfoshort_ctx_);
 		SV_RD_ClearClient(&svs.clients[i]);
 		SV_ClearEntityHistory(&svs.clients[i]);
+		SV_ClearServerinfoQueue(&svs.clients[i].serverinfo_queue);
 	}
 	memset (svs.clients, 0, sizeof(svs.clients));
 	svs.lastuserid = 0;
@@ -453,6 +462,7 @@ void SV_DropClient(client_t* drop)
 {
 	SV_RD_ClearClient(drop);
 	SV_ClearEntityHistory(drop);
+	SV_ClearServerinfoQueue(&drop->serverinfo_queue);
 	//bliP: cuff, mute ->
 	SV_SavePenaltyFilter (drop, ft_mute, drop->lockedtill);
 	SV_SavePenaltyFilter (drop, ft_cuff, drop->cuff_time);
@@ -697,81 +707,323 @@ This message can be up to around 5k with worst case string lengths.
 #define STATUS_SHOWFLAGS                64
 #define STATUS_SHOWCLIENTTYPE		128
 
+// The serverinfo line of a status reply gets what the player and qtv lines leave of the first
+// packet, the only one server browsers read, within these bounds.
+#define STATUS_INFO_MINSIZE 512
+#define STATUS_INFO_MAXSIZE 1024
+
+// A network client is a bot when it says so in its connect userinfo.
+static qbool SV_ClientIsBot(client_t *cl)
+{
+	return cl->isBot || *Info_Get(&cl->_userinfo_ctx_, "*bot");
+}
+
+// Formats the status reply line of a client into line, size bytes; 1024 hold the longest.
+// Returns false for a client the options leave out.
+static qbool SVC_StatusLine(client_t *cl, int opt, char *line, int size)
+{
+	int top, bottom, ping;
+	char *name, *frags;
+
+	if (cl->state < cs_preconnected) {
+		return false;
+	}
+	if (cl->spectator && !(opt & STATUS_SPECTATORS)) {
+		return false;
+	}
+	if (!cl->spectator && !(opt & STATUS_PLAYERS) && opt != STATUS_OLDSTYLE) {
+		return false;
+	}
+
+	top = Q_atoi(Info_Get(&cl->_userinfo_ctx_, "topcolor"));
+	bottom = Q_atoi(Info_Get(&cl->_userinfo_ctx_, "bottomcolor"));
+	top = (top < 0) ? 0 : ((top > 16) ? 16 : top);
+	bottom = (bottom < 0) ? 0 : ((bottom > 16) ? 16 : bottom);
+	ping = SV_CalcPing(cl);
+	name = cl->name;
+	if (cl->spectator) {
+		if (opt & STATUS_SPECTATORS_AS_PLAYERS) {
+			frags = "S";
+		}
+		else {
+			ping = -ping;
+			frags = "-9999";
+			name = va("\\s\\%s", name);
+		}
+	}
+	else {
+		frags = va("%i", cl->old_frags);
+	}
+
+	snprintf(line, size, "%i %s %i %i \"%s\" \"%s\" %i %i", cl->userid, frags,
+		(int)(SV_ClientConnectedTime(cl) / 60.0f), ping, name,
+		Info_Get(&cl->_userinfo_ctx_, "skin"), top, bottom);
+
+	if (opt & STATUS_SHOWTEAMS) {
+		strlcat(line, va(" \"%s\"", cl->team), size);
+	}
+
+	if (opt & STATUS_SHOWFLAGS) {
+		if (cl->login_flag[0]) {
+			strlcat(line, va(" \"%s\"", cl->login_flag), size);
+		}
+		else if (cl->logged_in_via_web || cl->logged > 0) {
+			strlcat(line, " \"none\"", size);
+		}
+		else {
+			strlcat(line, " \"\"", size);
+		}
+	}
+
+	if (opt & STATUS_SHOWCLIENTTYPE) {
+		strlcat(line, SV_ClientIsBot(cl) ? " \"b\"" : " \"h\"", size);
+	}
+
+	strlcat(line, "\n", size);
+	return true;
+}
+
 static void SVC_Status (void)
 {
-	int top, bottom, ping, i, opt = 0;
-	char *name, *frags;
-	client_t *cl;
+	int i, size, rest = 0, opt = 0;
+	char line[1024], info[STATUS_INFO_MAXSIZE];
+	qbool show_players;
 
 
 	if (Cmd_Argc() > 1)
 		opt = Q_atoi(Cmd_Argv(1));
 
+	show_players = (opt == STATUS_OLDSTYLE || (opt & (STATUS_PLAYERS | STATUS_SPECTATORS)));
+
 	SV_BeginRedirect (RD_PACKET);
 	if (opt == STATUS_OLDSTYLE || (opt & STATUS_SERVERINFO))
-		Con_Printf ("%s\n", svs.info);
-	if (opt == STATUS_OLDSTYLE || (opt & (STATUS_PLAYERS | STATUS_SPECTATORS)))
+	{
+		// the redirect starts a new packet at MIN_MTU - 10 bytes
+		for (i = 0; show_players && i < MAX_CLIENTS; i++)
+			if (SVC_StatusLine (&svs.clients[i], opt, line, sizeof(line)))
+				rest += (int)strlen(line);
+		if (opt & STATUS_SHOWQTV)
+			rest += QTV_Streams_List (false);
+		size = bound(STATUS_INFO_MINSIZE, MIN_MTU - 10 - rest, STATUS_INFO_MAXSIZE);
+		Info_PackString (svs.info, info, size, sv_serverinfo_priority.string);
+		Con_Printf ("%s\n", info);
+	}
+	if (show_players)
 		for (i = 0; i < MAX_CLIENTS; i++)
-		{
-			cl = &svs.clients[i];
-			if ( (cl->state >= cs_preconnected/* || cl->state == cs_spawned */) &&
-			        ( (!cl->spectator && ((opt & STATUS_PLAYERS) || opt == STATUS_OLDSTYLE)) ||
-			          ( cl->spectator && ( opt & STATUS_SPECTATORS)) ) )
-			{
-				top    = Q_atoi(Info_Get (&cl->_userinfo_ctx_, "topcolor"));
-				bottom = Q_atoi(Info_Get (&cl->_userinfo_ctx_, "bottomcolor"));
-				top    = (top    < 0) ? 0 : ((top    > 16) ? 16 : top);
-				bottom = (bottom < 0) ? 0 : ((bottom > 16) ? 16 : bottom);
-				ping   = SV_CalcPing (cl);
-				name   = cl->name;
-				if (cl->spectator)
-				{
-					if (opt & STATUS_SPECTATORS_AS_PLAYERS)
-						frags = "S";
-					else
-					{
-						ping  = -ping;
-						frags = "-9999";
-						name  = va("\\s\\%s", name);
-					}
-				}
-				else
-					frags = va("%i", cl->old_frags);
-
-				Con_Printf ("%i %s %i %i \"%s\" \"%s\" %i %i", cl->userid, frags,
-				            (int)(SV_ClientConnectedTime(cl) / 60.0f), ping, name,
-				            Info_Get (&cl->_userinfo_ctx_, "skin"), top, bottom);
-
-				if (opt & STATUS_SHOWTEAMS) {
-					Con_Printf(" \"%s\"", cl->team);
-				}
-
-				if (opt & STATUS_SHOWFLAGS) {
-					if (cl->login_flag[0]) {
-						Con_Printf(" \"%s\"", cl->login_flag);
-					}
-					else if (cl->logged_in_via_web || cl->logged > 0) {
-						Con_Printf(" \"none\"");
-					}
-					else {
-						Con_Printf(" \"\"");
-					}
-				}
-
-				if (opt & STATUS_SHOWCLIENTTYPE) {
-					// A network client is a bot when it says so in its connect userinfo.
-					qbool bot = cl->isBot || *Info_Get(&cl->_userinfo_ctx_, "*bot");
-
-					Con_Printf(" \"%c\"", bot ? 'b' : 'h');
-				}
-
-				Con_Printf("\n");
-			}
-		}
+			if (SVC_StatusLine (&svs.clients[i], opt, line, sizeof(line)))
+				Con_Printf ("%s", line);
 
 	if (opt & STATUS_SHOWQTV)
-		QTV_Streams_List ();
+		QTV_Streams_List (true);
 	SV_EndRedirect ();
+}
+
+// copy s to out (when not NULL) without characters that would break a dpmaster reply,
+// returns the number of characters kept.
+static size_t SV_InfoResponseClean(char *out, const char *s)
+{
+	size_t n = 0;
+
+	for (; *s; s++) {
+		if (*s == '\\' || *s == '\n' || *s == '\r' || *s == '"') {
+			continue;
+		}
+		if (out) {
+			out[n] = *s;
+		}
+		n++;
+	}
+
+	return n;
+}
+
+// append \key\value to a dpmaster reply of length *len, without characters that would break it.
+// A pair that does not fit in size bytes with the terminating NUL is left out whole.
+static void SV_InfoResponseAdd(char *buf, size_t size, size_t *len, const char *key, const char *value)
+{
+	if (*len + 2 + SV_InfoResponseClean(NULL, key) + SV_InfoResponseClean(NULL, value) >= size) {
+		return;
+	}
+
+	buf[(*len)++] = '\\';
+	*len += SV_InfoResponseClean(buf + *len, key);
+	buf[(*len)++] = '\\';
+	*len += SV_InfoResponseClean(buf + *len, value);
+	buf[*len] = 0;
+}
+
+// Leaky buckets, after ioquake3, that limit getinfo/getstatus replies, as a short request
+// gets a long one. Addresses with the same hash share a bucket.
+typedef struct {
+	double last;
+	int burst;
+} sv_ratelimit_t;
+
+#define GETINFO_RATELIMIT_BUCKETS 256
+
+static sv_ratelimit_t getinfo_address_buckets[GETINFO_RATELIMIT_BUCKETS];
+static sv_ratelimit_t getinfo_global_bucket;
+
+// allow burst requests, then one per period seconds
+static qbool SV_RateLimited(sv_ratelimit_t *bucket, int burst, double period)
+{
+	double now = Sys_DoubleTime();
+	double interval = now - bucket->last;
+	int expired = (int)(interval / period);
+
+	if (interval < 0 || expired > bucket->burst) {
+		bucket->burst = 0;
+		bucket->last = now;
+	}
+	else if (expired > 0) {
+		bucket->burst -= expired;
+		bucket->last += expired * period;
+	}
+
+	if (bucket->burst < burst) {
+		bucket->burst++;
+		return false;
+	}
+
+	return true;
+}
+
+static qbool SV_GetInfoRateLimited(const netadr_t *from)
+{
+	const byte *ip = (from->type == NA_IPV6) ? from->ip6 : from->ip;
+	int i, n = (from->type == NA_IPV6) ? 16 : 4;
+	unsigned int hash = 0;
+
+	for (i = 0; i < n; i++) {
+		hash = hash * 31 + ip[i];
+	}
+
+	return SV_RateLimited(&getinfo_address_buckets[hash % GETINFO_RATELIMIT_BUCKETS], 10, 1.0) ||
+		SV_RateLimited(&getinfo_global_bucket, 10, 0.1);
+}
+
+// getinfo/getstatus reply buffer: a reply may be larger than a netchan packet
+#define GETINFO_RESPONSE_SIZE 8192
+
+// dpmaster game name and protocol; the w after the number marks a QuakeWorld server
+#define GETINFO_GAMENAME "FTE-Quake"
+#define GETINFO_PROTOCOL "3w"
+
+/*
+===================
+SV_GetInfoResponse
+
+Writes the reply to getinfo, or to getstatus with a line per player, to buf and returns
+its length. getstatus is answered like getinfo when the player lines do not all fit.
+===================
+*/
+static size_t SV_GetInfoResponse(char *buf, size_t size, qbool fullstatus, const char *challenge)
+{
+	// keys that are sent with their dpmaster names or would mislead
+	static const char *skip[] = { "hostname", "maxclients", "map", "*gamedir", "challenge", "gamename",
+		"protocol", "clients", "bots", "sv_maxclients", "mapname", "modname", NULL };
+	char key[MAX_INFO_VALUE], value[MAX_INFO_VALUE];
+	const char *s, *gamedir;
+	client_t *cl;
+	size_t len;
+	int i, clients = 0, bots = 0;
+
+	// clients counts the bots too
+	for (i = 0, cl = svs.clients; i < MAX_CLIENTS; i++, cl++) {
+		if ((cl->state != cs_connected && cl->state != cs_spawned) || cl->spectator) {
+			continue;
+		}
+		clients++;
+		if (SV_ClientIsBot(cl)) {
+			bots++;
+		}
+	}
+
+	gamedir = Info_ValueForKey(svs.info, "*gamedir");
+	if (!gamedir[0]) {
+		gamedir = "qw";
+	}
+
+	strlcpy(buf, "\xff\xff\xff\xff", size);
+	len = strlcat(buf, fullstatus ? "statusResponse\n" : "infoResponse\n", size);
+	if (challenge[0]) {
+		SV_InfoResponseAdd(buf, size, &len, "challenge", challenge);
+	}
+	SV_InfoResponseAdd(buf, size, &len, "gamename", GETINFO_GAMENAME);
+	SV_InfoResponseAdd(buf, size, &len, "protocol", GETINFO_PROTOCOL);
+	SV_InfoResponseAdd(buf, size, &len, "clients", va("%d", clients));
+	SV_InfoResponseAdd(buf, size, &len, "bots", va("%d", bots));
+	SV_InfoResponseAdd(buf, size, &len, "sv_maxclients", va("%d", (int)maxclients.value));
+	SV_InfoResponseAdd(buf, size, &len, "mapname", sv.mapname);
+	SV_InfoResponseAdd(buf, size, &len, "hostname", Info_ValueForKey(svs.info, "hostname"));
+	SV_InfoResponseAdd(buf, size, &len, "modname", gamedir);
+
+	// and the rest of the serverinfo, smaller pairs may still fit after one that does not
+	for (s = svs.info; (s = Info_NextPair(s, key, value));) {
+		// compare the key as it is sent
+		key[SV_InfoResponseClean(key, key)] = 0;
+		for (i = 0; skip[i] && strcmp(skip[i], key); i++)
+			;
+		if (!skip[i] && key[0]) {
+			SV_InfoResponseAdd(buf, size, &len, key, value);
+		}
+	}
+
+	if (fullstatus) {
+		// every player line or none, a cut list would pass for the whole one
+		if (len + 1 >= size) {
+			return SV_GetInfoResponse(buf, size, false, challenge);
+		}
+		buf[len++] = '\n';
+		buf[len] = 0;
+		for (i = 0, cl = svs.clients; i < MAX_CLIENTS; i++, cl++) {
+			char name[CLIENT_NAME_LEN];
+			const char *line;
+			size_t linelen;
+
+			if ((cl->state != cs_connected && cl->state != cs_spawned) || cl->spectator) {
+				continue;
+			}
+
+			// a name from userinfo cannot have these, a login name set by sv_forcenick can
+			name[SV_InfoResponseClean(name, cl->name)] = 0;
+			line = va("%d %d \"%s\"\n", cl->old_frags, SV_CalcPing(cl), name);
+			linelen = strlen(line);
+			if (len + linelen >= size) {
+				return SV_GetInfoResponse(buf, size, false, challenge);
+			}
+			memcpy(buf + len, line, linelen + 1);
+			len += linelen;
+		}
+	}
+
+	return len;
+}
+
+/*
+===================
+SVC_GetInfo
+
+dpmaster protocol: "getinfo <challenge>" from a server browser or query tool.
+getstatus also lists the players.
+===================
+*/
+static void SVC_GetInfo(qbool fullstatus)
+{
+	char response[GETINFO_RESPONSE_SIZE];
+	const char *challenge = (Cmd_Argc() > 1) ? Cmd_Argv(1) : "";
+	size_t size = sizeof(response);
+
+	if (SV_GetInfoRateLimited(&net_from)) {
+		return;
+	}
+
+	// the loopback queue of a listen server holds MAX_UDP_PACKET bytes
+	if (net_from.type == NA_LOOPBACK) {
+		size = MAX_UDP_PACKET;
+	}
+
+	NET_SendPacket(NS_SERVER, (int)SV_GetInfoResponse(response, size, fullstatus, challenge), response, net_from);
 }
 
 /*
@@ -1459,6 +1711,7 @@ static void SVC_DirectConnect (void)
 	// this is the only place a client_t is ever initialized
 	SV_RD_ClearClient(newcl);
 	SV_ClearEntityHistory(newcl);
+	SV_ClearServerinfoQueue(&newcl->serverinfo_queue);
 	memset (newcl, 0, sizeof(*newcl));
 
 	newcl->userid = SV_GenerateUserID();
@@ -2045,6 +2298,10 @@ static void SV_ConnectionlessPacket (void)
 		SVC_DemoListRegex ();
 	else if (!strcmp(c,"qtvusers"))
 		SVC_QTVUsers ();
+	else if (!strcmp(c, "getinfo"))
+		SVC_GetInfo (false);
+	else if (!strcmp(c, "getstatus"))
+		SVC_GetInfo (true);
 #ifdef SV_HAS_BROADCAST
 	else if (!strcmp(c,"broadcast"))
 		SVC_Broadcast ();
@@ -3451,9 +3708,9 @@ static void SV_CheckVars (void)
 
 		Con_DPrintf ("Updated needpass.\n");
 		if (!v)
-			Info_SetValueForKey (svs.info, "needpass", "", MAX_SERVERINFO_STRING);
+			Info_SetValueForKey (svs.info, "needpass", "", svs.info_size);
 		else
-			Info_SetValueForKey (svs.info, "needpass", va("%i",v), MAX_SERVERINFO_STRING);
+			Info_SetValueForKey (svs.info, "needpass", va("%i",v), svs.info_size);
 	}
 
 	// check sv_maxrate
@@ -3657,6 +3914,19 @@ void SV_InitLocal (void)
 
 	packet_t *packet_freeblock; // initialise delayed packet free block
 
+	// First, as SV_InitOperatorCommands and the serverinfo cvars write to the serverinfo.
+	svs.info_size = Q_atoi(SERVERINFO_BYTELIMIT);
+	svs.info = Q_malloc(svs.info_size);
+	// Registration may adopt a value from the command line or a config without calling OnChange.
+	Cvar_Register (&sv_serverinfo_bytelimit);
+	{
+		qbool invalid = false;
+		OnChange_sv_serverinfo_bytelimit(&sv_serverinfo_bytelimit, sv_serverinfo_bytelimit.string, &invalid);
+		if (invalid) {
+			Cvar_Set(&sv_serverinfo_bytelimit, SERVERINFO_BYTELIMIT);
+		}
+	}
+
 	SV_InitOperatorCommands	();
 	SV_UserInit ();
 #ifdef SV_HAS_BROADCAST
@@ -3669,6 +3939,7 @@ void SV_InitLocal (void)
 	Cvar_Register (&sv_serverip6);
 	Cvar_Register (&sv_forcespec_onfull);
 	Cvar_Register (&sv_idlesleep);
+	Cvar_Register (&sv_serverinfo_priority);
 
 #ifdef SERVERONLY
 	Cvar_Register (&rcon_password);
@@ -3932,8 +4203,8 @@ void SV_InitLocal (void)
 	svs.mvdprotocolextension1 |= MVD_PEXT1_SERVERSIDEWEAPON2;
 #endif
 
-	Info_SetValueForStarKey (svs.info, "*version", SERVER_NAME " " SERVER_VERSION, MAX_SERVERINFO_STRING);
-	Info_SetValueForStarKey (svs.info, "*z_ext", va("%i", SERVER_EXTENSIONS), MAX_SERVERINFO_STRING);
+	Info_SetValueForStarKey (svs.info, "*version", SERVER_NAME " " SERVER_VERSION, svs.info_size);
+	Info_SetValueForStarKey (svs.info, "*z_ext", va("%i", SERVER_EXTENSIONS), svs.info_size);
 
 	// init fraglog stuff
 	svs.logsequence = 1;
@@ -4138,7 +4409,7 @@ void OnChange_logdir_var (cvar_t *var, char *value, qbool *cancel)
 void OnChange_admininfo_var (cvar_t *var, char *value, qbool *cancel)
 {
 	if (value[0])
-		Info_SetValueForStarKey (svs.info, "*admin", value, MAX_SERVERINFO_STRING);
+		Info_SetValueForStarKey (svs.info, "*admin", value, svs.info_size);
 	else
 		Info_RemoveKey (svs.info, "*admin");
 }
@@ -4263,7 +4534,7 @@ void Host_Init (int argc, char **argv, int default_memsize)
 	Con_Printf ("www authentication disabled (no curl support)\n");
 #endif
 
-	Info_SetValueForStarKey(svs.info, "*gamedir", com_gamedirfile, MAX_SERVERINFO_STRING);
+	Info_SetValueForStarKey(svs.info, "*gamedir", com_gamedirfile, svs.info_size);
 	Cbuf_InsertText ("exec server.cfg\n");
 
 	// Apply startup commands in argument order after server.cfg, as in MVDSV.
