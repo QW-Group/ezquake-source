@@ -18,6 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef __EX_BROWSER__H__
 #define __EX_BROWSER__H__
 
+#include <SDL_mutex.h>
+
 #include "localtime.h"
 #include "keys.h"
 
@@ -177,6 +179,7 @@ typedef struct serverbrowser_window_s {
 extern serverbrowser_window_t Browser_window;
 
 extern server_data * show_serverinfo;
+extern SDL_sem *serverinfo_semaphore;
 
 extern int resort_servers;
 extern int rebuild_servers_list;
@@ -248,6 +251,7 @@ void GetServerPing(server_data *serv);
 void GetServerPingsAndInfos(int full);
 void GetServerPingsAndInfos_f(void);
 void Start_Autoupdate(server_data *s);
+void Stop_Autoupdate(void);
 void Alter_Autoupdate(server_data *s);
 
 char *ValueForKey(server_data *s, char *k);

@@ -165,7 +165,7 @@ static unsigned int mouse_hovered_column;
 extern cvar_t cl_proxyaddr;
 
 static SDL_mutex* serverlist_mutex = NULL;
-sem_t serverinfo_semaphore;
+SDL_sem *serverinfo_semaphore;
 
 typedef struct sb_column_t {
 	const char *name;
@@ -591,13 +591,16 @@ void Sort_Sources (void)
 int serverinfo_players_pos;
 int serverinfo_sources_pos;
 int serverinfo_sources_disp;
-extern int autoupdate_serverinfo; // declared in EX_browser_net.c
 
 void Serverinfo_Stop(void)
 {
+	if (!show_serverinfo)
+		return;
+
+	Stop_Autoupdate();
 	show_serverinfo = NULL;
-	autoupdate_serverinfo = 0;
-	Sys_SemDestroy(&serverinfo_semaphore);
+	SDL_DestroySemaphore(serverinfo_semaphore);
+	serverinfo_semaphore = NULL;
 }
 
 void Serverinfo_Start (server_data *s)
@@ -605,13 +608,16 @@ void Serverinfo_Start (server_data *s)
 	if (show_serverinfo)
 		Serverinfo_Stop();
 
+	serverinfo_semaphore = SDL_CreateSemaphore(1);
+	if (!serverinfo_semaphore) {
+		Com_Printf("Couldn't create server info semaphore: %s\n", SDL_GetError());
+		return;
+	}
+
 	serverinfo_players_pos = 0;
 	serverinfo_sources_pos = 0;
 
-	autoupdate_serverinfo = 1;
 	show_serverinfo = s;
-
-	Sys_SemInit(&serverinfo_semaphore, 1, 1);
 
 	// sort for eliminating ot-updated
 	Sort_Sources();
@@ -994,7 +1000,18 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 
 	if (serversn_passed > 0)
 	{
+		const qbool lock_serverinfo = sb_status.value && show_serverinfo;
+
+		// Live server info takes the semaphore before updating the server list.
+		if (lock_serverinfo)
+			SDL_SemWait(serverinfo_semaphore);
 		SB_ServerList_Lock();
+		if (updating_sources) {
+			SB_ServerList_Unlock();
+			if (lock_serverinfo)
+				SDL_SemPost(serverinfo_semaphore);
+			return;
+		}
 
 		Servers_pos = max(Servers_pos, 0);
 		Servers_pos = min(Servers_pos, serversn_passed-1);
@@ -1013,11 +1030,6 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 			Servers_disp = max(serversn_passed - listsize, 0);
 		if (Servers_pos < Servers_disp)
 			Servers_disp = Servers_pos;
-
-		if (updating_sources) {
-			SB_ServerList_Unlock();
-			return;
-		}
 
 		for (i = 0; i < listsize; i++)
 		{
@@ -1091,21 +1103,11 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 		//
 		// status line
 		//
-		if (sb_status.value  &&  serversn_passed > 0)
-		{
-			// Semaphore lock
-			if(show_serverinfo)
-			{
-				Sys_SemWait(&serverinfo_semaphore);
-				Draw_Server_Statusbar(x, y, w, h, servers[Servers_pos], Servers_pos, serversn_passed);
-				Sys_SemPost(&serverinfo_semaphore);
-			}
-			else
-			{
-				Draw_Server_Statusbar(x, y, w, h, servers[Servers_pos], Servers_pos, serversn_passed);
-			}
-		}
+		if (sb_status.value && serversn_passed > 0)
+			Draw_Server_Statusbar(x, y, w, h, servers[Servers_pos], Servers_pos, serversn_passed);
 		SB_ServerList_Unlock();
+		if (lock_serverinfo)
+			SDL_SemPost(serverinfo_semaphore);
 	} else if (!adding_server) {
 		UI_Print_Center(x, y+8, w, "No servers filtered", false);
 		UI_Print_Center(x, y+24, w, "Press [space] to refresh the list", true);
@@ -1218,7 +1220,6 @@ void Serverinfo_Help_Draw(int x, int y, int wPixels)
 
 void Serverinfo_Draw (void)
 {
-	extern int server_during_update;
 	char buf[512];
 
 	int x, y, w, h;
@@ -1241,9 +1242,7 @@ void Serverinfo_Draw (void)
 	w+=8;
 	h+=8;
 
-	while (server_during_update)
-		Sys_MSleep(5);
-
+	SDL_SemWait(serverinfo_semaphore);
 	strlcpy(buf, show_serverinfo->display.name, sizeof(buf));
 	buf[w/8] = 0;
 	UI_Print_Center(x, y, w, buf, false);
@@ -1270,7 +1269,6 @@ void Serverinfo_Draw (void)
 	if (testing_connection)
 		h -= 5*8;
 
-	Sys_SemWait(&serverinfo_semaphore);
 	switch (serverinfo_pos)
 	{
 		case 0: // players
@@ -1282,7 +1280,7 @@ void Serverinfo_Draw (void)
 		default:
 			;
 	}
-	Sys_SemPost(&serverinfo_semaphore);
+	SDL_SemPost(serverinfo_semaphore);
 
 	Serverinfo_Help_Draw(x - 16, y + h + LETTERWIDTH, w);
 
@@ -3210,10 +3208,7 @@ void SB_Shutdown(void)
 	int i;
 
 	SB_PingTree_Shutdown();
-
-	// FIXME - this probably never worked
-	// Serverinfo_Stop();
-	// Sys_MSleep(150);     // wait for thread to terminate
+	Serverinfo_Stop();
 
 	for (i = 0; i < sourcesn; ++i) {
 		Reset_Source(sources[i]);
