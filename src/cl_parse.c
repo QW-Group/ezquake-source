@@ -3710,7 +3710,15 @@ void CL_SetStat (int stat, int value)
 	// Set the stat value for the current player we're parsing in the MVD.
 	if (cls.mvdplayback)
 	{
-		int old_value = cl.players[cls.lastto].stats[stat];
+		int old_value;
+
+		// In a dem_multiple block cls.lastto is a player mask, not a player
+		// number, so the stat cannot be attributed to one player.
+		if (cls.lasttype == dem_multiple || cls.lastto < 0 || cls.lastto >= MAX_CLIENTS) {
+			return;
+		}
+
+		old_value = cl.players[cls.lastto].stats[stat];
 
 		cl.players[cls.lastto].stats[stat] = value;
 
