@@ -120,6 +120,8 @@ cmd_function_t *Cmd_FindCommand (const char *cmd_name);  // for message triggers
 // True if 'name' is allowed to be executed from a remote (server stuffcmd) or
 // untrusted module source: listed in cl_remote_capabilities.
 qbool Cmd_RemoteAllowed(const char *name);
+// Refused remote names are reported again after this call.
+void Cmd_ResetRemoteWarnings(void);
 
 char *Cmd_CompleteCommand (char *partial);
 // attempts to match a partial command for automatic command line completion

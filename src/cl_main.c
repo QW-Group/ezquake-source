@@ -1581,6 +1581,7 @@ void CL_Disconnect (void)
 
 	CL_StopUpload();
 	DeleteServerAliases();
+	Cmd_ResetRemoteWarnings();
 	CL_RE_Trigger_ResetLasttime();
 
 	// TCP connect.
