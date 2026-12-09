@@ -47,6 +47,8 @@ typedef enum {
 // playermove_t gamewater bits
 #define GAMEWATER_LEVEL	1
 #define GAMEWATER_TYPE	2
+// the game code moves the player on a ladder: the move adds no jump, friction or acceleration
+#define GAMEWATER_LADDER	4
 
 typedef struct {
 	// player state

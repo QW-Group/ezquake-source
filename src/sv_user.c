@@ -3879,6 +3879,61 @@ static void SV_SetGameWater (void)
 	pmove.gamewatertype = Q_ftoi(sv_player->v->watertype);
 }
 
+// game code water of level 2 or more that is no liquid is a ladder; it is decided before
+// PreThink, from what the game code changed since the last move
+static qbool SV_OnGameLadder (void)
+{
+	return pr_nqprogs && SV_PMTypeForClient (sv_client) == PM_NORMAL
+		&& sv_player->v->waterlevel != sv_client->pm_waterlevel
+		&& sv_player->v->waterlevel >= 2 && sv_player->v->watertype > CONTENTS_WATER;
+}
+
+// on a ladder the game code expects the swim acceleration before PreThink, which then
+// limits the climb the player asks for
+static void SV_AccelerateOnGameLadder (usercmd_t *ucmd)
+{
+	vec3_t forward, right, wishvel;
+	float speed, newspeed, wishspeed, addspeed, accelspeed;
+	float *velocity = sv_player->v->velocity;
+	int i;
+
+	AngleVectors (ucmd->angles, forward, right, NULL);
+	for (i = 0; i < 3; i++)
+		wishvel[i] = forward[i] * ucmd->forwardmove + right[i] * ucmd->sidemove;
+
+	if (!ucmd->forwardmove && !ucmd->sidemove && !ucmd->upmove)
+		wishvel[2] -= 60; // drift towards bottom
+	else
+		wishvel[2] += ucmd->upmove;
+
+	wishspeed = VectorLength (wishvel);
+	if (wishspeed > sv_client->maxspeed)
+	{
+		VectorScale (wishvel, sv_client->maxspeed / wishspeed, wishvel);
+		wishspeed = sv_client->maxspeed;
+	}
+	wishspeed *= 0.7;
+
+	// friction, not scaled by the waterlevel
+	speed = VectorLength (velocity);
+	newspeed = 0;
+	if (speed)
+	{
+		newspeed = max (speed - sv_frametime * speed * movevars.friction, 0);
+		VectorScale (velocity, newspeed / speed, velocity);
+	}
+
+	// acceleration, until the speed in any direction reaches the wished speed
+	if (!wishspeed)
+		return;
+	addspeed = wishspeed - newspeed;
+	if (addspeed <= 0)
+		return;
+	VectorNormalize (wishvel);
+	accelspeed = min (movevars.accelerate * wishspeed * sv_frametime, addspeed);
+	VectorMA (velocity, accelspeed, wishvel, velocity);
+}
+
 /*
 ===========
 SV_RunCmd
@@ -3889,6 +3944,7 @@ void SV_RunCmd (usercmd_t *ucmd, qbool inside, qbool second_attempt) //bliP: 24/
 	int i, n;
 	vec3_t originalvel, offset;
 	qbool onground;
+	qbool ladder = false;
 	//bliP: 24/9 anti speed ->
 	int tmp_time;
 	int blocked;
@@ -4002,6 +4058,10 @@ void SV_RunCmd (usercmd_t *ucmd, qbool inside, qbool second_attempt) //bliP: 24/
 		VectorCopy (sv_player->v->velocity, oldvelocity);
 		old_teleport_time = sv_player->v->teleport_time;
 
+		ladder = SV_OnGameLadder ();
+		if (ladder)
+			SV_AccelerateOnGameLadder (ucmd);
+
 		PR_GLOBAL(frametime) = sv_frametime;
 		pr_global_struct->time = sv.time;
 		pr_global_struct->self = EDICT_TO_PROG(sv_player);
@@ -4010,7 +4070,9 @@ void SV_RunCmd (usercmd_t *ucmd, qbool inside, qbool second_attempt) //bliP: 24/
 		if (pr_nqprogs)
 		{
 			sv_player->v->teleport_time = old_teleport_time;
-			VectorCopy (oldvelocity, sv_player->v->velocity);
+			// on a ladder PreThink's velocity is the climb, which the move keeps
+			if (!ladder)
+				VectorCopy (oldvelocity, sv_player->v->velocity);
 		}
 
 		if ( onground && originalvel[2] < 0 && sv_player->v->velocity[2] == 0 &&
@@ -4047,6 +4109,8 @@ FIXME
 		pmove.jump_held = true;
 
 	SV_SetGameWater ();
+	if (ladder)
+		pmove.gamewater |= GAMEWATER_LADDER;
 
 	// build physent list
 	pmove.numphysent = 1;

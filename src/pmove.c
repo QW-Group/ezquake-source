@@ -295,6 +295,12 @@ usedown:
 	return blocked;
 }
 
+// the server's game code sets the velocity on a ladder, so the move only moves
+static qbool PM_OnGameLadder(void)
+{
+	return (pmove.gamewater & GAMEWATER_LADDER) != 0;
+}
+
 //Handles both ground friction and water friction
 static void PM_Friction(void)
 {
@@ -302,7 +308,7 @@ static void PM_Friction(void)
 	vec3_t start, stop;
 	trace_t trace;
 
-	if (pmove.waterjumptime)
+	if (pmove.waterjumptime || PM_OnGameLadder())
 		return;
 
 	speed = VectorLength(pmove.velocity);
@@ -689,7 +695,7 @@ static void PM_CheckJump (void)
 		return;
 	}
 
-	if (pmove.waterjumptime) {
+	if (pmove.waterjumptime || PM_OnGameLadder()) {
 		return;
 	}
 
@@ -922,7 +928,7 @@ int PM_PlayerMove(void)
 	if (pmove.gamewater & GAMEWATER_TYPE)
 		pmove.watertype = pmove.gamewatertype;
 
-	if (pmove.waterlevel == 2 && pmove.pm_type != PM_FLY)
+	if (pmove.waterlevel == 2 && pmove.pm_type != PM_FLY && !PM_OnGameLadder())
 		PM_CheckWaterJump();
 
 	if (pmove.velocity[2] < 0 || pmove.pm_type == PM_DEAD)
@@ -944,7 +950,9 @@ int PM_PlayerMove(void)
 
 	PM_Friction();
 
-	if (pmove.waterlevel >= 2)
+	if (PM_OnGameLadder())
+		blocked = PM_StepSlideMove(false);
+	else if (pmove.waterlevel >= 2)
 		blocked = PM_WaterMove();
 	else if (pmove.pm_type == PM_FLY)
 		blocked = PM_FlyMove();
