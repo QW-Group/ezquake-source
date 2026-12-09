@@ -1241,6 +1241,11 @@ qbool CL_ConnectedToProxy(void)
 	return found;
 }
 
+qbool CL_OnLocalServer(void)
+{
+	return cls.state >= ca_connected && !cls.demoplayback && cls.server_adr.type == NA_LOOPBACK;
+}
+
 void CL_Join_f (void) 
 {
 	qbool proxy;

@@ -2628,6 +2628,9 @@ a copy into the csprogsvers/<crc>_<size>.dat cache so later connects take the ca
 instead of re-downloading. Returns true and fills pathbuf with the path for
 CSQC_Client_Load.
 
+On the client's own server only the game's own file is used and the cache is
+left alone.
+
 anycsqc: promiscuous mode - do not check size/crc of the local candidate (server
 with anycsqc/corrupt *csprogs, or demoplayback); no write-back to the crc cache.
 =================
@@ -2665,8 +2668,9 @@ static qbool CSQC_Client_FindMainProgs(char *pathbuf, size_t bufsz, const char *
 	const char *cands[3];
 	int nc = 0;
 	int i;
+	qbool localserver = CL_OnLocalServer();
 
-	if (crc) {
+	if (crc && !localserver) {
 		CSQC_Client_DlPath(buf, sizeof(buf), crc, sizep);
 		if (CSQC_Client_ValidateFile(buf, sizep, crc)) {
 			strlcpy(pathbuf, buf, bufsz);
@@ -2699,7 +2703,7 @@ static qbool CSQC_Client_FindMainProgs(char *pathbuf, size_t bufsz, const char *
 		strlcpy(pathbuf, cands[i], bufsz);
 		// Write-back into the crc cache. With anycsqc/demo the crc is not
 		// confirmed - do not write the cache.
-		if (crc && !anycsqc && !cls.demoplayback) {
+		if (crc && !anycsqc && !cls.demoplayback && !localserver) {
 			char dest[MAX_OSPATH], dir[MAX_OSPATH];
 			char *slash;
 			FILE *f;
@@ -6011,6 +6015,12 @@ static qbool CSQC_Client_ResolveModule(void)
 	// a no-op) - do not set pending (otherwise a false timeout).
 	if (cls.demoplayback) {
 		Con_Printf("CSQC: no local csprogs for demo playback\n");
+		return true;
+	}
+
+	if (CL_OnLocalServer()) {
+		Con_Printf("CSQC: not downloading %s (local server)\n", name);
+		CSQC_Client_NotifyCSQC(false);
 		return true;
 	}
 
