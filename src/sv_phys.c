@@ -400,6 +400,10 @@ SV_AddGravity
 */
 void SV_AddGravity (edict_t *ent, float scale)
 {
+	// only NetQuake game code scales the gravity of entities other than players
+	if (pr_nqprogs)
+		scale *= SV_EntGravity (ent);
+
 	ent->v->velocity[2] -= scale * movevars.gravity * sv_frametime;
 }
 
