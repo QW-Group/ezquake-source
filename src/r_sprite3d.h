@@ -122,7 +122,7 @@ static __inline void R_Sprite3DSetVert(r_sprite3d_vert_t* vert, float x, float y
 	}
 }
 
-void R_Sprite3DRender(r_sprite3d_vert_t* vert, vec3_t origin, vec3_t up, vec3_t right, float scale_up, float scale_down, float scale_left, float scale_right, float s, float t, int index);
+void R_Sprite3DRender(r_sprite3d_vert_t* vert, vec3_t origin, vec3_t up, vec3_t right, float scale_up, float scale_down, float scale_left, float scale_right, float s, float t, int index, float alpha);
 
 // Internal for renderers
 void R_Sprite3DCreateIndexBuffer(void);

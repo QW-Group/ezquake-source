@@ -225,6 +225,7 @@ void R_NewMap(qbool vid_restart)
 
 	// R_ParseWorldspawn adds this map's texpart_ keys
 	PScript_ClearTextureEffects();
+	cl.map_wateralpha = cl.map_slimealpha = cl.map_lavaalpha = cl.map_telealpha = -1;
 	if (R_ParseWorldspawn(CM_EntityString(), &worldspawn)) {
 		// load skybox specified
 		if (r_skyname.string[0] == 0 && worldspawn.skybox_name[0]) {
@@ -244,6 +245,12 @@ void R_NewMap(qbool vid_restart)
 		if (worldspawn.fog_sky >= 0) {
 			cl.map_fog_sky = worldspawn.fog_sky;
 		}
+
+		// lava, slime and teleporters use 0 for no value of their own
+		cl.map_wateralpha = worldspawn.wateralpha;
+		cl.map_slimealpha = worldspawn.slimealpha > 0 ? worldspawn.slimealpha : -1;
+		cl.map_lavaalpha = worldspawn.lavaalpha > 0 ? worldspawn.lavaalpha : -1;
+		cl.map_telealpha = worldspawn.telealpha > 0 ? worldspawn.telealpha : -1;
 	}
 	else {
 		R_SetSky(r_skyname.string);

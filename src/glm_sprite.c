@@ -26,7 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gl_sprite3d.h"
 
 // For drawing sprites in 3D space
-void GLM_DrawSimpleItem(model_t* m, int skin, vec3_t origin, float scale_, vec3_t up, vec3_t right)
+void GLM_DrawSimpleItem(model_t* m, int skin, vec3_t origin, float scale_, vec3_t up, vec3_t right, float alpha)
 {
 	texture_ref texture_array = m->simpletexture_array[skin];
 	int texture_index = m->simpletexture_indexes[skin];
@@ -36,7 +36,7 @@ void GLM_DrawSimpleItem(model_t* m, int skin, vec3_t origin, float scale_, vec3_
 
 	vert = R_Sprite3DAddEntrySpecific(SPRITE3D_ENTITIES, 4, texture_array);
 	if (vert) {
-		R_Sprite3DRender(vert, origin, up, right, scale_, -scale_, -scale_, scale_, scale_s, scale_t, texture_index);
+		R_Sprite3DRender(vert, origin, up, right, scale_, -scale_, -scale_, scale_, scale_s, scale_t, texture_index, alpha);
 	}
 }
 
@@ -84,7 +84,7 @@ void GLM_DrawSpriteModel(entity_t* e)
 
 	vert = R_Sprite3DAddEntrySpecific(SPRITE3D_ENTITIES, 4, frame->gl_arraynum);
 	if (vert) {
-		R_Sprite3DRender(vert, e->origin, up, right, frame->up, frame->down, frame->left, frame->right, frame->gl_scalingS, frame->gl_scalingT, frame->gl_arrayindex);
+		R_Sprite3DRender(vert, e->origin, up, right, frame->up, frame->down, frame->left, frame->right, frame->gl_scalingS, frame->gl_scalingT, frame->gl_arrayindex, e->alpha);
 	}
 }
 

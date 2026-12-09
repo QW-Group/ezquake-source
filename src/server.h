@@ -318,6 +318,8 @@ typedef struct client_s
 
 	float			maxspeed;			// localized maxspeed
 	float			entgravity;			// localized ent gravity
+	int				pm_waterlevel;		// waterlevel and watertype the last move wrote to the edict
+	int				pm_watertype;
 
 	edict_t			*edict;				// EDICT_NUM(clientnum+1)
 #ifdef USE_PR2
@@ -872,6 +874,7 @@ extern	cvar_t	spawn;
 extern	cvar_t	teamplay;
 extern	cvar_t	serverdemo;
 extern	cvar_t	deathmatch;
+extern	cvar_t	watervis;
 extern	cvar_t	fraglimit;
 extern	cvar_t	timelimit;
 extern	cvar_t	skill;
@@ -1028,6 +1031,7 @@ void SV_SpawnServer (char *server, qbool devmap, char* entityfile, qbool loading
 void SV_ProgStartFrame (qbool isBotFrame);
 void SV_Physics (void);
 void SV_CheckVelocity (edict_t *ent);
+float SV_EntGravity (edict_t *ent);
 void SV_AddGravity (edict_t *ent, float scale);
 qbool SV_RunThink (edict_t *ent);
 void SV_Physics_Toss (edict_t *ent);

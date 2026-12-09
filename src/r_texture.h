@@ -99,6 +99,7 @@ void R_Texture_Init(void);
 void R_TextureAnisotropyChanged(texture_ref tex, qbool mipmap, qbool viewmodel);
 
 mpic_t* R_LoadPicImage(const char *filename, char *id, int matchwidth, int matchheight, int mode);
+qbool R_ImageInGameDir(const char *filename);
 #ifdef WITH_PNG
 mpic_t* R_LoadPicPNG(const char *filename, const char *id, int mode, png_textp *text, int *text_count);
 #endif

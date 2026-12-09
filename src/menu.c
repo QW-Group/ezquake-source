@@ -777,6 +777,7 @@ static void StartNewGame(void)
 	Cvar_Set(&teamplay, "0");
 	Cvar_Set(&deathmatch, "0");
 	Cvar_Set(&coop, "0");
+	Cvar_Set(&watervis, "1");
 
 	Cvar_Set(&sv_progsname, "spprogs"); // force progsname
 #ifdef USE_PR2

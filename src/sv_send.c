@@ -1501,6 +1501,8 @@ void SV_UpdateClientStats (client_t *client)
 	}
 }
 
+#define SV_MIN_DATAGRAM_ROOM 512
+
 /*
 =======================
 SV_SendClientDatagram
@@ -1510,6 +1512,7 @@ void SV_SendClientDatagram (client_t *client, int client_num)
 {
 	byte		buf[MAX_DATAGRAM];
 	sizebuf_t	msg;
+	int			room;
 #ifdef SV_HAS_CSQC
 	int sequence = client->netchan.outgoing_sequence;
 #endif
@@ -1519,6 +1522,16 @@ void SV_SendClientDatagram (client_t *client, int client_num)
 	//	packet_t	*pack;
 
 	SZ_InitEx(&msg, buf, sizeof(buf), true);
+
+	// send deltas over reliable stream
+	if (Netchan_CanReliable (&client->netchan))
+		SV_UpdateClientStats (client);
+
+	// Reliable data goes into the packet first, and a datagram that does not fit
+	// after it is left out whole. The players are written without a size check,
+	// so the limit is not lowered below SV_MIN_DATAGRAM_ROOM.
+	room = Netchan_UnreliableRoom(&client->netchan);
+	msg.maxsize = min(msg.maxsize, max(room, SV_MIN_DATAGRAM_ROOM));
 
 	// for faster downloading skip half the frames
 	/*if (client->download && client->netchan.outgoing_sequence & 1)
@@ -1556,10 +1569,6 @@ void SV_SendClientDatagram (client_t *client, int client_num)
 	else if (!msg.overflowed && client->datagram.cursize <= msg.maxsize - msg.cursize)
 		SZ_Write (&msg, client->datagram.data, client->datagram.cursize);
 	SZ_Clear (&client->datagram);
-
-	// send deltas over reliable stream
-	if (Netchan_CanReliable (&client->netchan))
-		SV_UpdateClientStats (client);
 
 	if (msg.overflowed)
 	{
@@ -1843,9 +1852,9 @@ static void SV_UpdateToReliableMessages (void)
 		}
 
 		// maxspeed/entgravity changes
-		if (fofs_gravity && sv_client->entgravity != EdictFieldFloat(ent, fofs_gravity))
+		if (fofs_gravity && sv_client->entgravity != SV_EntGravity(ent))
 		{
-			sv_client->entgravity = EdictFieldFloat(ent, fofs_gravity);
+			sv_client->entgravity = SV_EntGravity(ent);
 			ClientReliableWrite_Begin(sv_client, svc_entgravity, 5);
 			ClientReliableWrite_Float(sv_client, sv_client->entgravity);
 			if (sv.mvdrecording)

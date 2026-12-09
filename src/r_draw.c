@@ -35,11 +35,13 @@ $Id: gl_draw.c,v 1.104 2007-10-18 05:28:23 dkure Exp $
 #include "r_state.h"
 #include "r_trace.h"
 #include "r_renderer.h"
+#include "vfs.h"
 
 void CachePics_Init(void);
 void Draw_InitCharset(void);
 void CachePics_LoadAmmoPics(mpic_t* ibar);
 void Draw_SetCrosshairTextMode(qbool enabled);
+static void Draw_LoadConback(const char *picture);
 
 void GLC_DrawDisc(void);
 
@@ -172,12 +174,26 @@ static void Draw_CopyMPICKeepSize(mpic_t *dst, mpic_t *src)
 	memcpy((byte*)&dst->height, height, sizeof(height));
 }
 
+// A lmp that a mod brings is not replaced by an image that was made for the base game's lmp.
+// Only the default picture name means that replacement; another name is the user's choice.
+static qbool Draw_ConbackLmpOnly(const char *picture)
+{
+	return strcmp(com_gamedirfile, "qw") && !strcasecmp(picture, "conback") && FS_FileInGameDir("gfx/conback.lmp") && !R_ImageInGameDir("gfx/conback");
+}
+
 void OnChange_scr_conpicture(cvar_t *v, char *s, qbool *cancel)
 {
 	mpic_t *pic_24bit;
 
 	if (!s[0])
 		return;
+
+	// Load the mod's lmp again, as another picture may be shown now.
+	if (Draw_ConbackLmpOnly(s))
+	{
+		Draw_LoadConback(s);
+		return;
+	}
 
 	if (!(pic_24bit = R_LoadPicImage(va("gfx/%s", s), "conback", 0, 0, 0)))
 	{
@@ -416,6 +432,7 @@ mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
 	mpic_t *pic_24bit;
 	qpic_t *dat;
 	int lmp_len = 0;
+	qbool lmp_only;
 
 	// Check if the picture was already cached, if so inc refcount.
 	if ((fpic = CachePic_Find(path, true))) {
@@ -454,9 +471,12 @@ mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
 		}
 	}
 
+	// A lmp that a mod brings is not replaced by an image that was made for the base game's lmp.
+	lmp_only = dat && strcmp(com_gamedirfile, "qw") && FS_FileInGameDir(lmp_path) && !R_ImageInGameDir(path);
+
 	// Try loading the 24-bit picture.
 	// If that fails load the data for the lmp instead.
-	if ((pic_24bit = R_LoadPicImage(path, NULL, 0, 0, TEX_ALPHA))) {
+	if (!lmp_only && (pic_24bit = R_LoadPicImage(path, NULL, 0, 0, TEX_ALPHA))) {
 		// Only use the lmp-data if there was one.
 		if (dat) {
 			pic_24bit->width = dat->width;
@@ -1029,31 +1049,34 @@ void Draw_ClearConback(void)
 	last_mapname[0] = 0;
 }
 
-void Draw_InitConback(void)
+static void Draw_LoadConback(const char *picture)
 {
 	qpic_t *cb;
 	mpic_t *pic_24bit;
-
-	// Level shots init. It's cache based so don't free!
-	// Expect the cache to be wiped thus render the old data invalid
-	Draw_DeleteOldLevelshot(last_lvlshot);
-	Draw_ClearConback();
+	int len;
 
 	if (!glConfig.initialized) {
 		return;
 	}
 
-	if (!(cb = (qpic_t *)FS_LoadGameHeapFile("gfx/conback.lmp", NULL))) {
+	if (!(cb = (qpic_t *)FS_LoadGameHeapFile("gfx/conback.lmp", &len))) {
 		Sys_Error("Couldn't load gfx/conback.lmp");
 		return;
 	}
+	if (len < 8) {
+		Sys_Error("Draw_LoadConback: gfx/conback.lmp is %d bytes, shorter than its 8-byte header", len);
+	}
 	SwapPic (cb);
 
-	if (cb->width != 320 || cb->height != 200) {
-		Sys_Error("Draw_InitConback: conback.lmp size is not 320x200");
+	// Any size is accepted, as long as the header does not claim more pixels than the file holds.
+	if (cb->width <= 0 || cb->height <= 0) {
+		Sys_Error("Draw_LoadConback: gfx/conback.lmp has an invalid size of %dx%d", cb->width, cb->height);
+	}
+	if ((long long)cb->width * cb->height > len - 8) {
+		Sys_Error("Draw_LoadConback: gfx/conback.lmp claims %dx%d pixels but holds only %d bytes of them", cb->width, cb->height, len - 8);
 	}
 
-	if ((pic_24bit = R_LoadPicImage(va("gfx/%s", scr_conpicture.string), "conback", 0, 0, TEX_ALPHA))) {
+	if (!Draw_ConbackLmpOnly(picture) && (pic_24bit = R_LoadPicImage(va("gfx/%s", picture), "conback", 0, 0, TEX_ALPHA))) {
 		Draw_CopyMPICKeepSize(&conback, pic_24bit);
 	}
 	else {
@@ -1066,6 +1089,16 @@ void Draw_InitConback(void)
 
 	// Free loaded console.
 	Q_free(cb);
+}
+
+void Draw_InitConback(void)
+{
+	// Level shots init. It's cache based so don't free!
+	// Expect the cache to be wiped thus render the old data invalid
+	Draw_DeleteOldLevelshot(last_lvlshot);
+	Draw_ClearConback();
+
+	Draw_LoadConback(scr_conpicture.string);
 }
 
 void Draw_ConsoleBackground(int lines)

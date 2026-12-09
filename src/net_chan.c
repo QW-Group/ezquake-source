@@ -277,6 +277,30 @@ qbool Netchan_CanReliable (netchan_t *chan)
 	return Netchan_CanPacket (chan);
 }
 
+// Bytes of unreliable data that the next Netchan_Transmit has room for, after the
+// reliable data it will put in the packet.
+int Netchan_UnreliableRoom(const netchan_t *chan)
+{
+	int room = min(chan->message.maxsize, MAX_MSGLEN);
+
+#ifndef SERVERONLY
+	if (chan->sock == NS_CLIENT) {
+		room -= 2; // qport
+	}
+#endif
+
+	if (!chan->reliable_length) {
+		// a new reliable message goes out
+		room -= chan->message.cursize;
+	}
+	else if (chan->incoming_acknowledged > chan->last_reliable_sequence
+	         && chan->incoming_reliable_acknowledged != chan->reliable_sequence) {
+		// the last one was dropped and is sent again
+		room -= chan->reliable_length;
+	}
+	return max(room, 0);
+}
+
 /*
 ===============
 Netchan_Transmit

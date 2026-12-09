@@ -233,6 +233,21 @@ byte* SurfaceFlatTurbColor(texture_t* texture)
 	return (byte *)&texture->flatcolor3ub;
 }
 
+float R_TurbTextureAlpha(texture_t* texture)
+{
+	switch (texture->turbType)
+	{
+	case TEXTURE_TURB_SLIME:
+		return r_refdef2.slimealpha;
+	case TEXTURE_TURB_LAVA:
+		return r_refdef2.lavaalpha;
+	case TEXTURE_TURB_TELE:
+		return r_refdef2.telealpha;
+	}
+
+	return r_refdef2.wateralpha;
+}
+
 //Tei, add fire to lava
 void EmitParticleEffect(msurface_t *fa, void(*fun)(vec3_t nv))
 {

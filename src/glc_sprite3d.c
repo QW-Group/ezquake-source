@@ -244,13 +244,15 @@ void GLC_Draw3DSpritesInline(void)
 	R_ProgramUse(r_program_none);
 }
 
-void GLC_DrawSimpleItem(model_t* model, int skin, vec3_t org, float sprsize, vec3_t up, vec3_t right)
+void GLC_DrawSimpleItem(model_t* model, int skin, vec3_t org, float sprsize, vec3_t up, vec3_t right, float alpha)
 {
 	texture_ref simpletexture = model->simpletexture[skin];
 	r_sprite3d_vert_t* vert = R_Sprite3DAddEntrySpecific(SPRITE3D_ENTITIES, 4, simpletexture);
 
 	if (vert) {
-		R_Sprite3DRender(vert, org, up, right, sprsize, -sprsize, -sprsize, sprsize, 1, 1, 0);
+		// Kept opaque: this state alpha-tests the faded result at 0.333, and without
+		// the sprite program it ignores the vertex colour
+		R_Sprite3DRender(vert, org, up, right, sprsize, -sprsize, -sprsize, sprsize, 1, 1, 0, 1);
 	}
 }
 

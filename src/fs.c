@@ -2386,6 +2386,24 @@ int FS_FLocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation
 	return FS_LocateFile(filename, returntype, loc, true);
 }
 
+// True when the copy of filename that FS_GAME opens comes from the game
+// directory, not from the base directories that every game shares.
+qbool FS_FileInGameDir(const char *filename)
+{
+	flocation_t loc;
+	searchpath_t *search;
+
+	if (!FS_FLocateFile(filename, FSLFRT_IFFOUND, &loc)) {
+		return false;
+	}
+	for (search = fs_searchpaths; search && search != fs_base_searchpaths; search = search->next) {
+		if (search == loc.search) {
+			return true;
+		}
+	}
+	return false;
+}
+
 #ifdef WITH_ZIP
 typedef struct {
 	unsigned char ident1;

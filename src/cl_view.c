@@ -1045,17 +1045,20 @@ qbool V_PreRenderView(void)
 				// ignore server limit
 				r_refdef2.max_watervis = 1;
 			}
-			r_refdef2.wateralpha = R_WaterAlpha();  // relies on r_refdef2.max_watervis
+			// these rely on r_refdef2.max_watervis
+			r_refdef2.wateralpha = R_LiquidAlpha(cl.map_wateralpha);
+			r_refdef2.slimealpha = R_LiquidAlpha(cl.map_slimealpha);
+			r_refdef2.lavaalpha = R_LiquidAlpha(cl.map_lavaalpha);
+			r_refdef2.telealpha = R_LiquidAlpha(cl.map_telealpha);
 		}
 
 		// time-savers
 		{
-			extern cvar_t r_drawflat_mode, r_drawflat, r_fastturb, gl_caustics;
+			extern cvar_t r_drawflat_mode, r_drawflat, gl_caustics;
 			extern texture_ref underwatertexture;
 
 			r_refdef2.drawFlatFloors = r_drawflat_mode.integer == 0 && (r_drawflat.integer == 2 || r_drawflat.integer == 1);
 			r_refdef2.drawFlatWalls = r_drawflat_mode.integer == 0 && (r_drawflat.integer == 3 || r_drawflat.integer == 1);
-			r_refdef2.solidTexTurb = (!r_fastturb.integer && r_refdef2.wateralpha == 1);
 
 			r_refdef2.drawCaustics = (R_TextureReferenceIsValid(underwatertexture) && gl_caustics.integer);
 			r_refdef2.drawWorldOutlines = R_DrawWorldOutlines();

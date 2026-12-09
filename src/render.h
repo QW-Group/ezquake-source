@@ -173,10 +173,12 @@ typedef struct {
 	float           cos_time;
 	float           sin_time;
 
-	float           wateralpha;
+	float           wateralpha;     // water and other liquids, every liquid in the classic renderer
+	float           slimealpha;
+	float           lavaalpha;
+	float           telealpha;
 	qbool           drawFlatFloors;
 	qbool           drawFlatWalls;
-	qbool           solidTexTurb;
 	qbool           drawCaustics;
 	qbool           drawWorldOutlines;
 	float           distanceScale;
