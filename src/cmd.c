@@ -333,6 +333,15 @@ void Cbuf_Flush(cbuf_t* cbuf)
 		Cbuf_ExecuteEx(cbuf);
 }
 
+// Drops the text waiting in the buffer without running it.
+void Cbuf_Clear(cbuf_t *cbuf)
+{
+	cbuf->text_start = cbuf->text_end = (cbuf->maxsize >> 1);
+	cbuf->wait = false;
+	cbuf->waitCount = 0;
+	cbuf->runAwayLoop = 0;
+}
+
 //fuh : ideally we should have 'cbuf_t *Cbuf_Register(int maxsize, int flags, qbool (*blockcmd)(void))
 //fuh : so that cbuf_svc and cbuf_safe can be registered outside cmd.c in cl_* .c
 //fuh : flags can be used to deal with newline termination etc for cbuf_svc, and *blockcmd can be used for blocking cmd's for cbuf_svc

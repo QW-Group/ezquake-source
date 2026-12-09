@@ -79,6 +79,9 @@ void Cbuf_Execute (void);
 void Cbuf_Flush(cbuf_t* cbuf);
 // Intended for startup... keeps executing until empty
 
+void Cbuf_Clear(cbuf_t *cbuf);
+// drops the text waiting in the buffer without running it
+
 //===========================================================================
 
 /*

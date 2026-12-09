@@ -1789,6 +1789,8 @@ void CL_ConnectionlessPacket (void)
 			MSG_WriteChar (&cls.netchan.message, clc_stringcmd);
 			MSG_WriteString (&cls.netchan.message, "new");
 			cls.state = ca_connected;
+			// drop text an earlier server left in the stufftext buffer to run
+			Cbuf_Clear(&cbuf_svc);
 #ifdef DEBUG_MEMORY_ALLOCATIONS
 			Sys_Printf("\nevent,connected...\n");
 #endif
