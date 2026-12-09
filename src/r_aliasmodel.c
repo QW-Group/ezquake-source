@@ -65,7 +65,7 @@ mtriangle_t	triangles[MAXALIASTRIS];
 
 // a pose is a single set of vertexes.  a frame may be
 // an animating sequence of poses
-trivertx_t	*poseverts[MAXALIASFRAMES];
+trivertx_t	*poseverts[MAXALIASPOSES];
 int			posenum;
 
 static void* Mod_LoadAliasFrame(model_t* mod, void* pin, maliasframedesc_t *frame, int* posenum, const byte* end);
@@ -904,8 +904,8 @@ static void* Mod_LoadAliasFrame(model_t* mod, void * pin, maliasframedesc_t *fra
 	int i;
 	daliasframe_t *pdaliasframe;
 
-	if (*posenum >= MAXALIASFRAMES) {
-		Host_Error("Mod_LoadAliasFrame: model %s has more than %d poses", mod->name, MAXALIASFRAMES);
+	if (*posenum >= MAXALIASPOSES) {
+		Host_Error("Mod_LoadAliasFrame: model %s has more than %d poses", mod->name, MAXALIASPOSES);
 	}
 
 	pdaliasframe = (daliasframe_t *)pin;
@@ -943,8 +943,8 @@ static void* Mod_LoadAliasGroup(model_t* mod, void * pin, maliasframedesc_t *fra
 	if (numframes < 1) {
 		Host_Error("Mod_LoadAliasGroup: model %s has an empty frame group", mod->name);
 	}
-	if (numframes > MAXALIASFRAMES - *posenum) {
-		Host_Error("Mod_LoadAliasGroup: model %s has more than %d poses", mod->name, MAXALIASFRAMES);
+	if (numframes > MAXALIASPOSES - *posenum) {
+		Host_Error("Mod_LoadAliasGroup: model %s has more than %d poses", mod->name, MAXALIASPOSES);
 	}
 
 	frame->firstpose = *posenum;
