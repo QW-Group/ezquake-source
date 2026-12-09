@@ -25,7 +25,7 @@ RENDERER_METHOD(void, DrawAliasModelShadow, entity_t* ent)
 RENDERER_METHOD(void, DrawAliasModelPowerupShell, entity_t *ent)
 RENDERER_METHOD(void, DrawAlias3ModelPowerupShell, entity_t *ent)
 RENDERER_METHOD(void, DrawSpriteModel, entity_t *ent)
-RENDERER_METHOD(void, DrawSimpleItem, model_t* model, int skin, vec3_t origin, float scale, vec3_t up, vec3_t right)
+RENDERER_METHOD(void, DrawSimpleItem, model_t* model, int skin, vec3_t origin, float scale, vec3_t up, vec3_t right, float alpha)
 
 // Particles
 RENDERER_METHOD(void, DrawClassicParticles, int)

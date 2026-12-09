@@ -320,11 +320,15 @@ void R_Sprite3DCreateIndexBuffer(void)
 	}
 }
 
-void R_Sprite3DRender(r_sprite3d_vert_t* vert, vec3_t origin, vec3_t up, vec3_t right, float scale_up, float scale_down, float scale_left, float scale_right, float s, float t, int index)
+void R_Sprite3DRender(r_sprite3d_vert_t* vert, vec3_t origin, vec3_t up, vec3_t right, float scale_up, float scale_down, float scale_left, float scale_right, float s, float t, int index, float alpha)
 {
-	static byte color_white[4] = { 255, 255, 255, 255 };
+	byte color[4] = { 255, 255, 255, 255 };
 	vec3_t points[4];
 
+	// Entity alpha, 0 is opaque. The batch blends premultiplied, so the colour is scaled too.
+	if (alpha > 0 && alpha < 1) {
+		color[0] = color[1] = color[2] = color[3] = (byte)(alpha * 255 + 0.5f);
+	}
 
 	VectorMA(origin, scale_up, up, points[0]);
 	VectorMA(points[0], scale_left, right, points[0]);
@@ -335,10 +339,10 @@ void R_Sprite3DRender(r_sprite3d_vert_t* vert, vec3_t origin, vec3_t up, vec3_t 
 	VectorMA(origin, scale_down, up, points[3]);
 	VectorMA(points[3], scale_right, right, points[3]);
 
-	R_Sprite3DSetVert(vert++, points[0][0], points[0][1], points[0][2], 0, 0, color_white, index);
-	R_Sprite3DSetVert(vert++, points[1][0], points[1][1], points[1][2], 0, t, color_white, index);
-	R_Sprite3DSetVert(vert++, points[2][0], points[2][1], points[2][2], s, 0, color_white, index);
-	R_Sprite3DSetVert(vert++, points[3][0], points[3][1], points[3][2], s, t, color_white, index);
+	R_Sprite3DSetVert(vert++, points[0][0], points[0][1], points[0][2], 0, 0, color, index);
+	R_Sprite3DSetVert(vert++, points[1][0], points[1][1], points[1][2], 0, t, color, index);
+	R_Sprite3DSetVert(vert++, points[2][0], points[2][1], points[2][2], s, 0, color, index);
+	R_Sprite3DSetVert(vert++, points[3][0], points[3][1], points[3][2], s, t, color, index);
 }
 
 void R_Sprite3DClearBatches(void)

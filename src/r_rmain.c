@@ -990,7 +990,7 @@ static qbool R_DrawTrySimpleItem(entity_t* ent)
 	}
 	org[2] += sprsize;
 
-	renderer.DrawSimpleItem(ent->model, skin, org, sprsize, up, right);
+	renderer.DrawSimpleItem(ent->model, skin, org, sprsize, up, right, ent->alpha);
 	return true;
 }
 
