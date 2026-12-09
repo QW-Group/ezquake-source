@@ -155,7 +155,7 @@ double ping_pos;
 int abort_ping;
 
 // allow background threads to fire triggers
-int sb_queuedtriggers = 0;
+static SDL_atomic_t sb_queuedtriggers;
 
 // mouse and server list columns
 static qbool mouse_in_header_row = false;
@@ -165,7 +165,7 @@ static unsigned int mouse_hovered_column;
 extern cvar_t cl_proxyaddr;
 
 static SDL_mutex* serverlist_mutex = NULL;
-sem_t serverinfo_semaphore;
+SDL_sem *serverinfo_semaphore;
 
 typedef struct sb_column_t {
 	const char *name;
@@ -578,26 +578,33 @@ void Sort_Sources (void)
 {
 	int i;
 
+	SB_ServerList_Lock();
 	qsort (sources+1, sourcesn-1, sizeof(sources[0]), Sources_Compare_Func);
+	if (SDL_AtomicGet(&rebuild_servers_list))
+		SB_ServerList_Invalidate();
 
 	sourcesn_updated = 1;
 
 	for (i = 1; i < sourcesn; i++)
 		if (sources[i]->last_update.wYear)
 			sourcesn_updated ++;
+	SB_ServerList_Unlock();
 }
 
 
 int serverinfo_players_pos;
 int serverinfo_sources_pos;
 int serverinfo_sources_disp;
-extern int autoupdate_serverinfo; // declared in EX_browser_net.c
 
 void Serverinfo_Stop(void)
 {
+	if (!show_serverinfo)
+		return;
+
+	Stop_Autoupdate();
 	show_serverinfo = NULL;
-	autoupdate_serverinfo = 0;
-	Sys_SemDestroy(&serverinfo_semaphore);
+	SDL_DestroySemaphore(serverinfo_semaphore);
+	serverinfo_semaphore = NULL;
 }
 
 void Serverinfo_Start (server_data *s)
@@ -605,13 +612,16 @@ void Serverinfo_Start (server_data *s)
 	if (show_serverinfo)
 		Serverinfo_Stop();
 
+	serverinfo_semaphore = SDL_CreateSemaphore(1);
+	if (!serverinfo_semaphore) {
+		Com_Printf("Couldn't create server info semaphore: %s\n", SDL_GetError());
+		return;
+	}
+
 	serverinfo_players_pos = 0;
 	serverinfo_sources_pos = 0;
 
-	autoupdate_serverinfo = 1;
 	show_serverinfo = s;
-
-	Sys_SemInit(&serverinfo_semaphore, 1, 1);
 
 	// sort for eliminating ot-updated
 	Sort_Sources();
@@ -652,6 +662,7 @@ qbool AddUnboundServer(char *addr)
 	if (s == NULL)
 		return false;
 
+	SB_ServerList_Lock();
 	for (i=0; i < sources[0]->serversn; i++)
 		if (NET_CompareAdr(s->address, sources[0]->servers[i]->address))
 		{
@@ -664,8 +675,9 @@ qbool AddUnboundServer(char *addr)
 	{
 		sources[0]->servers[sources[0]->serversn] = s;
 		(sources[0]->serversn) ++;
-		rebuild_servers_list = true;
+		SB_ServerList_Invalidate();
 	}
+	SB_ServerList_Unlock();
 
 	// start menu
 	key_dest = key_menu;
@@ -980,7 +992,7 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 		return;
 	}
 
-	if (rebuild_servers_list)
+	if (SDL_AtomicGet(&rebuild_servers_list))
 		Rebuild_Servers_List();
 
 	if (searchtype != search_server  ||  searchtime + SEARCH_TIME < cls.realtime)
@@ -994,7 +1006,18 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 
 	if (serversn_passed > 0)
 	{
+		const qbool lock_serverinfo = sb_status.value && show_serverinfo;
+
+		// Live server info takes the semaphore before updating the server list.
+		if (lock_serverinfo)
+			SDL_SemWait(serverinfo_semaphore);
 		SB_ServerList_Lock();
+		if (updating_sources || SDL_AtomicGet(&rebuild_servers_list) || !serversn_passed) {
+			SB_ServerList_Unlock();
+			if (lock_serverinfo)
+				SDL_SemPost(serverinfo_semaphore);
+			return;
+		}
 
 		Servers_pos = max(Servers_pos, 0);
 		Servers_pos = min(Servers_pos, serversn_passed-1);
@@ -1013,11 +1036,6 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 			Servers_disp = max(serversn_passed - listsize, 0);
 		if (Servers_pos < Servers_disp)
 			Servers_disp = Servers_pos;
-
-		if (updating_sources) {
-			SB_ServerList_Unlock();
-			return;
-		}
 
 		for (i = 0; i < listsize; i++)
 		{
@@ -1091,21 +1109,11 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 		//
 		// status line
 		//
-		if (sb_status.value  &&  serversn_passed > 0)
-		{
-			// Semaphore lock
-			if(show_serverinfo)
-			{
-				Sys_SemWait(&serverinfo_semaphore);
-				Draw_Server_Statusbar(x, y, w, h, servers[Servers_pos], Servers_pos, serversn_passed);
-				Sys_SemPost(&serverinfo_semaphore);
-			}
-			else
-			{
-				Draw_Server_Statusbar(x, y, w, h, servers[Servers_pos], Servers_pos, serversn_passed);
-			}
-		}
+		if (sb_status.value)
+			Draw_Server_Statusbar(x, y, w, h, servers[Servers_pos], Servers_pos, serversn_passed);
 		SB_ServerList_Unlock();
+		if (lock_serverinfo)
+			SDL_SemPost(serverinfo_semaphore);
 	} else if (!adding_server) {
 		UI_Print_Center(x, y+8, w, "No servers filtered", false);
 		UI_Print_Center(x, y+24, w, "Press [space] to refresh the list", true);
@@ -1218,7 +1226,6 @@ void Serverinfo_Help_Draw(int x, int y, int wPixels)
 
 void Serverinfo_Draw (void)
 {
-	extern int server_during_update;
 	char buf[512];
 
 	int x, y, w, h;
@@ -1241,9 +1248,7 @@ void Serverinfo_Draw (void)
 	w+=8;
 	h+=8;
 
-	while (server_during_update)
-		Sys_MSleep(5);
-
+	SDL_SemWait(serverinfo_semaphore);
 	strlcpy(buf, show_serverinfo->display.name, sizeof(buf));
 	buf[w/8] = 0;
 	UI_Print_Center(x, y, w, buf, false);
@@ -1270,7 +1275,6 @@ void Serverinfo_Draw (void)
 	if (testing_connection)
 		h -= 5*8;
 
-	Sys_SemWait(&serverinfo_semaphore);
 	switch (serverinfo_pos)
 	{
 		case 0: // players
@@ -1282,7 +1286,7 @@ void Serverinfo_Draw (void)
 		default:
 			;
 	}
-	Sys_SemPost(&serverinfo_semaphore);
+	SDL_SemPost(serverinfo_semaphore);
 
 	Serverinfo_Help_Draw(x - 16, y + h + LETTERWIDTH, w);
 
@@ -1698,7 +1702,7 @@ void SB_Players_Draw (int x, int y, int w, int h)
 	if (searchtype != search_player  ||  searchtime + SEARCH_TIME < cls.realtime)
 		searchtype = search_none;
 
-	if (rebuild_servers_list)
+	if (SDL_AtomicGet(&rebuild_servers_list))
 		Rebuild_Servers_List();
 
 	if (rebuild_all_players  &&  show_serverinfo == NULL)
@@ -1787,7 +1791,7 @@ void MarkDefaultSources(void) {
 				!strcmp(sources[i]->name, "QuakeServers.net") ||
 				!strcmp(sources[i]->name, "Asgaard")
 		   )
-			sources[i]->checked = 1;
+			Mark_Source(sources[i]);
 	}
 }
 
@@ -3122,7 +3126,7 @@ int SB_Serverlist_Unserialize(FILE *f)
 		}
 	}
 
-	rebuild_servers_list = 0;
+	SDL_AtomicSet(&rebuild_servers_list, 0);
 
 	return serversn;
 }
@@ -3181,10 +3185,14 @@ void SB_Serverlist_Unserialize_f(void)
 	fclose(f);
 }
 
-void SB_ProxyDumpPing(netadr_t adr, short dist)
+static void SB_ProxyDumpPing(netadr_t address, int rtt)
 {
-	Com_Printf("%3d.%3d.%3d.%3d:%5d   %d\n",
-			adr.ip[0], adr.ip[1], adr.ip[2], adr.ip[3], (int) adr.port, dist);
+	if (rtt >= 0) {
+		Com_Printf("%s   %d\n", NET_AdrToString(address), rtt);
+	}
+	else {
+		Com_Printf("%s   pending\n", NET_AdrToString(address));
+	}
 }
 
 void SB_ProxyGetPings_f(void)
@@ -3193,17 +3201,7 @@ void SB_ProxyGetPings_f(void)
 		Com_Printf("Usage: %s <ip>\n", Cmd_Argv(0));
 		return;
 	}
-	else {
-		netadr_t adr;
-
-		if (!NET_StringToAdr(Cmd_Argv(1), &adr)) {
-			Com_Printf("Invalid address\n");
-			return;
-		}
-		Com_Printf("List:\n");
-		SB_Proxy_QueryForPingList(&adr, SB_ProxyDumpPing);
-		Com_Printf("End of list.\n");
-	}
+	SB_Proxy_QueryForPingList(Cmd_Argv(1));
 }
 
 void SB_Shutdown(void)
@@ -3211,10 +3209,7 @@ void SB_Shutdown(void)
 	int i;
 
 	SB_PingTree_Shutdown();
-
-	// FIXME - this probably never worked
-	// Serverinfo_Stop();
-	// Sys_MSleep(150);     // wait for thread to terminate
+	Serverinfo_Stop();
 
 	for (i = 0; i < sourcesn; ++i) {
 		Reset_Source(sources[i]);
@@ -3308,21 +3303,29 @@ void Browser_Init2 (void)
 	MarkDefaultSources();
 }
 
-void SB_ExecuteQueuedTriggers(void) {
-	if (sb_queuedtriggers & SB_TRIGGER_REFRESHDONE) {
+void SB_QueueTrigger(int trigger)
+{
+	int queued;
+
+	do {
+		queued = SDL_AtomicGet(&sb_queuedtriggers);
+	} while (!SDL_AtomicCAS(&sb_queuedtriggers, queued, queued | trigger));
+}
+
+void SB_ExecuteQueuedTriggers(void)
+{
+	int queued = SDL_AtomicSet(&sb_queuedtriggers, 0);
+
+	if (queued & SB_TRIGGER_REFRESHDONE) {
 		TP_ExecTrigger("f_sbrefreshdone");
-		sb_queuedtriggers &= ~SB_TRIGGER_REFRESHDONE;
 	}
-
-	if (sb_queuedtriggers & SB_TRIGGER_SOURCESUPDATED) {
+	if (queued & SB_TRIGGER_SOURCESUPDATED) {
 		TP_ExecTrigger("f_sbupdatesourcesdone");
-		sb_queuedtriggers &= ~SB_TRIGGER_SOURCESUPDATED;
 	}
-
-	if (sb_queuedtriggers & SB_TRIGGER_NOTIFY_PINGTREE) {
+	if (queued & SB_TRIGGER_NOTIFY_PINGTREE) {
 		Com_Printf("Ping tree has been created\n");
-		sb_queuedtriggers &= ~SB_TRIGGER_NOTIFY_PINGTREE;
 	}
+	SB_Proxy_PollPingList(SB_ProxyDumpPing);
 }
 
 static qbool SB_InfoFilter_Exec(info_filter_t* info_filters, int info_filter_count, server_data* s)

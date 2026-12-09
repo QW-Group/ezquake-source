@@ -179,7 +179,6 @@ char	*NET_BaseAdrToString (const netadr_t a);
 // convert/resolve IP/DNS to netadr_t.
 qbool	NET_StringToAdr (const char *s, netadr_t *a);
 int	NET_StringToAdrList(const char *s, netadr_t *out, int capacity);
-qbool	NET_StringToTCPAdr (const char *s, netadr_t *a);
 // Parse a numeric IP address with an optional port, without DNS.
 qbool	NET_ParseNumericAdr(const char *s, netadr_t *a);
 #ifndef SERVERONLY
@@ -223,7 +222,9 @@ socket_t	TCP_OpenStream (netadr_t remoteaddr);
 // UTILITY: open UDP listen socket (useful for server).
 socket_t	UDP_OpenSocket (unsigned short int port);
 #ifndef SERVERONLY
+socket_t TCP_OpenBrowserSocket(int family);
 socket_t UDP_OpenSocketForFamily(int family, unsigned short port);
+socket_t UDP_OpenSocketForFamilyEx(int family, unsigned short port, qbool quiet);
 #endif
 //============================================================================
 

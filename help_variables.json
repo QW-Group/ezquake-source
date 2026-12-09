@@ -17873,19 +17873,19 @@
     },
     "sb_proxinfopersec": {
       "default": "10",
-      "desc": "Number of proxies to contact per second.\nUsed when finding fastest path to a server.",
+      "desc": "Maximum TCP proxy queries per second and, separately, maximum legacy UDP requests per second when finding the fastest route.",
       "group-id": "42",
       "type": "float"
     },
     "sb_proxretries": {
       "default": "3",
-      "desc": "Number of times to attempt contact with a proxy before giving up.",
+      "desc": "Maximum number of legacy UDP pingstatus requests per proxy after TCP fails.",
       "group-id": "42",
       "type": "integer"
     },
     "sb_proxtimeout": {
       "default": "1000",
-      "desc": "Timeout period (in ms) before a proxy connection times out.",
+      "desc": "Time in milliseconds to wait for each legacy UDP pingstatus reply. TCP allows 1500 ms to connect and 3500 ms from the start to receive the complete response header. After the header, incoming data resets a 2000 ms idle timeout, up to 6000 ms total.",
       "group-id": "42",
       "type": "integer"
     },
