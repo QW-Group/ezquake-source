@@ -654,16 +654,9 @@ static void R_Upload8(gltexture_t* glt, byte *data, int width, int height, int m
 		}
 	}
 	else {
-		if (image_size & 3) {
-			Sys_Error("GL_Upload8: image_size & 3");
-		}
-
 		// Convert the 8-bit colors to 24-bit.
-		for (i = 0; i < image_size; i += 4) {
+		for (i = 0; i < image_size; i++) {
 			trans[i] = table[data[i]];
-			trans[i + 1] = table[data[i + 1]];
-			trans[i + 2] = table[data[i + 2]];
-			trans[i + 3] = table[data[i + 3]];
 		}
 	}
 
