@@ -1053,19 +1053,27 @@ static void Draw_LoadConback(const char *picture)
 {
 	qpic_t *cb;
 	mpic_t *pic_24bit;
+	int len;
 
 	if (!glConfig.initialized) {
 		return;
 	}
 
-	if (!(cb = (qpic_t *)FS_LoadGameHeapFile("gfx/conback.lmp", NULL))) {
+	if (!(cb = (qpic_t *)FS_LoadGameHeapFile("gfx/conback.lmp", &len))) {
 		Sys_Error("Couldn't load gfx/conback.lmp");
 		return;
 	}
+	if (len < 8) {
+		Sys_Error("Draw_LoadConback: gfx/conback.lmp is %d bytes, shorter than its 8-byte header", len);
+	}
 	SwapPic (cb);
 
-	if (cb->width != 320 || cb->height != 200) {
-		Sys_Error("Draw_InitConback: conback.lmp size is not 320x200");
+	// Any size is accepted, as long as the header does not claim more pixels than the file holds.
+	if (cb->width <= 0 || cb->height <= 0) {
+		Sys_Error("Draw_LoadConback: gfx/conback.lmp has an invalid size of %dx%d", cb->width, cb->height);
+	}
+	if ((long long)cb->width * cb->height > len - 8) {
+		Sys_Error("Draw_LoadConback: gfx/conback.lmp claims %dx%d pixels but holds only %d bytes of them", cb->width, cb->height, len - 8);
 	}
 
 	if (!Draw_ConbackLmpOnly(picture) && (pic_24bit = R_LoadPicImage(va("gfx/%s", picture), "conback", 0, 0, TEX_ALPHA))) {
