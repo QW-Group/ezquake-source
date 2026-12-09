@@ -2380,6 +2380,13 @@
         }
       ]
     },
+    "cl_predict_interp": {
+      "default": "0",
+      "desc": "Draws other players gliding smoothly towards a predicted position on each server update, instead of jumping to a new prediction every update.",
+      "group-id": "21",
+      "type": "boolean",
+      "remarks": "Needs cl_predict_players 1. Only affects other players, not your own movement. 0 restores the previous drawing."
+    },
     "cl_predict_players": {
       "default": "1",
       "desc": "This toggles the prediction for other players' movement. Unless you are having problems this variable should be left at \"1\".",
