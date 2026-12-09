@@ -374,6 +374,27 @@ int SV_FlyMove (edict_t *ent, float time1, trace_t *steptrace, int type)
 
 /*
 ============
+SV_EntGravity
+============
+*/
+float SV_EntGravity (edict_t *ent)
+{
+	float gravity;
+
+	if (!fofs_gravity)
+		return 1.0;
+
+	gravity = EdictFieldFloat(ent, fofs_gravity);
+
+	// NetQuake game code leaves the gravity field at 0 for normal gravity
+	if (pr_nqprogs && gravity == 0)
+		return 1.0;
+
+	return gravity;
+}
+
+/*
+============
 SV_AddGravity
 ============
 */

@@ -1852,9 +1852,9 @@ static void SV_UpdateToReliableMessages (void)
 		}
 
 		// maxspeed/entgravity changes
-		if (fofs_gravity && sv_client->entgravity != EdictFieldFloat(ent, fofs_gravity))
+		if (fofs_gravity && sv_client->entgravity != SV_EntGravity(ent))
 		{
-			sv_client->entgravity = EdictFieldFloat(ent, fofs_gravity);
+			sv_client->entgravity = SV_EntGravity(ent);
 			ClientReliableWrite_Begin(sv_client, svc_entgravity, 5);
 			ClientReliableWrite_Float(sv_client, sv_client->entgravity);
 			if (sv.mvdrecording)

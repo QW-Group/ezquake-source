@@ -984,7 +984,7 @@ static void Cmd_Spawn_f (void)
 
 		// gravity and maxspeed are optional, set it if save file omited it.
 		edict_t	*ent = sv_client->edict;
-		sv_client->entgravity = fofs_gravity ? EdictFieldFloat(ent, fofs_gravity) : 1.0;
+		sv_client->entgravity = SV_EntGravity(ent);
 		sv_client->maxspeed = fofs_maxspeed? EdictFieldFloat(ent, fofs_maxspeed) : (int)sv_maxspeed.value;
 
 		if (sv.paused & 1)

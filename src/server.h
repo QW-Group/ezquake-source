@@ -1028,6 +1028,7 @@ void SV_SpawnServer (char *server, qbool devmap, char* entityfile, qbool loading
 void SV_ProgStartFrame (qbool isBotFrame);
 void SV_Physics (void);
 void SV_CheckVelocity (edict_t *ent);
+float SV_EntGravity (edict_t *ent);
 void SV_AddGravity (edict_t *ent, float scale);
 qbool SV_RunThink (edict_t *ent);
 void SV_Physics_Toss (edict_t *ent);
