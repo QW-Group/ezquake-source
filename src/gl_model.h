@@ -402,6 +402,7 @@ typedef struct aliashdr_s {
 #define	MAXALIASFRAMES	256
 #define	MAXALIASTRIS	4096
 #define	MAXALIASPOSES	512	// poses of all frames together, a frame group has several
+#define	MAXALIASSKINSIZE	8192	// skin width and height alike
 extern	aliashdr_t		*pheader;
 extern	stvert_t		stverts[MAXALIASVERTS];
 extern	mtriangle_t		triangles[MAXALIASTRIS];

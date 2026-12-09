@@ -776,8 +776,8 @@ void Mod_LoadAliasModel(model_t *mod, void *buffer, int filesize, const char* lo
 	pheader->skinwidth = LittleLong(pinmodel->skinwidth);
 	pheader->skinheight = LittleLong(pinmodel->skinheight);
 
-	if (pheader->skinheight > MAX_LBM_HEIGHT) {
-		Host_Error("Mod_LoadAliasModel: model %s has a skin taller than %d", mod->name, MAX_LBM_HEIGHT);
+	if (pheader->skinwidth > MAXALIASSKINSIZE || pheader->skinheight > MAXALIASSKINSIZE) {
+		Host_Error("Mod_LoadAliasModel: model %s has a skin larger than %dx%d", mod->name, MAXALIASSKINSIZE, MAXALIASSKINSIZE);
 	}
 
 	if (pheader->skinwidth <= 0 || pheader->skinheight <= 0 || pheader->skinwidth > filesize / pheader->skinheight) {

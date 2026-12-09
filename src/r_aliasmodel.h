@@ -31,7 +31,6 @@ void R_SetupAliasFrame(
 #define ALIAS_BASE_SIZE_RATIO		(1.0 / 11.0)
 // normalizing factor so player model works out to about
 //  1 pixel per triangle
-#define	MAX_LBM_HEIGHT		480
 
 // FIXME: Get rid
 extern qbool gl_mtexable;
