@@ -326,6 +326,8 @@ void GLC_DrawAlias3Model(entity_t *ent, qbool outline, qbool additive_pass)
 	R_PushModelviewMatrix(oldMatrix);
 	R_AliasModelPrepare(ent, pheader->numFrames, &frame1, &frame2, &lerpfrac, &outline);
 	R_AliasModelColor(ent, vertexColor, &invalidate_texture);
+	// The translucent states blend premultiplied alpha
+	VectorScale(vertexColor, vertexColor[3], vertexColor);
 
 	subprogram = GLC_AliasModelSubProgramIndex(!invalidate_texture, ent->full_light, gl_caustics.integer && (ent->renderfx & RF_CAUSTICS), r_lerpmuzzlehack.integer && (render_effects & RF_WEAPONMODEL) && (mod->renderfx & RF_LIMITLERP));
 

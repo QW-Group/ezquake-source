@@ -393,6 +393,8 @@ static void GLC_DrawAliasFrameImpl_Program(entity_t* ent, model_t* model, int po
 	else {
 		VectorNormalize(angle_vector);
 		R_AliasModelColor(ent, color, &invalidate_texture);
+		// The translucent states blend premultiplied alpha
+		VectorScale(color, color[3], color);
 
 		subprogram = GLC_AliasModelSubProgramIndex(
 			!invalidate_texture,

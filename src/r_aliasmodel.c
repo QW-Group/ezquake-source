@@ -1011,7 +1011,7 @@ void R_AliasModelColor(const entity_t* ent, float* color, qbool* invalidate_text
 
 		*invalidate_texture = (ent->custom_model->fullbright_cvar.integer || ent->custom_model->disable_texturing);
 	}
-	VectorScale(color, ent->r_modelalpha, color);
+	// The colour isn't premultiplied, callers apply the alpha in color[3]
 	color[3] = ent->r_modelalpha;
 }
 
