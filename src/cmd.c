@@ -158,6 +158,11 @@ svc_stufftext -> cbuf_svc) or from the CSQC module (setkeybind/localcmd).
 */
 qbool Cmd_RemoteAllowed(const char *name)
 {
+	// NetQuake game code on the client's own server is the user's own and may run anything.
+	if (CL_LocalNQGame()) {
+		return true;
+	}
+
 	if (Hash_Get(rc_hash, (char *)name)) {
 		return true;
 	}

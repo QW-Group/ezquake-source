@@ -1246,6 +1246,15 @@ qbool CL_OnLocalServer(void)
 	return cls.state >= ca_connected && !cls.demoplayback && cls.server_adr.type == NA_LOOPBACK;
 }
 
+qbool CL_LocalNQGame(void)
+{
+#ifndef CLIENTONLY
+	return CL_OnLocalServer() && pr_nqprogs;
+#else
+	return false;
+#endif
+}
+
 void CL_Join_f (void) 
 {
 	qbool proxy;

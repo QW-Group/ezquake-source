@@ -120,8 +120,8 @@ qbool Cmd_Exists (char *cmd_name);
 
 cmd_function_t *Cmd_FindCommand (const char *cmd_name);  // for message triggers
 
-// True if 'name' is allowed to be executed from a remote (server stuffcmd) or
-// untrusted module source: listed in cl_remote_capabilities.
+// True if a remote source (server stuffcmd, CSQC module) may run 'name': it is listed in
+// cl_remote_capabilities, or the client plays NetQuake game code on its own server.
 qbool Cmd_RemoteAllowed(const char *name);
 // Refused remote names are reported again after this call.
 void Cmd_ResetRemoteWarnings(void);
