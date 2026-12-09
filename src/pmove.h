@@ -44,6 +44,10 @@ typedef enum {
 	PM_LOCK                 // server controls origin and view angles
 } pmtype_t;
 
+// playermove_t gamewater bits
+#define GAMEWATER_LEVEL	1
+#define GAMEWATER_TYPE	2
+
 typedef struct {
 	// player state
 	vec3_t		origin;
@@ -60,6 +64,11 @@ typedef struct {
 
 	// input
 	usercmd_t	cmd;
+	// server only, 0 on the client: the move uses the game code's waterlevel and
+	// watertype below in place of the map's when the matching GAMEWATER_* bit is set
+	int			gamewater;
+	int			gamewaterlevel;
+	int			gamewatertype;
 
 	// results
 	int			numtouch;

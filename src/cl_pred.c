@@ -61,6 +61,7 @@ void CL_PredictUsercmd (player_state_t *from, player_state_t *to, usercmd_t *u) 
 	pmove.pm_type = from->pm_type;
 	pmove.onground = from->onground;
 	pmove.cmd = *u;
+	pmove.gamewater = 0; // the game code's water state applies to the server's moves only
 
 #ifdef JSS_CAM
 	if (cam_lockdir.value) {

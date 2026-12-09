@@ -916,6 +916,12 @@ int PM_PlayerMove(void)
 	// set onground, watertype, and waterlevel
 	PM_CategorizePosition();
 
+	// the server's game code can put the player in a liquid of its own
+	if (pmove.gamewater & GAMEWATER_LEVEL)
+		pmove.waterlevel = pmove.gamewaterlevel;
+	if (pmove.gamewater & GAMEWATER_TYPE)
+		pmove.watertype = pmove.gamewatertype;
+
 	if (pmove.waterlevel == 2 && pmove.pm_type != PM_FLY)
 		PM_CheckWaterJump();
 

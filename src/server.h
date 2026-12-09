@@ -318,6 +318,8 @@ typedef struct client_s
 
 	float			maxspeed;			// localized maxspeed
 	float			entgravity;			// localized ent gravity
+	int				pm_waterlevel;		// waterlevel and watertype the last move wrote to the edict
+	int				pm_watertype;
 
 	edict_t			*edict;				// EDICT_NUM(clientnum+1)
 #ifdef USE_PR2
