@@ -246,6 +246,7 @@ void R_RecursiveWorldNode(mnode_t *node, int clipflags)
 	if (c) {
 		qbool turbSurface;
 		qbool alphaSurface;
+		float turbAlpha;
 
 		surf = cl.worldmodel->surfaces + node->firstsurface;
 
@@ -281,11 +282,12 @@ void R_RecursiveWorldNode(mnode_t *node, int clipflags)
 				}
 			}
 			else if (turbSurface) {
-				if (r_fastturb.integer && r_refdef2.wateralpha == 1) {
+				turbAlpha = R_TurbTextureAlpha(surf->texinfo->texture);
+				if (r_fastturb.integer && turbAlpha == 1) {
 					chain_surfaces_simple_drawflat(&cl.worldmodel->drawflat_chain, surf);
 					cl.worldmodel->drawflat_todo = true;
 				}
-				else if (r_refdef2.solidTexTurb && R_UseModernOpenGL()) {
+				else if (turbAlpha == 1 && R_UseModernOpenGL()) {
 					chain_surfaces_simple(&surf->texinfo->texture->texturechain, surf);
 				}
 				else {
@@ -364,7 +366,8 @@ void R_DrawWorld(void)
 
 	renderer.DrawWorld();
 
-	if (r_refdef2.wateralpha == 1) {
+	// The modern renderer's water chain only holds translucent liquids, drawn with the entities
+	if (r_refdef2.wateralpha == 1 && !R_UseModernOpenGL()) {
 		renderer.DrawWaterSurfaces();
 	}
 	R_TraceLeaveNamedRegion();

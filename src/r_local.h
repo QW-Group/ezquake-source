@@ -117,6 +117,7 @@ qbool R_OldGammaBehaviour(void);
 
 void R_Initialise(void);
 float R_WaterAlpha(void);
+float R_LiquidAlpha(float map_alpha);
 
 // 3d rendering limits
 #define R_MINIMUM_NEARCLIP (2.0f)

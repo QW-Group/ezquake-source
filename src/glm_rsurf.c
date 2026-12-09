@@ -576,14 +576,11 @@ void GLM_DrawWaterSurfaces(void)
 	extern msurface_t* waterchain;
 	msurface_t* surf;
 	glm_worldmodel_req_t* req = NULL;
-	float alpha;
 	int v;
 
 	if (!waterchain) {
 		return;
 	}
-
-	alpha = r_refdef2.wateralpha;
 
 	// Waterchain has list of alpha-blended surfaces
 	R_TraceEnterNamedRegion(__func__);
@@ -592,7 +589,7 @@ void GLM_DrawWaterSurfaces(void)
 		glpoly_t* poly;
 		texture_t* tex = R_TextureAnimation(NULL, surf->texinfo->texture);
 
-		req = GLM_NextBatchRequest(NULL, alpha, 1, surf->texinfo->texture->gl_material_index, tex, false, false, tex->isAlphaTested);
+		req = GLM_NextBatchRequest(NULL, R_TurbTextureAlpha(surf->texinfo->texture), 1, surf->texinfo->texture->gl_material_index, tex, false, false, tex->isAlphaTested);
 		GLM_AssignTexture(surf->texinfo->texture->gl_material_index, tex);
 		for (poly = surf->polys; poly; poly = poly->next) {
 			int newVerts = poly->numverts;

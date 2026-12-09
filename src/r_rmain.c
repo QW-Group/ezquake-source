@@ -147,6 +147,8 @@ cvar_t r_speeds                            = {"r_speeds", "0"};
 cvar_t r_fullbright                        = {"r_fullbright", "0"};
 cvar_t r_shadows                           = {"r_shadows", "0"};
 cvar_t r_wateralpha                        = {"gl_turbalpha", "1"};
+// 0: off, 1: dm & single-player, 2: single-player only
+cvar_t r_wateralpha_usemap                 = {"gl_turbalpha_usemap", "1"};
 #if defined(EZ_MULTIPLE_RENDERERS) || defined(RENDERER_OPTION_MODERN_OPENGL)
 cvar_t r_dynamic                           = {"r_dynamic", "2", 0, OnDynamicLightingChange };
 #else
@@ -666,6 +668,7 @@ void R_Init(void)
 
 	Cvar_Register(&r_novis);
 	Cvar_Register(&r_wateralpha);
+	Cvar_Register(&r_wateralpha_usemap);
 	Cvar_Register(&gl_caustics);
 
 	// Fog cvars

@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "glc_matrix.h"
 #include "glc_state.h"
 #include "tr_types.h"
+#include "rulesets.h"
 
 static void R_InitialiseWorldStates(void)
 {
@@ -491,6 +492,20 @@ float R_WaterAlpha(void)
 	extern cvar_t r_wateralpha;
 
 	return bound((1 - r_refdef2.max_watervis), r_wateralpha.value, 1);
+}
+
+// Alpha of a liquid type given the map's value for it (negative if none),
+// the classic renderer draws every liquid with gl_turbalpha
+float R_LiquidAlpha(float map_alpha)
+{
+	extern cvar_t r_wateralpha_usemap;
+
+	if (map_alpha < 0 || !R_UseModernOpenGL() || !(r_wateralpha_usemap.integer == 1 || (r_wateralpha_usemap.integer == 2 && Ruleset_IsLocalSinglePlayerGame()))) {
+		return R_WaterAlpha();
+	}
+
+	// the server's watervis limit bounds the map's value as it bounds gl_turbalpha
+	return bound((1 - r_refdef2.max_watervis), map_alpha, 1);
 }
 
 void R_StateDefault3D(void)

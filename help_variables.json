@@ -5982,6 +5982,27 @@
         }
       ]
     },
+    "gl_turbalpha_usemap": {
+      "default": "1",
+      "desc": "When to use the liquid opacity settings from the map (wateralpha, slimealpha, lavaalpha, telealpha), rather than gl_turbalpha.",
+      "group-id": "51",
+      "remarks": "The server's watervis setting limits the map's values as it limits gl_turbalpha. Only the modern renderer uses the map's values.",
+      "type": "enum",
+      "values": [
+        {
+          "description": "Never use map-specific settings",
+          "name": "0"
+        },
+        {
+          "description": "Always use map-specific settings, if specified",
+          "name": "1"
+        },
+        {
+          "description": "Only use map-specific settings in local single-player mode",
+          "name": "2"
+        }
+      ]
+    },
     "gl_vbo_clientmemory": {
       "default": "0",
       "desc": "Use client memory when rendering dynamic geometry.",

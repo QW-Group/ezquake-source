@@ -812,6 +812,12 @@ typedef struct {
 	qbool map_fog_enabled;
 	float map_fog_sky;
 
+	// liquid alpha read from worldspawn, negative when the map sets none
+	float map_wateralpha;
+	float map_slimealpha;
+	float map_lavaalpha;
+	float map_telealpha;
+
 	// sv_safestrafe client-side prediction
 	struct {
 		int      pending_frames;    // Frames of forced stop remaining

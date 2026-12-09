@@ -42,6 +42,7 @@ void R_SkySurfacesBuildPolys(msurface_t *fa);
 void R_InitSky(texture_t *mt);	// called at level load
 void R_DrawSky(void);
 qbool R_DrawWorldOutlines(void);
+float R_TurbTextureAlpha(texture_t* texture);
 
 // internal
 #define CHAIN_SURF_B2F(surf, chain) 			\
