@@ -780,8 +780,7 @@ void Mod_LoadAliasModel(model_t *mod, void *buffer, int filesize, const char* lo
 		Host_Error("Mod_LoadAliasModel: model %s has a skin taller than %d", mod->name, MAX_LBM_HEIGHT);
 	}
 
-	if (pheader->skinwidth <= 0 || pheader->skinheight <= 0 || pheader->skinwidth > filesize / pheader->skinheight
-		|| (pheader->skinwidth * pheader->skinheight) & 3) {
+	if (pheader->skinwidth <= 0 || pheader->skinheight <= 0 || pheader->skinwidth > filesize / pheader->skinheight) {
 		Host_Error("Mod_LoadAliasModel: model %s has an invalid skin size (%dx%d)", mod->name, pheader->skinwidth, pheader->skinheight);
 	}
 
@@ -819,7 +818,7 @@ void Mod_LoadAliasModel(model_t *mod, void *buffer, int filesize, const char* lo
 
 	// load the skins
 	pskintype = (daliasskintype_t *)&pinmodel[1];
-	pskintype = Mod_LoadAllSkins(mod, pheader->numskins, pskintype, buffer_end);
+	pskintype = Mod_LoadAllSkins(mod, pheader->numskins, pskintype, &buffer_end);
 
 	// load base s and t vertices
 	pinstverts = (stvert_t *)pskintype;

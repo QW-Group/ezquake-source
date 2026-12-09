@@ -137,9 +137,9 @@ static texture_ref Mod_LoadExternalSkin(model_t* loadmodel, char *identifier, te
 	return texnum;
 }
 
-void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskintype, const byte* end)
+void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskintype, const byte** end)
 {
-	int i, j, k, s, groupskins, firstskin, texmode = 0;
+	int i, j, k, s, groupskins, firstskin, pad, texmode = 0;
 	texture_ref gl_texnum, fb_texnum;
 	char basename[64], identifier[64];
 	daliasskingroup_t *pinskingroup;
@@ -158,9 +158,9 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 	texmode |= (!gl_scaleModelTextures.value && !loadmodel->isworldmodel) ? TEX_NOSCALE : 0;
 
 	for (i = 0; i < numskins; i++) {
-		Mod_CheckAliasData(loadmodel, pskintype, 1, sizeof(*pskintype), end);
+		Mod_CheckAliasData(loadmodel, pskintype, 1, sizeof(*pskintype), *end);
 		if (pskintype->type == ALIAS_SKIN_SINGLE) {
-			Mod_CheckAliasData(loadmodel, pskintype + 1, s, 1, end);
+			Mod_CheckAliasData(loadmodel, pskintype + 1, s, 1, *end);
 			Mod_FloodFillSkin((byte *)(pskintype + 1), pheader->skinwidth, pheader->skinheight);
 
 			// save 8 bit texels for the player model to remap
@@ -190,21 +190,22 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 			pheader->glc_fb_texturenum[i][0] = pheader->glc_fb_texturenum[i][1] = pheader->glc_fb_texturenum[i][2] = pheader->glc_fb_texturenum[i][3] = fb_texnum;
 
 			pskintype = (daliasskintype_t *)((byte *)(pskintype + 1) + s);
+			pad = s & 3;
 		}
 		else {
 			// animating skin group.  yuck.
 			pskintype++;
 			pinskingroup = (daliasskingroup_t *)pskintype;
-			Mod_CheckAliasData(loadmodel, pinskingroup, 1, sizeof(*pinskingroup), end);
+			Mod_CheckAliasData(loadmodel, pinskingroup, 1, sizeof(*pinskingroup), *end);
 			groupskins = LittleLong(pinskingroup->numskins);
 			if (groupskins < 1) {
 				Host_Error("Mod_LoadAllSkins: Invalid # of skins in group: %d (model %s)\n", groupskins, loadmodel->name);
 			}
 			pinskinintervals = (daliasskininterval_t *)(pinskingroup + 1);
-			Mod_CheckAliasData(loadmodel, pinskinintervals, groupskins, sizeof(*pinskinintervals), end);
+			Mod_CheckAliasData(loadmodel, pinskinintervals, groupskins, sizeof(*pinskinintervals), *end);
 
 			pskintype = (void *)(pinskinintervals + groupskins);
-			Mod_CheckAliasData(loadmodel, pskintype, groupskins, s, end);
+			Mod_CheckAliasData(loadmodel, pskintype, groupskins, s, *end);
 
 			// Skin j is drawn in animation slot j & 3, so only the last four skins are ever drawn.
 			firstskin = groupskins > 4 ? groupskins - 4 : 0;
@@ -237,6 +238,15 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 				pheader->gl_texturenum[i][j & 3] = pheader->gl_texturenum[i][j - k];
 				pheader->glc_fb_texturenum[i][j & 3] = pheader->glc_fb_texturenum[i][j - k];
 			}
+			pad = (groupskins * s) & 3;
+		}
+
+		// Pixels whose size is not a multiple of 4 misalign the int and float fields after them,
+		// so move the rest of the file down over the tail of the pixels, which are no longer needed.
+		if (pad) {
+			memmove((byte *)pskintype - pad, pskintype, *end - (const byte *)pskintype);
+			pskintype = (daliasskintype_t *)((byte *)pskintype - pad);
+			*end -= pad;
 		}
 	}
 	return pskintype;
