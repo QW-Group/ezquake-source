@@ -454,6 +454,7 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 		Cvar_SetValue(&coop, 0);
 		Cvar_SetValue(&teamplay, 0);
 		Cvar_SetValue(&maxclients, 1);
+		Cvar_SetValue(&watervis, 1);
 		Cvar_Set(&sv_progsname, "spprogs"); // force progsname
 #ifdef USE_PR2
 		Cvar_SetValue(&sv_progtype, 0); // force .dat

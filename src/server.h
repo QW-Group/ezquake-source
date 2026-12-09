@@ -874,6 +874,7 @@ extern	cvar_t	spawn;
 extern	cvar_t	teamplay;
 extern	cvar_t	serverdemo;
 extern	cvar_t	deathmatch;
+extern	cvar_t	watervis;
 extern	cvar_t	fraglimit;
 extern	cvar_t	timelimit;
 extern	cvar_t	skill;
