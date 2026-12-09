@@ -453,7 +453,7 @@ char *NET_AdrToString (const netadr_t a)
 	return text;
 }
 
-static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int family, int socktype, int flags)
+static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int family, int flags)
 {
 	char host[256];
 	size_t length;
@@ -496,7 +496,8 @@ static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int 
 	}
 
 	hints.ai_family = family;
-	hints.ai_socktype = socktype;
+	// Only the address and numeric port are used. A fixed type avoids duplicate entries.
+	hints.ai_socktype = SOCK_DGRAM;
 	hints.ai_flags = AI_NUMERICSERV | flags;
 	if (getaddrinfo(address, port, &hints, &results)) {
 		return 0;
@@ -522,7 +523,7 @@ static int NET_ResolveAddresses(const char *s, netadr_t *out, int capacity, int 
 	return count;
 }
 
-static qbool NET_ResolveAddress(const char *s, netadr_t *a, int family, int socktype)
+static qbool NET_ResolveAddress(const char *s, netadr_t *a, int family)
 {
 #ifndef SERVERONLY
 	if (!strcmp(s, "local")) {
@@ -530,32 +531,22 @@ static qbool NET_ResolveAddress(const char *s, netadr_t *a, int family, int sock
 		return true;
 	}
 #endif
-	return NET_ResolveAddresses(s, a, 1, family, socktype, 0) != 0;
+	return NET_ResolveAddresses(s, a, 1, family, 0) != 0;
 }
 
 int NET_StringToAdrList(const char *s, netadr_t *out, int capacity)
 {
-	return NET_ResolveAddresses(s, out, capacity, AF_UNSPEC, SOCK_DGRAM, 0);
+	return NET_ResolveAddresses(s, out, capacity, AF_UNSPEC, 0);
 }
 
 qbool NET_StringToAdr(const char *s, netadr_t *a)
 {
-	return NET_ResolveAddress(s, a, AF_INET, SOCK_DGRAM);
-}
-
-qbool NET_StringToUDPAdr(const char *s, netadr_t *a)
-{
-	return NET_ResolveAddress(s, a, AF_UNSPEC, SOCK_DGRAM);
-}
-
-qbool NET_StringToTCPAdr(const char *s, netadr_t *a)
-{
-	return NET_ResolveAddress(s, a, AF_UNSPEC, SOCK_STREAM);
+	return NET_ResolveAddress(s, a, AF_UNSPEC);
 }
 
 qbool NET_ParseNumericAdr(const char *s, netadr_t *a)
 {
-	return NET_ResolveAddresses(s, a, 1, AF_UNSPEC, SOCK_DGRAM, AI_NUMERICHOST) != 0;
+	return NET_ResolveAddresses(s, a, 1, AF_UNSPEC, AI_NUMERICHOST) != 0;
 }
 
 #ifndef SERVERONLY
@@ -563,7 +554,7 @@ qbool NET_StringToGameAdr(const char *s, netadr_t *a)
 {
 	int family = udp6_sockets[NS_CLIENT] == INVALID_SOCKET ? AF_INET : AF_UNSPEC;
 
-	return NET_ResolveAddress(s, a, family, SOCK_DGRAM);
+	return NET_ResolveAddress(s, a, family);
 }
 #endif
 
@@ -1604,7 +1595,7 @@ static qbool NET_IPv6BindAddress(int ip6, netadr_t *address)
 {
 	*address = (netadr_t){.type = NA_IPV6};
 	return !ip6 || (ip6 + 1 < COM_Argc() && COM_Argv(ip6 + 1)[0] != '[' && strchr(COM_Argv(ip6 + 1), ':') &&
-	                NET_ResolveAddress(COM_Argv(ip6 + 1), address, AF_INET6, SOCK_DGRAM) &&
+	                NET_ResolveAddress(COM_Argv(ip6 + 1), address, AF_INET6) &&
 	                address->type == NA_IPV6 && !address->port);
 }
 
@@ -1711,7 +1702,7 @@ qbool NET_GetServerIPv6Endpoint(const char *configured, netadr_t peer, netadr_t 
 	SockadrToNetadr(&bound, endpoint);
 	port = endpoint->port;
 	if (*configured && (!strchr(configured, ':') || strchr(configured, '%') ||
-	                    !NET_ResolveAddress(configured, endpoint, AF_INET6, SOCK_DGRAM))) {
+	                    !NET_ResolveAddress(configured, endpoint, AF_INET6))) {
 		return false;
 	}
 	if (endpoint->type != NA_IPV6 || endpoint->scope_id) {
@@ -1796,8 +1787,8 @@ void NET_GetLocalAddress (socket_t socket, netadr_t *out)
 	gethostname (buff, sizeof (buff));
 	buff[sizeof(buff) - 1] = 0;
 
-	if (!NET_StringToAdr (buff, &adr))	//urm
-		NET_StringToAdr ("127.0.0.1", &adr);
+	if (!NET_ResolveAddress(buff, &adr, AF_INET))
+		NET_ResolveAddress("127.0.0.1", &adr, AF_INET);
 
 	namelen = sizeof(address);
 	if (getsockname (socket, (struct sockaddr *)&address, &namelen) == -1) {
@@ -2359,7 +2350,7 @@ static int NET_PortPingProbeOrchestrator(void *data)
 	}
 
 	// Ensure that the target address is valid before we proceed.
-	if (!NET_ResolveAddress(args->target_addr, &net_addr, AF_UNSPEC, SOCK_DGRAM))
+	if (!NET_StringToAdr(args->target_addr, &net_addr))
 	{
 		Com_Printf("NET_PortPingProbeOrchestrator: Invalid address %s\n", args->target_addr);
 		goto cleanup;

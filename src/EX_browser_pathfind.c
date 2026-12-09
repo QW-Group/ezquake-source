@@ -878,7 +878,7 @@ static int SB_Proxy_QueryListWorker(void *arg)
 	proxy_list_query_t *query = arg;
 	proxy_query_request_t item = { .sock = INVALID_SOCKET, .reply = &query->reply };
 
-	query->resolved = NET_StringToUDPAdr(query->address, &item.address);
+	query->resolved = NET_StringToAdr(query->address, &item.address);
 	if (query->resolved) {
 		SB_Proxy_RunQueries(&item, 1, NULL, query->settings);
 	}
