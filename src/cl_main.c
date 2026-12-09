@@ -35,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "hud.h"
 #include "hud_common.h"
 #include "hud_editor.h"
+#include "csqc_client.h"
 #include "input.h"
 #include "gl_model.h"
 #include "tr_types.h"
@@ -119,6 +120,11 @@ cvar_t  cl_pext = {"cl_pext", "1", CVAR_NOTFROMSERVER};					// allow/disallow pr
 													// some extensions can be explicitly controlled.
 cvar_t  cl_pext_limits = { "cl_pext_limits", "1", CVAR_NOTFROMSERVER }; // enhanced protocol limits
 cvar_t  cl_pext_other = {"cl_pext_other", "0", CVAR_NOTFROMSERVER};		// extensions which does not have own variables should be controlled by this variable.
+#ifdef FTE_PEXT_CSQC
+// Off by default: CSQC runs server-supplied code (csprogs.dat) in the client.
+cvar_t  cl_pext_csqc = { "cl_pext_csqc", "0", CVAR_NOTFROMSERVER };
+cvar_t  cl_download_csprogs = { "cl_download_csprogs", "1", CVAR_ARCHIVE | CVAR_NOTFROMSERVER };
+#endif
 cvar_t  cl_pext_warndemos = { "cl_pext_warndemos", "1", CVAR_NOTFROMSERVER }; // if set, user will be warned when saving demos that are not backwards compatible
 cvar_t  cl_pext_lagteleport = { "cl_pext_lagteleport", "1", CVAR_NOTFROMSERVER }; // server-side adjustment of yaw angle through teleports
 #ifdef MVD_PEXT1_SERVERSIDEWEAPON
@@ -426,6 +432,8 @@ void CL_MakeActive(void)
 		R_ProgramCompileAll();
 	}
 
+	CSQC_Client_ConnectCheck();
+
 	cls.state = ca_active;
 	if (cls.demoplayback) 
 	{
@@ -542,6 +550,11 @@ unsigned int CL_SupportedFTEExtensions (void)
 		fteprotextsupported |= FTE_PEXT_HLBSP;
 #endif
 	}
+
+#ifdef FTE_PEXT_CSQC
+	if (cl_pext_csqc.value)
+		fteprotextsupported |= FTE_PEXT_CSQC;
+#endif
 
 	return fteprotextsupported;
 }
@@ -720,6 +733,16 @@ static void CL_PextList_f(void)
 	};
 #endif
 
+#ifdef PROTOCOL_VERSION_FTE
+	CL_PrintPextGroup("FTE extensions (client support)", CL_SupportedFTEExtensions(), fte_pexts);
+#endif
+#ifdef PROTOCOL_VERSION_FTE2
+	CL_PrintPextGroup("FTE2 extensions (client support)", CL_SupportedFTEExtensions2(), fte2_pexts);
+#endif
+#ifdef PROTOCOL_VERSION_MVD1
+	CL_PrintPextGroup("MVD1 extensions (client support)", CL_SupportedMVDExtensions1(), mvd1_pexts);
+#endif
+
 	if (cls.state == ca_disconnected) {
 		Com_Printf("Not connected.\n");
 		return;
@@ -766,6 +789,7 @@ static void CL_SendConnectPacket(
 
 #ifdef PROTOCOL_VERSION_FTE
 	cls.fteprotocolextensions  = (ftepext & CL_SupportedFTEExtensions());
+	cls.fteprotocolextensions_offered = cls.fteprotocolextensions;
 #endif // PROTOCOL_VERSION_FTE
 #ifdef PROTOCOL_VERSION_FTE2
 	cls.fteprotocolextensions2  = (ftepext2 & CL_SupportedFTEExtensions2());
@@ -1390,6 +1414,8 @@ void CL_ClearState (void)
 
 	Com_DPrintf ("Clearing memory\n");
 
+	CSQC_Client_Disconnect();
+
 	if (!com_serveractive) {
 		Host_ClearMemory();
 	}
@@ -1551,6 +1577,7 @@ void CL_Disconnect (void)
 		cls.downloadpercent = 0;
 		cls.downloadtype = dl_none;
 	}
+	cls.downloadrequested = false;
 
 	CL_StopUpload();
 	DeleteServerAliases();
@@ -1574,6 +1601,8 @@ void CL_Disconnect (void)
 
 	// well, we need free qtv users before new connection
 	QTV_FreeUserList();
+
+	CSQC_Client_Disconnect();
 
 	Cvar_ForceSet(&host_mapname, ""); // Notice mapname not valid yet
 }
@@ -2140,6 +2169,10 @@ static void CL_InitLocal(void)
 	Cvar_Register(&cl_pext_replacementdeltas);
 	Cvar_Register(&cl_pext_limits);
 	Cvar_Register(&cl_pext_other);
+#ifdef FTE_PEXT_CSQC
+	Cvar_Register(&cl_pext_csqc);
+	Cvar_Register(&cl_download_csprogs);
+#endif
 	Cvar_Register(&cl_pext_warndemos);
 #ifdef MVD_PEXT1_HIGHLAGTELEPORT
 	Cvar_Register(&cl_pext_lagteleport);
@@ -2224,6 +2257,8 @@ static void CL_InitLocal(void)
 	}
 
 	CL_InitCommands ();
+
+	CSQC_Client_RegisterCommands();
 
 	Cmd_AddCommand ("disconnect", CL_Disconnect_f);
 	Cmd_AddCommand ("connect", CL_Connect_f);
@@ -2603,8 +2638,13 @@ void CL_LinkEntities (void)
 			CL_PredictMove(false);
 		}
 
-		// build a refresh entity list
-		CL_EmitEntities();
+		// With an active CSQC scene the module builds the entity list
+		// (#300 clearscene, #301 addentities).
+		if (!CSQC_Client_SceneActive()) {
+			CL_EmitEntities();
+		}
+
+		CSQC_Client_Frame();
 	}
 }
 
@@ -2615,7 +2655,14 @@ void CL_SoundFrame (void)
 	if (cls.state == ca_active)
 	{
 		if (!ISPAUSED) {
-			S_Update (r_origin, vpn, vright, vup);
+			if (CSQC_Client_ListenerActive()) {
+				vec3_t lorg, lfwd, lrht, lup;
+				CSQC_Client_GetListener(lorg, lfwd, lrht, lup);
+				S_Update(lorg, lfwd, lrht, lup);
+			}
+			else {
+				S_Update(r_origin, vpn, vright, vup);
+			}
 		}
 		else {
 			// do not play loop sounds (lifts etc.) when paused
@@ -2797,6 +2844,7 @@ void CL_Frame(double time)
 
 		// fetch results from server
 		CL_ReadPackets();
+		CSQC_Client_SignonFrame();
 
 		TP_UpdateSkins();
 
@@ -2842,6 +2890,7 @@ void CL_Frame(double time)
 
 			// Fetch results from server
 			CL_ReadPackets();
+			CSQC_Client_SignonFrame();
 
 			TP_UpdateSkins();
 

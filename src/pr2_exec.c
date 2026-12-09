@@ -25,6 +25,7 @@
 
 #include "qwsvdef.h"
 #include "vm_local.h"
+#include "pr1vm.h"
 
 gameData_t gamedata;
 extern field_t *fields;
@@ -69,6 +70,9 @@ void PR2_Init(void)
 	Cmd_AddCommand ("edictcount", ED_Count);
 	Cmd_AddCommand ("profile", PR2_Profile_f);
 	Cmd_AddCommand ("mod", PR2_GameConsoleCommand);
+#ifdef CSQC_DEBUG
+	Cmd_AddCommand ("pr1vm_test_error", PR1VM_TestError_f); // PR1VM debug
+#endif
 
 	Cmd_AddCommand ("vminfo", VM_VmInfo_f);
 	memset(pr_newstrtbl, 0, sizeof(pr_newstrtbl));
@@ -441,6 +445,16 @@ void PR2_UnLoadProgs(void)
 //===========================================================================
 void PR2_LoadProgs(void)
 {
+#ifdef WITH_NQPROGS
+	// sv_progtype is not asked when a NetQuake progs.dat is the closest game code.
+	if (PR1_NQProgsIsClosest())
+	{
+		sv_vm = NULL;
+		PR1_LoadProgs ();
+		return;
+	}
+#endif
+
 	sv_vm = VM_Create(VM_GAME, sv_progsname.string, PR2_GameSystemCalls, sv_progtype.value );
 
 	if ( sv_vm )

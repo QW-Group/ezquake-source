@@ -853,6 +853,12 @@ static int TranslateEffects (edict_t *ent)
 	return fx;
 }
 
+/* A particle effect index from a QC field, or 0 when it names no precache. */
+static unsigned short SV_RD_ParticleEffect(float effect)
+{
+	return (effect >= 1 && effect < MAX_PARTICLE_PRECACHE && effect <= RD_TRAILEFFECT_MASK) ? (unsigned short)effect : 0;
+}
+
 /* Build the base RD representation from ordinary server entity fields. */
 static void SV_RD_BuildEntityState(rd_entity_state_t *state, edict_t *ent, int number, client_t *client)
 {
@@ -901,6 +907,14 @@ static void SV_RD_BuildEntityState(rd_entity_state_t *state, edict_t *ent, int n
 #else
 	(void)i;
 #endif
+	// FTE's .traileffectnum and .emiteffectnum: particleeffectnum indices
+	// that clients with the names draw along the entity's path or at it.
+	if (fofs_traileffectnum) {
+		state->traileffect = SV_RD_ParticleEffect(EdictFieldFloat(ent, fofs_traileffectnum));
+	}
+	if (fofs_emiteffectnum) {
+		state->emiteffect = SV_RD_ParticleEffect(EdictFieldFloat(ent, fofs_emiteffectnum));
+	}
 }
 
 /*
@@ -1362,9 +1376,9 @@ static void SV_EmitCSQCUpdate (client_t *client, sizebuf_t *msg, int svcnumber, 
 		csqcmsgbuffer.cursize = 0;
 
 #ifdef USE_PR2
-		// CSQC requires a PR2 VM (SV_CSQCActive() == sv_vm != NULL), so there
-		// is no legacy PR1 path here. PR2_SendEntity sets
-		// self/other from its args and restores them, so nothing to do here.
+		// Only PR2 mods set sendentity, so there is no PR1 path here.
+		// PR2_SendEntity sets self/other from its args and restores them, so
+		// nothing to do here.
 		mod_result = PR2_SendEntity (ent, client->edict, (uint64_t)(bits >> SENDFLAGS_SHIFT));
 #else
 		mod_result = 0;

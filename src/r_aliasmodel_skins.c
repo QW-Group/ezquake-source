@@ -27,11 +27,31 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_local.h"
 #include "r_aliasmodel.h"
 #include "image.h"
+#if defined(WITH_NQPROGS) && !defined(CLIENTONLY)
+#include "server.h"
+#include "vfs.h"
+#endif
 
 static void Mod_FloodFillSkin(byte *skin, int skinwidth, int skinheight);
 
 //byte player_8bit_texels[320 * 200];
 byte player_8bit_texels[256*256]; // Workaround for new player model, isn't proper for "real" quake skins
+
+// True for a model file from the game directory of a NetQuake mod, which brings its own player model
+static qbool Mod_FromNQModGameDir(model_t* mod)
+{
+#if defined(WITH_NQPROGS) && !defined(CLIENTONLY)
+	return PR1_NQProgsIsClosest() && FS_FileInGameDir(mod->name);
+#else
+	return false;
+#endif
+}
+
+// True for a player model drawn with its own skins, decided when it was loaded
+qbool Mod_PlayerModelUsesOwnSkins(model_t* mod)
+{
+	return mod->type == mod_alias && ((aliashdr_t *)Mod_Extradata(mod))->ownplayerskins;
+}
 
 void R_CompressFullbrightTexture(byte* skin_pixels, int skin_width, int skin_height, byte* fb_pixels, int fb_width, int fb_height)
 {
@@ -151,6 +171,10 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 
 	s = pheader->skinwidth * pheader->skinheight;
 
+	// A player model keeps its own skins when a NetQuake mod brings it or its skin can't be remapped.
+	// Decided here because the file-system queries are too slow for every frame.
+	pheader->ownplayerskins = loadmodel->modhint == MOD_PLAYER && (s > sizeof(player_8bit_texels) || Mod_FromNQModGameDir(loadmodel));
+
 	COM_StripExtension(COM_SkipPath(loadmodel->name), basename, sizeof(basename));
 
 	texmode |= TEX_MIPMAP;
@@ -163,12 +187,8 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 			Mod_CheckAliasData(loadmodel, pskintype + 1, s, 1, *end);
 			Mod_FloodFillSkin((byte *)(pskintype + 1), pheader->skinwidth, pheader->skinheight);
 
-			// save 8 bit texels for the player model to remap
-			if (loadmodel->modhint == MOD_PLAYER) {
-				if (s > sizeof(player_8bit_texels)) {
-					Host_Error("Mod_LoadAllSkins: Player skin too large (model %s)", loadmodel->name);
-					return NULL;
-				}
+			// save 8 bit texels for the player model to remap, a larger skin is drawn untranslated
+			if (loadmodel->modhint == MOD_PLAYER && s <= sizeof(player_8bit_texels)) {
 				memcpy(player_8bit_texels, (byte *)(pskintype + 1), s);
 			}
 

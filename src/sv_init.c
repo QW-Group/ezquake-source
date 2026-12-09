@@ -47,6 +47,8 @@ int fofs_visibility;
 int fofs_hide_players;
 int fofs_teleported;
 int fofs_alpha;
+int fofs_traileffectnum;
+int fofs_emiteffectnum;
 
 /*
 ================
@@ -209,17 +211,24 @@ static unsigned SV_CheckModel(char *mdl)
 }
 
 #ifdef SV_HAS_CSQC
-// CSQC is only meaningful for a PR2 mod (native/QVM). A PR1 classic progs.dat
-// cannot drive CSQC, so with it loaded we must not load/announce csprogs and
-// must not advertise FTE_PEXT_CSQC to clients.
+// Set when a PR1 progs gets csprogs offered. PR1 has no CSQC entities or
+// events, but a csprogs that only draws a HUD runs on the stats the progs
+// register with clientstat.
+static qbool sv_pr1_csqc;
+
+// CSQC is offered for every PR2 mod (native/QVM), and for a PR1 progs when a
+// csprogs was loaded.
 qbool SV_CSQCActive(void)
 {
-	return sv_vm != NULL;
+	return sv_vm != NULL || sv_pr1_csqc;
 }
 
+// A NetQuake progs.dat can send FTE's particle messages, which need the
+// extension even without csprogs; a client that takes it without *csprogs
+// loads no module.
 void SV_UpdateCSQCExtension(void)
 {
-	if (sv_vm)
+	if (SV_CSQCActive() || pr_nqprogs)
 		svs.fteprotocolextensions |= FTE_PEXT_CSQC;
 	else
 		svs.fteprotocolextensions &= ~FTE_PEXT_CSQC;
@@ -228,12 +237,16 @@ void SV_UpdateCSQCExtension(void)
 static void SV_LoadCSQC(void)
 {
 	extern cvar_t sv_csqc_progname;
-	byte *file;
+	byte *file = NULL;
 	int size;
 
-	// "no csprogs" state (checksum 0 + empty star keys) covers both the PR1
-	// (no CSQC at all) and the missing-csprogs-file cases; set it in one place.
-	if (!SV_CSQCActive() || !(file = FS_LoadGameTempFile(sv_csqc_progname.string, &size)))
+	// Every kind of game code gets the csprogs, wherever it is found.
+	sv_pr1_csqc = false;
+	if (sv_csqc_progname.string[0])
+		file = FS_LoadGameTempFile(sv_csqc_progname.string, &size);
+
+	// "no csprogs" state (checksum 0 + empty star keys); set it in one place.
+	if (!file)
 	{
 		sv.csqcchecksum = 0;
 		Info_SetValueForStarKey(svs.info, "*csprogs", "", svs.info_size);
@@ -241,6 +254,7 @@ static void SV_LoadCSQC(void)
 		Info_SetValueForStarKey(svs.info, "*csprogsname", "", svs.info_size);
 		return;
 	}
+	sv_pr1_csqc = (sv_vm == NULL);
 
 	{
 		char text[64];
@@ -524,10 +538,10 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	PR_InitProg();
 
 #ifdef SV_HAS_CSQC
-	// after progs are loaded we know whether the mod is PR2 (CSQC-capable) or
-	// PR1 (.dat, no CSQC); recompute the advertised extension and csprogs keys.
-	SV_UpdateCSQCExtension();
+	// after progs are loaded we know whether the mod is PR2 or PR1, and for
+	// PR1 the csprogs decide; recompute the csprogs keys and the extension.
 	SV_LoadCSQC();
+	SV_UpdateCSQCExtension();
 #endif
 
 	fofs_items2 = ED_FindFieldOffset ("items2"); // ZQ_ITEMS2 extension
@@ -543,8 +557,12 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	// PR2 mods set xv.alpha through their own extension field call.
 #ifdef USE_PR2
 	fofs_alpha = sv_vm ? 0 : ED_FindFieldOffset("alpha");
+	fofs_traileffectnum = sv_vm ? 0 : ED_FindFieldOffset("traileffectnum");
+	fofs_emiteffectnum = sv_vm ? 0 : ED_FindFieldOffset("emiteffectnum");
 #else
 	fofs_alpha = ED_FindFieldOffset("alpha");
+	fofs_traileffectnum = ED_FindFieldOffset("traileffectnum");
+	fofs_emiteffectnum = ED_FindFieldOffset("emiteffectnum");
 #endif
 
 #ifdef MVD_PEXT1_HIGHLAGTELEPORT
@@ -611,6 +629,7 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	mod_UserCmd = ED_FindFunctionOffset ("UserCmd");
 	mod_localinfoChanged = ED_FindFunctionOffset ("localinfoChanged");
 	GE_ClientCommand = ED_FindFunctionOffset ("GE_ClientCommand");
+	mod_ParseClientCommand = ED_FindFunctionOffset ("SV_ParseClientCommand");
 	GE_PausedTic = ED_FindFunctionOffset ("GE_PausedTic");
 	GE_ShouldPause = ED_FindFunctionOffset ("GE_ShouldPause");
 
@@ -716,14 +735,10 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 		NQP_Reset ();
 	}
 
+#ifdef WITH_NQPROGS
 	if (pr_nqprogs)
-	{
-		// register the cvars that NetQuake provides for mod use
-		const char **var, *nqcvars[] = {"gamecfg", "scratch1", "scratch2", "scratch3", "scratch4",
-			"saved1", "saved2", "saved3", "saved4", "savedgamecfg", "temp1", NULL};
-		for (var = nqcvars; *var; var++)
-			Cvar_Create((char *)/*stupid const warning*/ *var, "0", 0);
-	}
+		PR1_RegisterNQCvars();
+#endif
 
 	// run the frame start qc function to let progs check cvars
 	if (!pr_nqprogs)

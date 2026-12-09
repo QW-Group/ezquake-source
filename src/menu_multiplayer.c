@@ -202,11 +202,12 @@ episode_t    episodes[] = {
 			default:			cfg = "ffa"; break;
 		}
 
-		Cbuf_AddText("disconnect;sv_progsname qwprogs;");
+		Cbuf_AddText("disconnect;");
 		// The value is pasted into a command line.
 		if (menu_botmatch_gamedir.string[0] && !strpbrk(menu_botmatch_gamedir.string, "\";\r\n$")) {
 			Cbuf_AddText(va("gamedir \"%s\";", menu_botmatch_gamedir.string));
 		}
+		Cbuf_AddText("sv_progsname qwprogs;");
 		if (menu_botmatch_mod_old.integer) {
 			Cbuf_AddText("cl_sv_packetsync 0\n");
 			Cbuf_AddText("cl_pext_floatcoords 0\n");
@@ -295,7 +296,7 @@ void Menu_CG_Coop_StartGame(void)
 	int tp = (cg_teamdamage_var == TD_OFF) ? 1 : 2;
 	int skill = game_skill_var;
 
-	Cbuf_AddText("disconnect; sv_progsname spprogs; gamedir qw; coop 1; deathmatch 0\n");
+	Cbuf_AddText("disconnect; gamedir qw; sv_progsname spprogs; coop 1; deathmatch 0\n");
 	Cbuf_AddText(va("teamplay %d; skill %d;maxclients %d;map start",
 					tp,skill,coopmaxplayers));
 	M_LeaveMenus();

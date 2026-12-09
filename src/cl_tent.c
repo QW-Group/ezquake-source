@@ -197,6 +197,18 @@ int CL_ServerParticleEffectType(int index)
 	return e->type;
 }
 
+// The scripted trail the server gave entity number in its replacement-delta
+// state (FTE's .traileffectnum), or P_INVALID.
+int CL_EntityTrailEffect(int number)
+{
+	const rd_client_entity_t *entity = CL_RD_Entity(number, false);
+
+	if (!entity || !entity->state.traileffect) {
+		return P_INVALID;
+	}
+	return CL_ServerParticleEffectType(entity->state.traileffect);
+}
+
 void CL_ClearTEnts(void) 
 {
 	int i;

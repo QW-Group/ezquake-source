@@ -401,6 +401,11 @@ void SV_BroadcastCommand (char *fmt, ...)
 }
 
 
+/* Recipient classes of SV_MulticastExFiltered. */
+#define SV_MULTICAST_ANY         0 // every client in range
+#define SV_MULTICAST_CSQC_PACKET 1 // svc_fte_cgamepacket: clients running CSQC
+#define SV_MULTICAST_PEXT_CSQC   2 // FTE_PEXT_CSQC messages such as particles
+
 /*
 =================
 SV_MulticastExFiltered
@@ -415,7 +420,7 @@ MULTICAST_PHS	send to clients potentially hearable from org
 */
 static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliable_key,
                                   qbool extended_sound, const sizebuf_t *legacy,
-                                  const sizebuf_t *rd, qbool force_csqc)
+                                  const sizebuf_t *rd, int csqc)
 {
 	client_t*   client;
 	byte*       mask;
@@ -426,6 +431,7 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 	qbool       mvd_only = false;
 #ifdef SV_HAS_CSQC
 	qbool       csqc_only = false;
+	qbool       csqc_packet = false;
 #endif
 	const sizebuf_t *message;
 
@@ -472,10 +478,11 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 	// must not be mangled). The sized (90) conversion is applied only when
 	// copying to a live CSQC client under sv_csqcdebug, mirroring FTE's
 	// per-destination net_preparse.
-	csqc_only = force_csqc ||
+	csqc_packet = csqc == SV_MULTICAST_CSQC_PACKET ||
 		(legacy->cursize > 0 && legacy->data[0] == svc_fte_cgamepacket);
+	csqc_only = csqc_packet || csqc == SV_MULTICAST_PEXT_CSQC;
 #else
-	(void)force_csqc;
+	(void)csqc;
 #endif
 
 	// send the data to all relevent clients
@@ -491,7 +498,9 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 		// svc_fte_cgamepacket is CSQC-only: skip a client that did not enable
 		// CSQC (it may have negotiated the ext but never sent enablecsqc, so it
 		// has no csprogs to parse the packet).
-		if (csqc_only && !((client->fteprotocolextensions & FTE_PEXT_CSQC) && client->csqcactive))
+		if (csqc_only && !(client->fteprotocolextensions & FTE_PEXT_CSQC))
+			continue;
+		if (csqc_packet && !client->csqcactive)
 			continue;
 #endif
 		if (extended_sound && !legacy->cursize
@@ -551,7 +560,7 @@ inrange:
 			int   len = message->cursize;
 #ifdef SV_HAS_CSQC
 			byte  sized[MAX_MSGLEN + 2];
-			if (csqc_only && (int)sv_csqcdebug.value && (client->fteprotocolextensions & FTE_PEXT_CSQC)
+			if (csqc_packet && (int)sv_csqcdebug.value && (client->fteprotocolextensions & FTE_PEXT_CSQC)
 				&& message->cursize + 2 <= (int)sizeof(sized))
 			{
 				// [83][payload] -> [90][lenlo][lenhi][payload]
@@ -609,7 +618,7 @@ inrange:
 
 void SV_MulticastEx (vec3_t origin, int to, const char *cl_reliable_key)
 {
-	SV_MulticastExFiltered(origin, to, cl_reliable_key, false, &sv.multicast, NULL, false);
+	SV_MulticastExFiltered(origin, to, cl_reliable_key, false, &sv.multicast, NULL, SV_MULTICAST_ANY);
 	SZ_Clear(&sv.multicast);
 #ifdef SV_HAS_CSQC
 	sv.multicast_csqc = false;
@@ -628,9 +637,27 @@ enabled. Other clients never receive it.
 */
 void SV_CSQCMulticast (vec3_t origin, int to)
 {
-	SV_MulticastExFiltered(origin, to, NULL, false, &sv.multicast, NULL, true);
+	SV_MulticastExFiltered(origin, to, NULL, false, &sv.multicast, NULL, SV_MULTICAST_CSQC_PACKET);
 	SZ_Clear(&sv.multicast);
 	sv.multicast_csqc = false;
+}
+
+/*
+=======================
+SV_PextCSQCMulticast
+
+Sends a message, such as FTE's particle messages, to the clients that
+negotiated FTE_PEXT_CSQC, as FTE does; others cannot parse it. rd, if not
+NULL, is the form for replacement-delta clients. The MVD recorder gets it only
+when sv_mvd_csqc gave it the extension.
+=======================
+*/
+void SV_PextCSQCMulticast(vec3_t origin, int to, const sizebuf_t *legacy, const sizebuf_t *rd)
+{
+	if (to == MULTICAST_ALL_R || to == MULTICAST_PHS_R || to == MULTICAST_PVS_R) {
+		SV_FlushReliableDatagram();
+	}
+	SV_MulticastExFiltered(origin, to, NULL, false, legacy, rd, SV_MULTICAST_PEXT_CSQC);
 }
 #endif
 
@@ -660,7 +687,7 @@ void SV_SendNQBeam(int entity, const byte *coordinates)
 	SZ_Write(&rd, coordinates, 6 * msg_coordsize);
 
 	SV_FlushReliableDatagram();
-	SV_MulticastExFiltered(origin, MULTICAST_ALL_R, NULL, false, &legacy, &rd, false);
+	SV_MulticastExFiltered(origin, MULTICAST_ALL_R, NULL, false, &legacy, &rd, SV_MULTICAST_ANY);
 }
 
 void SV_SendNQExplosion2(const byte *payload)
@@ -682,7 +709,7 @@ void SV_SendNQExplosion2(const byte *payload)
 	SZ_Write(&rd, payload, coord_bytes + 2);
 
 	SV_FlushReliableDatagram();
-	SV_MulticastExFiltered(origin, MULTICAST_ALL_R, NULL, false, &legacy, &rd, false);
+	SV_MulticastExFiltered(origin, MULTICAST_ALL_R, NULL, false, &legacy, &rd, SV_MULTICAST_ANY);
 }
 
 void SV_MulticastNQMessage(byte *data, int length)
@@ -693,7 +720,7 @@ void SV_MulticastNQMessage(byte *data, int length)
 	SZ_Init(&msg, data, length);
 	msg.cursize = length;
 	SV_FlushReliableDatagram();
-	SV_MulticastExFiltered(origin, MULTICAST_ALL_R, NULL, false, &msg, NULL, false);
+	SV_MulticastExFiltered(origin, MULTICAST_ALL_R, NULL, false, &msg, NULL, SV_MULTICAST_ANY);
 }
 
 /* Build both rail representations before the common PHS delivery path. */
@@ -719,7 +746,7 @@ void SV_RailTrail(vec3_t start, vec3_t end, int player, int color)
 		MSG_WriteCoord(&legacy, end[i]);
 		MSG_WriteCoord(&rd, end[i]);
 	}
-	SV_MulticastExFiltered(start, MULTICAST_PHS, NULL, false, &legacy, &rd, false);
+	SV_MulticastExFiltered(start, MULTICAST_PHS, NULL, false, &legacy, &rd, SV_MULTICAST_ANY);
 }
 
 void SV_StartParticle (vec3_t org, vec3_t dir, int color, int count,

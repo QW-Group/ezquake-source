@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "gl_model.h"
+#include "bspfile.h"
 #include "teamplay.h"
 #include "rulesets.h"
 #include "wad.h"
@@ -252,11 +253,14 @@ void Mod_ReloadModels(qbool vid_restart)
 }
 
 //Loads a model into the cache
-model_t *Mod_LoadModel(model_t *mod, qbool crash)
+// tolerant: a found but invalid file becomes a mod_unknown stub instead of aborting.
+// Only the client CSQC precache path passes true (see Mod_ForNameTolerant below).
+static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 {
 	unsigned *buf;
 	int namelen;
 	int filesize;
+	int ident;
 
 	if (!mod->needload) {
 		if (mod->type == mod_alias || mod->type == mod_alias3 || mod->type == mod_sprite) {
@@ -302,7 +306,8 @@ model_t *Mod_LoadModel(model_t *mod, qbool crash)
 	// call the apropriate loader
 	mod->needload = false;
 
-	switch (LittleLong(*((unsigned *)buf))) {
+	ident = LittleLong(*((unsigned *)buf));
+	switch (ident) {
 	case IDPOLYHEADER:
 		Mod_LoadAliasModel(mod, buf, filesize, loadname);
 		break;
@@ -316,6 +321,17 @@ model_t *Mod_LoadModel(model_t *mod, qbool crash)
 		break;
 
 	default:
+		// A file whose header is not an accepted BSP version is not a model. In
+		// tolerant mode stub it rather than let Mod_LoadBrushModel abort: a
+		// server- or module-supplied name must not crash the client.
+		if (tolerant && ident != Q1_BSPVERSION && ident != HL_BSPVERSION &&
+			ident != Q1_BSPVERSION2 && ident != Q1_BSPVERSION29a) {
+			mod->type = mod_unknown;
+			mod->mins[0] = mod->mins[1] = mod->mins[2] = -16;
+			mod->maxs[0] = mod->maxs[1] = mod->maxs[2] = 16;
+			Con_Printf("Mod_ForName: %s is not a model (version %i); using stub\n", mod->name, ident);
+			break;
+		}
 		Mod_LoadBrushModel(mod, buf, filesize);
 		break;
 	}
@@ -323,6 +339,11 @@ model_t *Mod_LoadModel(model_t *mod, qbool crash)
 	PScript_UpdateModelEffects(mod);
 
 	return mod;
+}
+
+model_t *Mod_LoadModel(model_t *mod, qbool crash)
+{
+	return Mod_LoadModelEx(mod, crash, false);
 }
 
 //Loads in a model for the given name
@@ -337,6 +358,36 @@ model_t *Mod_ForName(const char *name, qbool crash)
 		return NULL;
 	}
 	return Mod_LoadModel(mod, crash);
+}
+
+/*
+==================
+Mod_ForNameTolerant
+
+Tolerant variant of Mod_ForName for the client CSQC precache of server- or
+module-supplied names (svc_fte_precache, precache_model/getmodelindex/setmodel). A
+found file that is not a valid model yields a mod_unknown stub instead of a
+Host_Error. With stub_on_missing a missing file also yields a non-NULL stub entry
+(needload left true so a later download reloads it), so a subsequent packet entity
+does not Host_Error on a NULL cl.model_precache[].
+==================
+*/
+model_t *Mod_ForNameTolerant(const char *name, qbool stub_on_missing)
+{
+	model_t *mod = Mod_FindName(name);
+
+	if (!mod) {
+		return NULL;
+	}
+	if (!Mod_LoadModelEx(mod, false, true)) {
+		if (!stub_on_missing) {
+			return NULL;
+		}
+		mod->type = mod_unknown;
+		mod->mins[0] = mod->mins[1] = mod->mins[2] = -16;
+		mod->maxs[0] = mod->maxs[1] = mod->maxs[2] = 16;
+	}
+	return mod;
 }
 
 qbool Img_HasFullbrights(byte *pixels, int size)

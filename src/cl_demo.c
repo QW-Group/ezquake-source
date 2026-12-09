@@ -3852,6 +3852,10 @@ static void CL_DemoPlaybackInit(void)
 	// TODO : Make a working check if a demo really is an mvd by its contents that also works on short demos.
 	cls.mvdplayback		= !strcasecmp(COM_FileExtension(cls.demoname), "mvd"); 
 	cls.nqdemoplayback	= !strcasecmp(COM_FileExtension(cls.demoname), "dem");
+#ifdef PROTOCOL_VERSION_FTE
+	// What the user enables now stands in for the offer a connect would make.
+	cls.fteprotocolextensions_offered = CL_SupportedFTEExtensions();
+#endif
 
 	 // Init some buffers for reading.
 	CL_Demo_PB_Init(NULL, 0);
@@ -4607,6 +4611,9 @@ void CL_QTVPlay (vfsfile_t *newf, void *buf, int buflen)
 	cls.demoplayback	= true;
 	cls.mvdplayback		= QTV_PLAYBACK;
 	cls.nqdemoplayback	= false;
+#ifdef PROTOCOL_VERSION_FTE
+	cls.fteprotocolextensions_offered = CL_SupportedFTEExtensions();
+#endif
 
 	// Init playback buffers.
 	CL_Demo_PB_Init(buf, buflen);

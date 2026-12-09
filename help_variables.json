@@ -20135,7 +20135,7 @@
       "type": ""
     },
     "sv_forcenqprogs": {
-      "desc": "Force loading of NetQuake progs - if progs.dat (typically from Quake 1 sigle player / mods) is present in the gamedir, it will be preferred over qwprogs.dat and spprogs.dat (QW game mods).",
+      "desc": "Force loading of NetQuake progs - if progs.dat (typically from Quake 1 sigle player / mods) is present in the gamedir, it will be preferred over qwprogs.dat and spprogs.dat (QW game mods).\nWithout it, progs.dat is used when it is the only game code in the game directory. If the game directory has both progs.dat and QuakeWorld game code, progs.dat is used unless the game is deathmatch and the directory was not given with -game on the command line.",
       "group-id": "43",
       "type": "boolean",
       "values": [
@@ -20370,6 +20370,7 @@
       ]
     },
     "sv_progsname": {
+      "desc": "Name, without extension, of the QuakeWorld game code the built-in server loads. It is tried first, then qwprogs.dat and spprogs.dat. A NetQuake progs.dat in the game directory can run instead, see sv_forcenqprogs.",
       "group-id": "43",
       "type": "string"
     },

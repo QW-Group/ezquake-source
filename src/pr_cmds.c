@@ -19,8 +19,174 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 	
 */
 
-#ifndef CLIENTONLY
 #include "qwsvdef.h"
+#include "pr1vm.h"
+
+#ifndef SERVERONLY
+unsigned int CL_SupportedFTEExtensions(void);
+#endif
+
+// argc/trace live in the active instance (a builtin call is always inside exec).
+#define pr_argc (PR1VM_Active()->argc)
+#define pr_trace (PR1VM_Active()->trace)
+
+/*
+===============================================================================
+
+Builtins that only read their parameters and write the return value. They work
+on any VM instance, so they are built without the server too.
+
+===============================================================================
+*/
+
+/*
+=================
+PF_normalize
+
+vector normalize(vector)
+=================
+*/
+void PF_normalize (void)
+{
+	float	*value1;
+	vec3_t	newvalue;
+	float	nuw;
+
+	value1 = G_VECTOR(OFS_PARM0);
+
+	nuw = value1[0] * value1[0] + value1[1] * value1[1] + value1[2]*value1[2];
+	nuw = sqrt(nuw);
+
+	if (nuw == 0)
+		newvalue[0] = newvalue[1] = newvalue[2] = 0;
+	else
+	{
+		nuw = 1/nuw;
+		newvalue[0] = value1[0] * nuw;
+		newvalue[1] = value1[1] * nuw;
+		newvalue[2] = value1[2] * nuw;
+	}
+
+	VectorCopy (newvalue, G_VECTOR(OFS_RETURN));
+}
+
+/*
+=================
+PF_vlen
+
+scalar vlen(vector)
+=================
+*/
+void PF_vlen (void)
+{
+	float	*value1;
+	float	nuw;
+
+	value1 = G_VECTOR(OFS_PARM0);
+
+	nuw = value1[0] * value1[0] + value1[1] * value1[1] + value1[2]*value1[2];
+	nuw = sqrt(nuw);
+
+	G_FLOAT(OFS_RETURN) = nuw;
+}
+
+void PF_fabs (void)
+{
+	float	v;
+	v = G_FLOAT(OFS_PARM0);
+	G_FLOAT(OFS_RETURN) = fabs(v);
+}
+
+void PF_rint (void)
+{
+	float	f;
+	f = G_FLOAT(OFS_PARM0);
+	if (f > 0)
+		G_FLOAT(OFS_RETURN) = (int)(f + 0.5);
+	else
+		G_FLOAT(OFS_RETURN) = (int)(f - 0.5);
+}
+
+void PF_floor (void)
+{
+	G_FLOAT(OFS_RETURN) = floor(G_FLOAT(OFS_PARM0));
+}
+
+void PF_ceil (void)
+{
+	G_FLOAT(OFS_RETURN) = ceil(G_FLOAT(OFS_PARM0));
+}
+
+//DP_QC_SINCOSSQRTPOW
+//float sin(float x) = #60
+void PF_sin (void)
+{
+	G_FLOAT(OFS_RETURN) = sin(G_FLOAT(OFS_PARM0));
+}
+
+//DP_QC_SINCOSSQRTPOW
+//float cos(float x) = #61
+void PF_cos (void)
+{
+	G_FLOAT(OFS_RETURN) = cos(G_FLOAT(OFS_PARM0));
+}
+
+//DP_QC_SINCOSSQRTPOW
+//float sqrt(float x) = #62
+void PF_sqrt (void)
+{
+	G_FLOAT(OFS_RETURN) = sqrt(G_FLOAT(OFS_PARM0));
+}
+
+//DP_QC_MINMAXBOUND
+//float min(float a, float b, ...) = #94
+void PF_min (void)
+{
+	// LordHavoc: 3+ argument enhancement suggested by FrikaC
+	if (pr_argc == 2)
+		G_FLOAT(OFS_RETURN) = min(G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1));
+	else if (pr_argc >= 3)
+	{
+		int i;
+		float f = G_FLOAT(OFS_PARM0);
+		for (i = 1;i < pr_argc;i++)
+			if (G_FLOAT((OFS_PARM0+i*3)) < f)
+				f = G_FLOAT((OFS_PARM0+i*3));
+		G_FLOAT(OFS_RETURN) = f;
+	}
+	else
+		PR_RunError("min: must supply at least 2 floats");
+}
+
+//DP_QC_MINMAXBOUND
+//float max(float a, float b, ...) = #95
+void PF_max (void)
+{
+	// LordHavoc: 3+ argument enhancement suggested by FrikaC
+	if (pr_argc == 2)
+		G_FLOAT(OFS_RETURN) = max(G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1));
+	else if (pr_argc >= 3)
+	{
+		int i;
+		float f = G_FLOAT(OFS_PARM0);
+		for (i = 1;i < pr_argc;i++)
+			if (G_FLOAT((OFS_PARM0+i*3)) > f)
+				f = G_FLOAT((OFS_PARM0+i*3));
+		G_FLOAT(OFS_RETURN) = f;
+	}
+	else
+		PR_RunError("max: must supply at least 2 floats");
+}
+
+//DP_QC_MINMAXBOUND
+//float bound(float min, float value, float max) = #96
+void PF_bound (void)
+{
+	G_FLOAT(OFS_RETURN) = bound(G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1), G_FLOAT(OFS_PARM2));
+}
+
+// Everything below needs the server.
+#ifndef CLIENTONLY
 
 static tokenizecontext_t pr1_tokencontext;
 
@@ -65,7 +231,7 @@ void PF_error (void)
 	edict_t	*ed;
 
 	s = PF_VarString(0);
-	Con_Printf ("======SERVER ERROR in %s:\n%s\n", PR1_GetString(pr_xfunction->s_name) ,s);
+	Con_Printf ("======SERVER ERROR in %s:\n%s\n", PR1_GetString(PR1VM_Active()->xfunction->s_name), s);
 	ed = PROG_TO_EDICT(pr_global_struct->self);
 	ED_Print (ed);
 
@@ -88,7 +254,7 @@ void PF_objerror (void)
 	edict_t	*ed;
 
 	s = PF_VarString(0);
-	Con_Printf ("======OBJECT ERROR in %s:\n%s\n", PR1_GetString(pr_xfunction->s_name),s);
+	Con_Printf ("======OBJECT ERROR in %s:\n%s\n", PR1_GetString(PR1VM_Active()->xfunction->s_name), s);
 	ed = PROG_TO_EDICT(pr_global_struct->self);
 	ED_Print (ed);
 	ED_Free (ed);
@@ -355,58 +521,6 @@ void PF_centerprint (void)
 		}
 	}
 	//<-
-}
-
-
-/*
-=================
-PF_normalize
- 
-vector normalize(vector)
-=================
-*/
-void PF_normalize (void)
-{
-	float	*value1;
-	vec3_t	newvalue;
-	float	nuw;
-
-	value1 = G_VECTOR(OFS_PARM0);
-
-	nuw = value1[0] * value1[0] + value1[1] * value1[1] + value1[2]*value1[2];
-	nuw = sqrt(nuw);
-
-	if (nuw == 0)
-		newvalue[0] = newvalue[1] = newvalue[2] = 0;
-	else
-	{
-		nuw = 1/nuw;
-		newvalue[0] = value1[0] * nuw;
-		newvalue[1] = value1[1] * nuw;
-		newvalue[2] = value1[2] * nuw;
-	}
-
-	VectorCopy (newvalue, G_VECTOR(OFS_RETURN));
-}
-
-/*
-=================
-PF_vlen
- 
-scalar vlen(vector)
-=================
-*/
-void PF_vlen (void)
-{
-	float	*value1;
-	float	nuw;
-
-	value1 = G_VECTOR(OFS_PARM0);
-
-	nuw = value1[0] * value1[0] + value1[1] * value1[1] + value1[2]*value1[2];
-	nuw = sqrt(nuw);
-
-	G_FLOAT(OFS_RETURN) = nuw;
 }
 
 /*
@@ -903,6 +1017,24 @@ void PF_tokenize (void)
 	G_FLOAT(OFS_RETURN) = Cmd_ArgcEx(&pr1_tokencontext);
 }
 
+// void(entity e, string s) clientcommand = #440
+// Runs a command that SV_ParseClientCommand did not handle itself.
+static void PF_clientcommand(void)
+{
+	int entnum = G_EDICTNUM(OFS_PARM0);
+	client_t *client;
+
+	if (entnum < 1 || entnum > MAX_CLIENTS) {
+		PR_RunError("PF_clientcommand: entity is not a client");
+	}
+	client = &svs.clients[entnum - 1];
+	if (client->state != cs_connected && client->state != cs_spawned) {
+		Con_Printf("PF_clientcommand: client is not active\n");
+		return;
+	}
+	SV_ExecuteUserCommandFromProgs(client, PF_VarString(1));
+}
+
 /*
 =================
 PF_argc
@@ -1259,13 +1391,6 @@ void PF_ftos (void)
 	PF_SetTempString();
 }
 
-void PF_fabs (void)
-{
-	float	v;
-	v = G_FLOAT(OFS_PARM0);
-	G_FLOAT(OFS_RETURN) = fabs(v);
-}
-
 void PF_vtos (void)
 {
 	snprintf (pr_string_temp, MAX_PR_STRING_SIZE, "'%5.1f %5.1f %5.1f'", G_VECTOR(OFS_PARM0)[0], G_VECTOR(OFS_PARM0)[1], G_VECTOR(OFS_PARM0)[2]);
@@ -1462,14 +1587,14 @@ void PF_walkmove (void)
 	move[2] = 0;
 
 	// save program state, because SV_movestep may call other progs
-	oldf = pr_xfunction;
+	oldf = PR1VM_Active()->xfunction;
 	oldself = pr_global_struct->self;
 
 	G_FLOAT(OFS_RETURN) = SV_movestep(ent, move, true);
 
 
 	// restore program state
-	pr_xfunction = oldf;
+	PR1VM_Active()->xfunction = oldf;
 	pr_global_struct->self = oldself;
 }
 
@@ -1546,25 +1671,6 @@ void PF_lightstyle (void)
 		}
 	}
 }
-
-void PF_rint (void)
-{
-	float	f;
-	f = G_FLOAT(OFS_PARM0);
-	if (f > 0)
-		G_FLOAT(OFS_RETURN) = (int)(f + 0.5);
-	else
-		G_FLOAT(OFS_RETURN) = (int)(f - 0.5);
-}
-void PF_floor (void)
-{
-	G_FLOAT(OFS_RETURN) = floor(G_FLOAT(OFS_PARM0));
-}
-void PF_ceil (void)
-{
-	G_FLOAT(OFS_RETURN) = ceil(G_FLOAT(OFS_PARM0));
-}
-
 
 /*
 =============
@@ -2445,78 +2551,10 @@ void PF_multicast (void)
 }
 
 //DP_QC_SINCOSSQRTPOW
-//float sin(float x) = #60
-void PF_sin (void)
-{
-	G_FLOAT(OFS_RETURN) = sin(G_FLOAT(OFS_PARM0));
-}
-
-//DP_QC_SINCOSSQRTPOW
-//float cos(float x) = #61
-void PF_cos (void)
-{
-	G_FLOAT(OFS_RETURN) = cos(G_FLOAT(OFS_PARM0));
-}
-
-//DP_QC_SINCOSSQRTPOW
-//float sqrt(float x) = #62
-void PF_sqrt (void)
-{
-	G_FLOAT(OFS_RETURN) = sqrt(G_FLOAT(OFS_PARM0));
-}
-
-//DP_QC_SINCOSSQRTPOW
 //float pow(float x, float y) = #97;
 static void PF_pow (void)
 {
 	G_FLOAT(OFS_RETURN) = pow(G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1));
-}
-
-//DP_QC_MINMAXBOUND
-//float min(float a, float b, ...) = #94
-void PF_min (void)
-{
-	// LordHavoc: 3+ argument enhancement suggested by FrikaC
-	if (pr_argc == 2)
-		G_FLOAT(OFS_RETURN) = min(G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1));
-	else if (pr_argc >= 3)
-	{
-		int i;
-		float f = G_FLOAT(OFS_PARM0);
-		for (i = 1;i < pr_argc;i++)
-			if (G_FLOAT((OFS_PARM0+i*3)) < f)
-				f = G_FLOAT((OFS_PARM0+i*3));
-		G_FLOAT(OFS_RETURN) = f;
-	}
-	else
-		Sys_Error("min: must supply at least 2 floats");
-}
-
-//DP_QC_MINMAXBOUND
-//float max(float a, float b, ...) = #95
-void PF_max (void)
-{
-	// LordHavoc: 3+ argument enhancement suggested by FrikaC
-	if (pr_argc == 2)
-		G_FLOAT(OFS_RETURN) = max(G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1));
-	else if (pr_argc >= 3)
-	{
-		int i;
-		float f = G_FLOAT(OFS_PARM0);
-		for (i = 1;i < pr_argc;i++)
-			if (G_FLOAT((OFS_PARM0+i*3)) > f)
-				f = G_FLOAT((OFS_PARM0+i*3));
-		G_FLOAT(OFS_RETURN) = f;
-	}
-	else
-		Sys_Error("max: must supply at least 2 floats");
-}
-
-//DP_QC_MINMAXBOUND
-//float bound(float min, float value, float max) = #96
-void PF_bound (void)
-{
-	G_FLOAT(OFS_RETURN) = bound(G_FLOAT(OFS_PARM0), G_FLOAT(OFS_PARM1), G_FLOAT(OFS_PARM2));
 }
 
 /*
@@ -2642,6 +2680,208 @@ void PF_setpause (void)
 		SV_TogglePause (NULL, 1);
 }
 
+// EXT_CSQC, DP's addstat
+// void(float num, float type, .__variant fld) clientstat = #232;
+// Sends each player its own value of fld as stat num. Some mods register
+// their HUD stats whenever checkextension exists, so a build without CSQC
+// support accepts the call and sends nothing.
+static void PF_clientstat(void)
+{
+#ifdef SV_HAS_CSQC
+	int field = PR_FIELDOFS(G_INT(OFS_PARM2));
+
+	if (field < 0 || field >= pr_edict_size / 4) {
+		Con_Printf("clientstat: bad field %d\n", field);
+		return;
+	}
+	SV_QCStatFieldIdx((int)G_FLOAT(OFS_PARM1), field * 4, (int)G_FLOAT(OFS_PARM0));
+#endif
+}
+
+
+#ifdef SV_HAS_CSQC
+// Returns the index of a particle effect name for svc_fte_precache, adding it
+// if new, or 0 for an empty name or one longer than MAX_QPATH - 1. Names added
+// while the map loads reach clients at prespawn; later ones go out reliably
+// at once.
+static int SV_ParticlePrecache(const char *name)
+{
+	byte data[MAX_QPATH + 8];
+	sizebuf_t msg;
+	int i;
+
+	if ((unsigned char)name[0] <= ' ' || strlen(name) >= MAX_QPATH) {
+		return 0;
+	}
+	for (i = 1; i <= sv.particle_precache_count; i++) {
+		if (!strcmp(sv.particle_precache[i], name)) {
+			return i;
+		}
+	}
+	if (i >= MAX_PARTICLE_PRECACHE) {
+		PR_RunError("particleeffectnum: more than %d particle effects", MAX_PARTICLE_PRECACHE - 1);
+	}
+	strlcpy(sv.particle_precache[i], name, sizeof(sv.particle_precache[i]));
+	sv.particle_precache_count = i;
+
+	if (sv.state == ss_active) {
+		SZ_Init(&msg, data, sizeof(data));
+		MSG_WriteByte(&msg, svc_fte_precache);
+		MSG_WriteShort(&msg, i | FTEPC_PARTICLE);
+		MSG_WriteString(&msg, name);
+		SV_PextCSQCMulticast(vec3_origin, MULTICAST_ALL_R, &msg, NULL);
+	}
+	return i;
+}
+
+// The particle builtins and their extension strings work when the server
+// offers FTE_PEXT_CSQC. A listen server also needs its own client to have it,
+// or to take it when it connects to this first map, since a mod may ask once
+// at worldspawn and then drop its fallback effects.
+static qbool SV_PointParticlesAvailable(void)
+{
+#ifndef SERVERONLY
+	int i;
+#endif
+
+	if (!(svs.fteprotocolextensions & FTE_PEXT_CSQC)) {
+		return false;
+	}
+#ifndef SERVERONLY
+	for (i = 0; i < MAX_CLIENTS; i++) {
+		if (svs.clients[i].state >= cs_preconnected && svs.clients[i].netchan.remote_address.type == NA_LOOPBACK) {
+			return (svs.clients[i].fteprotocolextensions & FTE_PEXT_CSQC) != 0;
+		}
+	}
+	if (!(CL_SupportedFTEExtensions() & FTE_PEXT_CSQC)) {
+		return false;
+	}
+#endif
+	return true;
+}
+#endif
+
+// float(string effectname) particleeffectnum = #335 (EXT_CSQC)
+static void PF_particleeffectnum(void)
+{
+#ifdef SV_HAS_CSQC
+	G_FLOAT(OFS_RETURN) = SV_ParticlePrecache(G_STRING(OFS_PARM0));
+#else
+	G_FLOAT(OFS_RETURN) = 0;
+#endif
+}
+
+// void(float effectnum, entity ent, vector start, vector end) trailparticles = #336 (EXT_CSQC)
+// DarkPlaces declares it with the entity and the effect swapped. An effect
+// number seen as an int is a float bit pattern far above any entity offset,
+// which tells the two orders apart.
+static void PF_trailparticles(void)
+{
+#ifdef SV_HAS_CSQC
+	byte legacy_data[64], rd_data[64];
+	sizebuf_t legacy, rd;
+	float *start = G_VECTOR(OFS_PARM2);
+	float *end = G_VECTOR(OFS_PARM3);
+	int effect, entofs, entnum, i;
+
+	if ((unsigned int)G_INT(OFS_PARM1) >= (unsigned int)(sv.max_edicts * pr_edict_size)) {
+		entofs = G_INT(OFS_PARM0);
+		effect = (int)G_FLOAT(OFS_PARM1);
+	}
+	else {
+		effect = (int)G_FLOAT(OFS_PARM0);
+		entofs = G_INT(OFS_PARM1);
+	}
+	if (effect <= 0 || effect >= MAX_PARTICLE_PRECACHE) {
+		return;
+	}
+	entnum = ((unsigned int)entofs < (unsigned int)(sv.num_edicts * pr_edict_size)) ? entofs / pr_edict_size : 0;
+
+	SZ_Init(&legacy, legacy_data, sizeof(legacy_data));
+	SZ_Init(&rd, rd_data, sizeof(rd_data));
+	MSG_WriteByte(&legacy, svc_fte_trailparticles);
+	MSG_WriteShort(&legacy, entnum);
+	MSG_WriteByte(&rd, svc_fte_trailparticles);
+	MSG_RD_WriteEntityRef(&rd, entnum);
+	MSG_WriteShort(&legacy, effect);
+	MSG_WriteShort(&rd, effect);
+	for (i = 0; i < 3; i++) {
+		MSG_WriteCoord(&legacy, start[i]);
+		MSG_WriteCoord(&rd, start[i]);
+	}
+	for (i = 0; i < 3; i++) {
+		MSG_WriteCoord(&legacy, end[i]);
+		MSG_WriteCoord(&rd, end[i]);
+	}
+	SV_PextCSQCMulticast(start, MULTICAST_PHS, &legacy, &rd);
+#endif
+}
+
+// void(float effectnum, vector org, optional vector dir, optional float count) pointparticles = #337 (EXT_CSQC)
+// As in FTE, a single particle without a direction uses the compact message.
+// The count is sent as an unsigned short; a negative or NaN count sends 0.
+static void PF_pointparticles(void)
+{
+#ifdef SV_HAS_CSQC
+	byte data[64];
+	sizebuf_t msg;
+	int effect = (int)G_FLOAT(OFS_PARM0);
+	float *org = G_VECTOR(OFS_PARM1);
+	vec3_t dir = { 0, 0, 0 };
+	float c;
+	int count = 1, i;
+
+	if (effect <= 0 || effect >= MAX_PARTICLE_PRECACHE) {
+		return;
+	}
+	if (pr_argc >= 3) {
+		VectorCopy(G_VECTOR(OFS_PARM2), dir);
+	}
+	if (pr_argc >= 4) {
+		c = G_FLOAT(OFS_PARM3);
+		count = (c > 0) ? ((c < 65535) ? (int)c : 65535) : 0;
+	}
+
+	SZ_Init(&msg, data, sizeof(data));
+	if (count == 1 && VectorCompare(dir, vec3_origin)) {
+		MSG_WriteByte(&msg, svc_fte_pointparticles1);
+		MSG_WriteShort(&msg, effect);
+		for (i = 0; i < 3; i++) {
+			MSG_WriteCoord(&msg, org[i]);
+		}
+	}
+	else {
+		MSG_WriteByte(&msg, svc_fte_pointparticles);
+		MSG_WriteShort(&msg, effect);
+		for (i = 0; i < 3; i++) {
+			MSG_WriteCoord(&msg, org[i]);
+		}
+		for (i = 0; i < 3; i++) {
+			MSG_WriteCoord(&msg, dir[i]);
+		}
+		MSG_WriteShort(&msg, count);
+	}
+	SV_PextCSQCMulticast(org, MULTICAST_PHS, &msg, NULL);
+#endif
+}
+
+// void(vector org, float color, float colorlength) te_explosion2 = #427 (DP_TE_STANDARDEFFECTBUILTINS)
+// Goes through the same translation as an NQ progs' own TE_EXPLOSION2.
+static void PF_te_explosion2(void)
+{
+	byte data[3 * sizeof(float) + 2];
+	sizebuf_t msg;
+	float *org = G_VECTOR(OFS_PARM0);
+	int i;
+
+	SZ_Init(&msg, data, sizeof(data));
+	for (i = 0; i < 3; i++) {
+		MSG_WriteCoord(&msg, org[i]);
+	}
+	MSG_WriteByte(&msg, (int)G_FLOAT(OFS_PARM1) & 255);
+	MSG_WriteByte(&msg, (int)G_FLOAT(OFS_PARM2) & 255);
+	SV_SendNQExplosion2(msg.data);
+}
 
 /*
 ==============
@@ -2661,6 +2901,7 @@ static void PF_checkextension (void)
 		"DP_QC_TRACEBOX",			// http://wiki.quakesrc.org/index.php/DP_QC_TRACEBOX
 		"DP_REGISTERCVAR",			// http://wiki.quakesrc.org/index.php/DP_REGISTERCVAR
 		"FTE_CALLTIMEOFDAY",        // http://wiki.quakesrc.org/index.php/FTE_CALLTIMEOFDAY
+		"KRIMZON_SV_PARSECLIENTCOMMAND",
 		"QSG_CVARSTRING",			// http://wiki.quakesrc.org/index.php/QSG_CVARSTRING
 		"ZQ_CLIENTCOMMAND",			// http://wiki.quakesrc.org/index.php/ZQ_CLIENTCOMMAND
 		"ZQ_ITEMS2",                // http://wiki.quakesrc.org/index.php/ZQ_ITEMS2
@@ -2673,8 +2914,27 @@ static void PF_checkextension (void)
 		"ZQ_VWEP",
 		NULL
 	};
+#ifdef SV_HAS_CSQC
+	static char *point_particle_extensions[] = {
+		"DP_SV_POINTPARTICLES",
+		"FTE_PART_NAMESPACE_EFFECTINFO",
+		"FTE_SV_POINTPARTICLES",
+		NULL
+	};
+#endif
 	char **pstr, *extension;
 	extension = G_STRING(OFS_PARM0);
+
+#ifdef SV_HAS_CSQC
+	if (SV_PointParticlesAvailable()) {
+		for (pstr = point_particle_extensions; *pstr; pstr++) {
+			if (!strcasecmp(*pstr, extension)) {
+				G_FLOAT(OFS_RETURN) = 1.0;
+				return;
+			}
+		}
+	}
+#endif
 
 	for (pstr = supported_extensions; *pstr; pstr++) {
 		if (!strcasecmp(*pstr, extension)) {
@@ -2824,43 +3084,55 @@ static struct { int num; builtin_t func; } ext_builtins[] =
 {118, PF_strzone},		// string(string s) strzone
 {119, PF_strunzone},	// void(string s) strunzone
 {231, PF_calltimeofday},// void() calltimeofday
+{232, PF_clientstat},	// void(float num, float type, .__variant fld) clientstat
+{335, PF_particleeffectnum},	// float(string effectname) particleeffectnum
+{336, PF_trailparticles},	// void(float effectnum, entity ent, vector start, vector end) trailparticles
+{337, PF_pointparticles},	// void(float effectnum, vector org, optional vector dir, optional float count) pointparticles
+{427, PF_te_explosion2},	// void(vector org, float color, float colorlength) te_explosion2
+{440, PF_clientcommand},	// void(entity e, string s) clientcommand
+{441, PF_tokenize},		// float(string s) tokenize
+{442, PF_argv},			// string(float n) argv
 {448, PF_cvar_string},	// string(string varname) cvar_string
+{514, PF_tokenize},		// float(string s) tokenize_console
 {531, PF_setpause},		//void(float pause) setpause
 {532, PF_precache_vwep_model},	// float(string model) precache_vwep_model = #532;
 };
 
 #define num_ext_builtins (sizeof(ext_builtins)/sizeof(ext_builtins[0]))
 
-builtin_t *pr_builtins = NULL;
+// pr_numbuiltins stays a global mirror (read by sv_init.c); the table itself
+// lives on the server instance: vm->builtins.
 int pr_numbuiltins = 0;
 
 void PR_InitBuiltins (void)
 {
 	int i;
+	builtin_t *table;
+	pr1vm_t *vm = PR1VM_Server();
 
-	if (pr_builtins)
+	if (vm->builtins)
 		return; // We don't need reinit it.
 
-	// Free old array.
-	Q_free (pr_builtins);
 	// We have at least iD builtins.
 	pr_numbuiltins = num_std_builtins;
 	// Find highest builtin number to see how much space we actually need.
 	for (i = 0; i < num_ext_builtins; i++)
 		pr_numbuiltins = max(ext_builtins[i].num + 1, pr_numbuiltins);
 	// Allocate builtins array.
-	pr_builtins = (builtin_t *) Q_malloc(pr_numbuiltins * sizeof(builtin_t));
+	table = (builtin_t *) Q_malloc(pr_numbuiltins * sizeof(builtin_t));
 	// Init new array to PF_Fixme().
 	for (i = 0; i < pr_numbuiltins; i++)
-		pr_builtins[i] = PF_Fixme;
+		table[i] = PF_Fixme;
 	// Copy iD builtins in new array.
-	memcpy (pr_builtins, std_builtins, num_std_builtins * sizeof(builtin_t));
+	memcpy (table, std_builtins, num_std_builtins * sizeof(builtin_t));
 	// Add QSG builtins or, probably, overwrite iD ones.
 	for (i = 0; i < num_ext_builtins; i++)
 	{
 		assert (ext_builtins[i].num >= 0);
-		pr_builtins[ext_builtins[i].num] = ext_builtins[i].func;
+		table[ext_builtins[i].num] = ext_builtins[i].func;
 	}
+	vm->builtins = table;
+	vm->numbuiltins = pr_numbuiltins;
 }
 
 #endif // CLIENTONLY
