@@ -41,6 +41,7 @@ void CachePics_Init(void);
 void Draw_InitCharset(void);
 void CachePics_LoadAmmoPics(mpic_t* ibar);
 void Draw_SetCrosshairTextMode(qbool enabled);
+static void Draw_LoadConback(const char *picture);
 
 void GLC_DrawDisc(void);
 
@@ -173,12 +174,26 @@ static void Draw_CopyMPICKeepSize(mpic_t *dst, mpic_t *src)
 	memcpy((byte*)&dst->height, height, sizeof(height));
 }
 
+// A lmp that a mod brings is not replaced by an image that was made for the base game's lmp.
+// Only the default picture name means that replacement; another name is the user's choice.
+static qbool Draw_ConbackLmpOnly(const char *picture)
+{
+	return strcmp(com_gamedirfile, "qw") && !strcasecmp(picture, "conback") && FS_FileInGameDir("gfx/conback.lmp") && !R_ImageInGameDir("gfx/conback");
+}
+
 void OnChange_scr_conpicture(cvar_t *v, char *s, qbool *cancel)
 {
 	mpic_t *pic_24bit;
 
 	if (!s[0])
 		return;
+
+	// Load the mod's lmp again, as another picture may be shown now.
+	if (Draw_ConbackLmpOnly(s))
+	{
+		Draw_LoadConback(s);
+		return;
+	}
 
 	if (!(pic_24bit = R_LoadPicImage(va("gfx/%s", s), "conback", 0, 0, 0)))
 	{
@@ -1034,15 +1049,10 @@ void Draw_ClearConback(void)
 	last_mapname[0] = 0;
 }
 
-void Draw_InitConback(void)
+static void Draw_LoadConback(const char *picture)
 {
 	qpic_t *cb;
 	mpic_t *pic_24bit;
-
-	// Level shots init. It's cache based so don't free!
-	// Expect the cache to be wiped thus render the old data invalid
-	Draw_DeleteOldLevelshot(last_lvlshot);
-	Draw_ClearConback();
 
 	if (!glConfig.initialized) {
 		return;
@@ -1058,7 +1068,7 @@ void Draw_InitConback(void)
 		Sys_Error("Draw_InitConback: conback.lmp size is not 320x200");
 	}
 
-	if ((pic_24bit = R_LoadPicImage(va("gfx/%s", scr_conpicture.string), "conback", 0, 0, TEX_ALPHA))) {
+	if (!Draw_ConbackLmpOnly(picture) && (pic_24bit = R_LoadPicImage(va("gfx/%s", picture), "conback", 0, 0, TEX_ALPHA))) {
 		Draw_CopyMPICKeepSize(&conback, pic_24bit);
 	}
 	else {
@@ -1071,6 +1081,16 @@ void Draw_InitConback(void)
 
 	// Free loaded console.
 	Q_free(cb);
+}
+
+void Draw_InitConback(void)
+{
+	// Level shots init. It's cache based so don't free!
+	// Expect the cache to be wiped thus render the old data invalid
+	Draw_DeleteOldLevelshot(last_lvlshot);
+	Draw_ClearConback();
+
+	Draw_LoadConback(scr_conpicture.string);
 }
 
 void Draw_ConsoleBackground(int lines)
