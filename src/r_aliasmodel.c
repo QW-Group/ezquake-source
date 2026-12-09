@@ -271,7 +271,7 @@ void R_OverrideModelTextures(entity_t* ent, texture_ref* texture, texture_ref* f
 		playernum = ent->scoreboard - cl.players;
 	}
 
-	if (playernum >= 0 && playernum < MAX_CLIENTS) {
+	if (playernum >= 0 && playernum < MAX_CLIENTS && !Mod_PlayerModelUsesOwnSkins(ent->model)) {
 		R_SetSkinForPlayerEntity(ent, texture, fb_texture, color32bit);
 	}
 	// TODO: Can we move the custom_model logic to here?  If fullbright, nullify textures and set color?

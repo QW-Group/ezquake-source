@@ -15,6 +15,7 @@ void GLM_DrawAliasModelFrame(
 
 void Mod_CheckAliasData(const model_t* mod, const void* data, int count, size_t size, const byte* end);
 void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskintype, const byte** end);
+qbool Mod_PlayerModelUsesOwnSkins(model_t* mod);
 
 extern cvar_t gl_powerupshells_base1level, gl_powerupshells_base2level;
 extern cvar_t gl_powerupshells_effect1level, gl_powerupshells_effect2level;

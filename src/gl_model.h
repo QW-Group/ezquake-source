@@ -388,6 +388,7 @@ typedef struct aliashdr_s {
 	texture_ref  glc_fb_texturenum[MAX_SKINS][4];
 
 	int          vertsPerPose;
+	qbool        ownplayerskins;	// a player model drawn with its own skins, not with the player's skin
 
 	maliasframedesc_t	frames[1];	// variable sized
 } aliashdr_t;
