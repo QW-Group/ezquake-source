@@ -76,6 +76,7 @@ static void OnChange_remote_capabilities(cvar_t *var, char *string, qbool *cance
 cvar_t cl_remote_capabilities = {"cl_remote_capabilities", REMOTE_CAPABILITIES, CVAR_NOTFROMSERVER,
 				   OnChange_remote_capabilities};
 hashtable_t *rc_hash;
+static hashtable_t *rc_warned;
 #endif
 
 cvar_t cl_allow_downloads = {"cl_allow_downloads", "bsp,lmp,loc,mdl,mvd,pcx,spr,wad,wav", CVAR_NOTFROMSERVER};
@@ -147,6 +148,8 @@ add:
 		cmd = strtok(NULL, ",");
 	}
 	Q_free(tmp);
+
+	Cmd_ResetRemoteWarnings();
 }
 
 /*
@@ -155,11 +158,46 @@ svc_stufftext -> cbuf_svc) or from the CSQC module (setkeybind/localcmd).
 */
 qbool Cmd_RemoteAllowed(const char *name)
 {
+	// NetQuake game code on the client's own server is the user's own and may run anything.
+	if (CL_LocalNQGame()) {
+		return true;
+	}
+
 	if (Hash_Get(rc_hash, (char *)name)) {
 		return true;
 	}
 
 	return false;
+}
+
+/*
+ * Returns true, after a warning, if a server must not run name. Each name is
+ * warned about once per connection, later refusals go to the developer print.
+ */
+static qbool Cmd_RefuseRemote(const char *name)
+{
+	if (Cmd_RemoteAllowed(name)) {
+		return false;
+	}
+	if (!rc_warned) {
+		rc_warned = Hash_InitTable(64);
+	}
+	if (Hash_Get(rc_warned, (char *)name)) {
+		Com_DPrintf("Blocked %s: not in cl_remote_capabilities\n", name);
+		return true;
+	}
+	// The table itself marks a name, as Hash_Flush frees no data.
+	Hash_Add(rc_warned, (char *)name, rc_warned);
+	Com_Printf("Blocked %s: not in cl_remote_capabilities\n", name);
+	return true;
+}
+
+// Refused names are reported again after this.
+void Cmd_ResetRemoteWarnings(void)
+{
+	if (rc_warned) {
+		Hash_Flush(rc_warned);
+	}
 }
 #endif
 
@@ -298,6 +336,15 @@ void Cbuf_Flush(cbuf_t* cbuf)
 {
 	while (cbuf->text_end > cbuf->text_start)
 		Cbuf_ExecuteEx(cbuf);
+}
+
+// Drops the text waiting in the buffer without running it.
+void Cbuf_Clear(cbuf_t *cbuf)
+{
+	cbuf->text_start = cbuf->text_end = (cbuf->maxsize >> 1);
+	cbuf->wait = false;
+	cbuf->waitCount = 0;
+	cbuf->runAwayLoop = 0;
 }
 
 //fuh : ideally we should have 'cbuf_t *Cbuf_Register(int maxsize, int flags, qbool (*blockcmd)(void))
@@ -2147,8 +2194,7 @@ static void Cmd_ExecuteStringEx (cbuf_t *context, char *text)
 #endif
 		if (cmd->function) {
 #ifndef SERVERONLY
-			if (cbuf_current == &cbuf_svc && !Cmd_RemoteAllowed(cmd->name)) {
-				Com_Printf("Blocked %s: not in cl_remote_capabilities\n", cmd->name);
+			if (cbuf_current == &cbuf_svc && Cmd_RefuseRemote(cmd->name)) {
 				goto done;
 			}
 #endif
@@ -2169,8 +2215,7 @@ static void Cmd_ExecuteStringEx (cbuf_t *context, char *text)
 	// check cvars
 	if ((v = Cvar_Find(Cmd_Argv(0)))) {
 #ifndef SERVERONLY
-		if (cbuf_current == &cbuf_svc && !Cmd_RemoteAllowed(v->name)) {
-			Com_Printf("Blocked %s: not in cl_remote_capabilities\n", v->name);
+		if (cbuf_current == &cbuf_svc && Cmd_RefuseRemote(v->name)) {
 			goto done;
 		}
 #endif

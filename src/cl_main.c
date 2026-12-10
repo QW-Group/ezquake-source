@@ -1241,6 +1241,20 @@ qbool CL_ConnectedToProxy(void)
 	return found;
 }
 
+qbool CL_OnLocalServer(void)
+{
+	return cls.state >= ca_connected && !cls.demoplayback && cls.server_adr.type == NA_LOOPBACK;
+}
+
+qbool CL_LocalNQGame(void)
+{
+#ifndef CLIENTONLY
+	return CL_OnLocalServer() && pr_nqprogs;
+#else
+	return false;
+#endif
+}
+
 void CL_Join_f (void) 
 {
 	qbool proxy;
@@ -1581,6 +1595,7 @@ void CL_Disconnect (void)
 
 	CL_StopUpload();
 	DeleteServerAliases();
+	Cmd_ResetRemoteWarnings();
 	CL_RE_Trigger_ResetLasttime();
 
 	// TCP connect.
@@ -1788,6 +1803,8 @@ void CL_ConnectionlessPacket (void)
 			MSG_WriteChar (&cls.netchan.message, clc_stringcmd);
 			MSG_WriteString (&cls.netchan.message, "new");
 			cls.state = ca_connected;
+			// drop text an earlier server left in the stufftext buffer to run
+			Cbuf_Clear(&cbuf_svc);
 #ifdef DEBUG_MEMORY_ALLOCATIONS
 			Sys_Printf("\nevent,connected...\n");
 #endif

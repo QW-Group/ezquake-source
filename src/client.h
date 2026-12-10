@@ -949,6 +949,8 @@ void CL_Disconnect (void);
 void CL_Disconnect_f (void);
 void CL_Reconnect_f (void);
 qbool CL_ConnectedToProxy(void);
+qbool CL_OnLocalServer(void);
+qbool CL_LocalNQGame(void);
 void CL_MakeActive(void);
 
 extern char emodel_name[], pmodel_name[];
