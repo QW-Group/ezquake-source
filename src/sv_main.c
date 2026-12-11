@@ -1915,15 +1915,16 @@ int Rcon_Validate (char *client_string, char *password1)
 		}
 
 		if ((int)sv_timestamplen.value) {
-			time_t server_time, client_time = 0;
+			time_t server_time;
+			uint64_t client_time = 0;
 			double difftime_server_client;
 
 			time(&server_time);
-			for (i = 0; i < sizeof(client_time) * 2; i += 2) {
-				client_time += (char2int((unsigned char)time_start[i]) << (4 + i * 4)) +
-				               (char2int((unsigned char)time_start[i + 1]) << (i * 4));
+			for (i = 0; i < sizeof(time_t) * 2; i += 2) {
+				client_time += ((uint64_t)char2int((unsigned char)time_start[i]) << (4 + i * 4)) +
+				               ((uint64_t)char2int((unsigned char)time_start[i + 1]) << (i * 4));
 			}
-			difftime_server_client = difftime(server_time, client_time);
+			difftime_server_client = difftime(server_time, (time_t)client_time);
 
 			if (difftime_server_client > (double)sv_timestamplen.value || difftime_server_client < -(double)sv_timestamplen.value) {
 				return 0;
