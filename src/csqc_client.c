@@ -83,7 +83,7 @@ typedef struct csqc_client_state_s {
 	qbool errored; // PR_RunError on the client instance (frames disabled)
 	qbool teardown_deferred; // disconnected inside the VM; SignonFrame unloads it
 	qbool mayread; // module may read the net message - parse callbacks only
-				   // (CSQC_Ent_Update/CSQC_Parse_Event)
+				   // (CSQC_Ent_Update/CSQC_Parse_Event/CSQC_Parse_TempEntity)
 	qbool inupdateview; // CSQC_UpdateView is executing - the scene builtins work only then
 	qbool world_done; // CSQC_WorldLoaded called
 	qbool enable_sent; // enablecsqc/disablecsqc already sent to the server
@@ -6820,7 +6820,8 @@ qbool CSQC_Client_ParseAllowed(void)
 CSQC_Client_MayRead
 
 The module's read*-builtins are allowed only inside parse callbacks (CSQC_Ent_Update
-/ CSQC_Parse_Event); outside them they abort the module (CSQC_Client_Abort).
+/ CSQC_Parse_Event / CSQC_Parse_TempEntity); outside them they abort the module
+(CSQC_Client_Abort).
 =================
 */
 qbool CSQC_Client_MayRead(void)
@@ -7089,7 +7090,8 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 CSQC_Client_DrainTempEntSizedMsg
 
 svc_fte_temp_entity_sized (91): [short len][payload]. The payload is a normal
-temp-entity stream, parsed by the engine and then aligned with the sized guard.
+temp-entity stream, parsed by CL_ParseTEnt (CSQC_Parse_TempEntity, else the
+engine) and then aligned with the sized guard.
 =================
 */
 void CSQC_Client_DrainTempEntSizedMsg(void)
@@ -7521,6 +7523,45 @@ void CSQC_Client_ParseEvent(qbool sized)
 	if (s_csqc.errored && !sized) {
 		msg_readcount = net_message.cursize;
 	}
+}
+
+/*
+=================
+CSQC_Client_ParseTempEntity
+
+svc_temp_entity: CSQC_Parse_TempEntity runs before the engine reads the type
+byte and reads the type and payload itself via read*-builtins. A module return
+!= 0 means it handled the message: the read position stays where the module
+left it. Otherwise, and when the module raises an error, the read position and
+msg_badread are put back so the engine parses the message itself. Returns
+whether the module handled the message.
+=================
+*/
+qbool CSQC_Client_ParseTempEntity(void)
+{
+	int readcount;
+	qbool badread;
+	float ret = 0;
+	qbool ok;
+
+	if (!s_csqc.loaded || !s_csqc.inited || s_csqc.errored || s_csqc.func_parsetempent <= 0) {
+		return false;
+	}
+
+	CSQC_Client_PatchFrames();
+
+	readcount = msg_readcount;
+	badread = msg_badread;
+	s_csqc.mayread = true;
+	ok = CSQC_Client_ExecRet(s_csqc.func_parsetempent, &ret);
+	s_csqc.mayread = false;
+	if (ok && ret != 0) {
+		return true;
+	}
+
+	msg_readcount = readcount;
+	msg_badread = badread;
+	return false;
 }
 
 /*
