@@ -101,5 +101,6 @@ int VID_GetCurrentModeIndex(void);
 int VID_GetModeIndexCount(void);
 
 void VID_ReloadCheck(void);
+void VID_ReloadRulesetAssets(void);
 
 #endif // EZQUAKE_VID_HEADER

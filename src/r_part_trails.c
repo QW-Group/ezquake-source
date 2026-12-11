@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gl_model.h"
 #include "vx_stuff.h"
 #include "qmb_particles.h"
+#include "rulesets.h"
 
 static int fix_trail_num_for_grens(int trail_num)
 {
@@ -217,7 +218,8 @@ void CL_RocketLight(vec3_t origin, int lightkey, centity_t *cent, int coronakey,
 		return;
 	}
 
-	if (r_rockettrail.value < 8 || r_rockettrail.value == 12) {
+	// In conservative the trail preset changes the particles independently of the rocket light.
+	if (Rulesets_IsConservative() || r_rockettrail.value < 8 || r_rockettrail.value == 12) {
 		dlightColorEx(r_rocketlightcolor.value, r_rocketlightcolor.string, lt_rocket, false, cst_lt);
 		CL_NewDlightEx(lightkey, origin, rocketlightsize, 0.1, cst_lt, bubble);
 		if (!ISPAUSED && amf_coronas.integer) {

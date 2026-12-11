@@ -276,7 +276,8 @@ static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 	namelen = strlen(mod->name);
 	buf = NULL;
 	if (namelen >= 4 && (!strcmp(mod->name + namelen - 4, ".mdl") ||
-		(namelen >= 9 && mod->name[5] == 'b' && mod->name[6] == '_' && !strcmp(mod->name + namelen - 4, ".bsp")))) {
+		(namelen >= 9 && mod->name[5] == 'b' && mod->name[6] == '_' && !strcmp(mod->name + namelen - 4, ".bsp"))) &&
+		Rulesets_AllowAssetReplacement(mod->name)) {
 		char newname[MAX_QPATH];
 		COM_StripExtension(mod->name, newname, sizeof(newname));
 		COM_DefaultExtension(newname, ".md3", sizeof(newname));

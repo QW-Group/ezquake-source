@@ -72,7 +72,7 @@ int			posenum;
 static void* Mod_LoadAliasFrame(model_t* mod, void* pin, maliasframedesc_t *frame, int* posenum, const byte* end);
 static void* Mod_LoadAliasGroup(model_t* mod, void* pin, maliasframedesc_t *frame, int* posenum, const byte* end);
 
-static cvar_t    gl_shaftlight = { "gl_shaftlight", "1" };
+cvar_t           gl_shaftlight = { "gl_shaftlight", "1" };
 cvar_t    r_lerpmuzzlehack = { "r_lerpmuzzlehack", "1" };
 cvar_t    gl_powerupshells_effect1level = { "gl_powerupshells_effect1level", "0.75" };
 cvar_t    gl_powerupshells_base1level = { "gl_powerupshells_base1level", "0.05" };
@@ -244,7 +244,7 @@ qbool R_FilterEntity(entity_t* ent)
 					ParticleTorchFire(ent);
 				}
 			}
-			else if (ent->model->modhint == MOD_FLAME && cl_custommodels[custom_model_flame0]) {
+			else if (ent->model->modhint == MOD_FLAME && cl_custommodels[custom_model_flame0] && !Rulesets_IsConservative()) {
 				// do we have progs/flame0.mdl?
 				if (!ISPAUSED) {
 					ParticleTorchFire(ent);
@@ -538,7 +538,7 @@ void R_AliasSetupLighting(entity_t *ent)
 	for (i = 0; i < sizeof(custom_model_colors) / sizeof(custom_model_colors[0]); ++i) {
 		custom_model_color_t* test = &custom_model_colors[i];
 		if (test->model_hint && test->model_hint == clmodel->modhint && (test->renderfx == 0 || test->renderfx == ent->renderfx)) {
-			if (test->color_cvar.string[0] && (test->amf_cvar == NULL || test->amf_cvar->integer == 0)) {
+			if ((!Rulesets_IsConservative() || clmodel->modhint == MOD_BACKPACK) && test->color_cvar.string[0] && (test->amf_cvar == NULL || test->amf_cvar->integer == 0)) {
 				ent->custom_model = &custom_model_colors[i];
 			}
 			break;

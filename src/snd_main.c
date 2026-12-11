@@ -395,6 +395,19 @@ void S_Shutdown (void)
 	sound_spatialized = false;
 }
 
+void S_FlushSoundCache(void)
+{
+	int i;
+
+	S_StopAllSounds();
+	for (i = 0; i < num_sfx; ++i) {
+		Q_free(known_sfx[i].buf);
+	}
+	if (snd_started) {
+		S_FModCheckExtraSounds();
+	}
+}
+
 static void S_Restart_f (void)
 {
 	int i;

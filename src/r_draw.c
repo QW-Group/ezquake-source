@@ -21,6 +21,7 @@ $Id: gl_draw.c,v 1.104 2007-10-18 05:28:23 dkure Exp $
 
 #include "quakedef.h"
 #include "gl_model.h"
+#include "rulesets.h"
 #include "wad.h"
 #include "stats_grid.h"
 #include "utils.h"
@@ -42,6 +43,7 @@ void Draw_InitCharset(void);
 void CachePics_LoadAmmoPics(mpic_t* ibar);
 void Draw_SetCrosshairTextMode(qbool enabled);
 static void Draw_LoadConback(const char *picture);
+static mpic_t *Draw_CachePicInternal(const char *path, qbool crash, qbool only24bit, int flags);
 
 void GLC_DrawDisc(void);
 
@@ -189,13 +191,13 @@ void OnChange_scr_conpicture(cvar_t *v, char *s, qbool *cancel)
 		return;
 
 	// Load the mod's lmp again, as another picture may be shown now.
-	if (Draw_ConbackLmpOnly(s))
+	if (Draw_ConbackLmpOnly(s) || (Rulesets_IsConservative() && !strcasecmp(s, "conback")))
 	{
 		Draw_LoadConback(s);
 		return;
 	}
 
-	if (!(pic_24bit = R_LoadPicImage(va("gfx/%s", s), "conback", 0, 0, 0)))
+	if (!(pic_24bit = R_LoadPicImage(va("gfx/%s", s), "conback", 0, 0, TEX_CONSERVATIVE_ALLOW)))
 	{
 		Com_Printf("Couldn't load image gfx/%s\n", s);
 		return;
@@ -214,7 +216,7 @@ void OnChange_crosshairimage(cvar_t *v, char *s, qbool *cancel)
 	if (!s[0])
 		return;
 
-	if (!(pic = Draw_CachePicSafe(va("crosshairs/%s", s), false, true)))
+	if (!(pic = Draw_CachePicInternal(va("crosshairs/%s", s), false, true, TEX_CONSERVATIVE_ALLOW)))
 	{
 		Com_Printf("Couldn't load image %s\n", s);
 		return;
@@ -424,7 +426,7 @@ mpic_t *Draw_CacheWadPic(char *name, int code)
 //		only24bit - Don't fall back to loading the normal 8-bit texture if
 //					loading the 24-bit version fails.
 //
-mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
+static mpic_t *Draw_CachePicInternal(const char *path, qbool crash, qbool only24bit, int flags)
 {
 	char stripped_path[MAX_PATH];
 	char lmp_path[MAX_PATH];
@@ -447,7 +449,7 @@ mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
 
 	// Only load the 24-bit version of the picture.
 	if (only24bit) {
-		if (!(pic_24bit = R_LoadPicImage(path, NULL, 0, 0, TEX_ALPHA))) {
+		if (!(pic_24bit = R_LoadPicImage(path, NULL, 0, 0, TEX_ALPHA | flags))) {
 			if(crash) {
 				Sys_Error ("Draw_CachePicSafe: failed to load %s", path);
 			}
@@ -499,6 +501,11 @@ mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
 	}
 }
 
+mpic_t *Draw_CachePicSafe(const char *path, qbool crash, qbool only24bit)
+{
+	return Draw_CachePicInternal(path, crash, only24bit, 0);
+}
+
 static const char* cache_pic_paths[] = {
 	"gfx/pause.lmp",
 	"gfx/loading.lmp",
@@ -531,6 +538,32 @@ static const char* cache_pic_paths[] = {
 	"gfx/inter.lmp",
 	"gfx/finale.lmp"
 };
+
+static qbool Draw_HasConservativeAsset(const char *path)
+{
+	vfsfile_t *file = FS_OpenAssetWithDefaultChecksums(path);
+	if (!file) {
+		Com_Printf("conservative needs an original copy of %s in the game search path.\n", path);
+		return false;
+	}
+	VFS_CLOSE(file);
+	return true;
+}
+
+// These are the graphics that client startup and Draw_Precache require.
+qbool Draw_CheckConservativeAssets(void)
+{
+	int i;
+	if (!Draw_HasConservativeAsset("gfx/palette.lmp") || !Draw_HasConservativeAsset("gfx/colormap.lmp")) {
+		return false;
+	}
+	for (i = 0; i < CACHEPIC_NUM_OF_PICS; ++i) {
+		if (!Draw_HasConservativeAsset(cache_pic_paths[i])) {
+			return false;
+		}
+	}
+	return true;
+}
 
 qbool Draw_KeepOffAtlas(const char* path)
 {
@@ -1080,6 +1113,12 @@ static void Draw_LoadConback(const char *picture)
 		return;
 	}
 
+	if (Rulesets_IsConservative() && !Draw_ConbackLmpOnly(picture) && (pic_24bit = R_LoadPicImage(va("gfx/%s", picture), "conback", 0, 0, TEX_ALPHA | TEX_CONSERVATIVE_ALLOW))) {
+		Draw_CopyMPICKeepSize(&conback, pic_24bit);
+		Draw_AdjustConback();
+		return;
+	}
+
 	if (!(cb = (qpic_t *)FS_LoadGameHeapFile("gfx/conback.lmp", &len))) {
 		Sys_Error("Couldn't load gfx/conback.lmp");
 		return;
@@ -1132,14 +1171,14 @@ void Draw_ConsoleBackground(int lines)
 			 || (scr_conback.value == 1 && SCR_NEED_CONSOLE_BACKGROUND) // Only at load time.
 			))
 	{
-		// Here we limit call Draw_CachePicSafe() once per level,
-		// because if image not found Draw_CachePicSafe() will try open image again each frame, that cause HDD lag.
+		// Here we limit the levelshot lookup to once per level,
+		// as a missing image would otherwise be looked up every frame.
 		if (strncmp(host_mapname.string, last_mapname, sizeof(last_mapname))) {
 			char name[MAX_QPATH];
 			mpic_t* old_levelshot = last_lvlshot;
 
 			snprintf(name, sizeof(name), "textures/levelshots/%s.xxx", host_mapname.string);
-			if ((last_lvlshot = Draw_CachePicSafe(name, false, true))) {
+			if ((last_lvlshot = Draw_CachePicInternal(name, false, true, TEX_CONSERVATIVE_ALLOW))) {
 				// Resize.
 				last_lvlshot->width  = conback.width;
 				last_lvlshot->height = conback.height;

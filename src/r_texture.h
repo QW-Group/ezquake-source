@@ -41,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define TEX_MERGED_LUMA     (1<<12) // alpha channel signifies luma %
 #define TEX_FLOAT           (1<<13) // floating point texture format
 #define TEX_VIEWMODEL       (1<<14) // use viewmodel texture mode, not normal
+#define TEX_CONSERVATIVE_ALLOW (1<<15) // allow external crosshairs, console backgrounds, fonts and player skins
 
 #define MAX_GLTEXTURES 8192	//dimman: old value 1024 isn't enough when using high framecount sprites (according to Spike)
 #define MAX_CHARSETS 256

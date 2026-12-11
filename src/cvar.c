@@ -834,6 +834,13 @@ void Cvar_Set_f (void)
 		return;
 	}
 
+#ifndef SERVERONLY
+	if (Rulesets_RestrictSet()) {
+		Com_Printf("The use of set is not allowed during matches\n");
+		return;
+	}
+#endif
+
 	var_name = Cmd_Argv (1);
 	var = Cvar_Find (var_name);
 

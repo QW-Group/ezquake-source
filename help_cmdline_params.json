@@ -188,7 +188,7 @@
     "description": "Write expanded shader source to qw/shaders/<name>.<type>"
   },
   "-ruleset": {
-    "description": "Sets the active ruleset at startup by name (`-ruleset <name>`), applied before any config loads. Reliably-working values at HEAD: `smackdown`, `thunderdome`, `mtfl`. Unrecognized values fall back to default."
+    "description": "Sets the active ruleset at startup by name (`-ruleset <name>`), applied before any config loads. Reliably-working values at HEAD: `smackdown`, `thunderdome`, `mtfl`, `conservative`. Unrecognized values fall back to default."
   },
   "-startwindowed": {
     "description": "Starts ezQuake in windowed (non-fullscreen) mode. Similar to `-window` but does not affect how `-width`, `-height`, or `-display` are routed to cvars."
