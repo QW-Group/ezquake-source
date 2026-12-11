@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "qmb_particles.h"
 #include "cl_tent.h"
 #include "r_part_script.h"
+#include "csqc_client.h"
 
 extern cvar_t gl_no24bit;
 
@@ -1337,6 +1338,10 @@ void CL_ParseTEnt (void)
 	
 	memset(pos, 0, sizeof(pos));
 	
+	if (!CL_Demo_SkipMessage(true) && CSQC_Client_ParseTempEntity()) {
+		return;
+	}
+
 	type = MSG_ReadByte();
 
 	// Handle special cases first (need to parse more than just position).

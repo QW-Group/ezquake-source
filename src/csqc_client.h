@@ -303,7 +303,7 @@ int CSQC_Client_QCToKeynum(int code);
 // read live). Without it, 76/92 must not be treated as CSQC.
 qbool CSQC_Client_ParseAllowed(void);
 // read* gate: true only inside the parse callbacks (CSQC_Ent_Update,
-// CSQC_Parse_Event); a read* call anywhere else is fatal.
+// CSQC_Parse_Event, CSQC_Parse_TempEntity); a read* call anywhere else is fatal.
 qbool CSQC_Client_MayRead(void);
 // Parse svc_fte_csqcentities (76) / its sized variant (92).
 void CSQC_Client_ParseEntities(qbool sized);
@@ -311,6 +311,11 @@ void CSQC_Client_ParseEntities(qbool sized);
 // sized: the caller drains any remainder by length. Unsized (83) carries no
 // length, so with no live module/callback it is a protocol error.
 void CSQC_Client_ParseEvent(qbool sized);
+// svc_temp_entity, before its type byte: CSQC_Parse_TempEntity reads the message
+// itself. true if the module returned != 0: the engine skips the message and the
+// read position stays where the module left it. Otherwise the read position and
+// msg_badread are restored for the engine's own parse.
+qbool CSQC_Client_ParseTempEntity(void);
 
 // A model or sound of svc_fte_precache (77), type and index split from the
 // FTEPC_* code; other types are ignored.
