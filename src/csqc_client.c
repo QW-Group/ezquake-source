@@ -3855,16 +3855,17 @@ static void CSQC_Client_ClearSlotBridges(int slot)
 	}
 }
 
+// After a module error the bridges stop and their flags go stale; the engine draws again.
 qbool CSQC_Client_DeltaPlayerOwned(int pnum)
 {
 	// With replacement deltas a player is taken over through the entity bridge.
-	return pnum >= 0 && pnum < MAX_CLIENTS &&
+	return s_csqc.loaded && !s_csqc.errored && pnum >= 0 && pnum < MAX_CLIENTS &&
 		(s_delta_player_owned[pnum] || (CL_RD_Valid() && s_delta_ent_owned[pnum + 1]));
 }
 
 qbool CSQC_Client_DeltaEntityOwned(int number)
 {
-	return number > 0 && number < CSQC_MAX_NUM && s_delta_ent_owned[number];
+	return s_csqc.loaded && !s_csqc.errored && number > 0 && number < CSQC_MAX_NUM && s_delta_ent_owned[number];
 }
 
 qbool CSQC_Client_DeltaEntitySlot(int slot)
