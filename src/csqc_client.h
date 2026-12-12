@@ -132,8 +132,8 @@ void CSQC_Client_UpdateLocalEntnum(void);
 
 // #371 deltalisten: registry of per-model entity update callbacks. The module
 // callback runs as CSQC_Ent_Update: `self` and `.entnum` are set by the engine,
-// PARM0 = isnew. name=="*" matches all models; func<=0 unregisters. The player
-// listener receives the authoritative (no-lerp) player_state.
+// PARM0 = isnew. name=="*" matches all models; func<=0 unregisters. Players get the
+// newest player_state; the flags (RSES_*) apply to packet entities only.
 void CSQC_Client_DeltaListen(const char *model, int func, int flags);
 // MASK_DELTA: a delta callback returning !=0 means the engine does not draw the
 // entity (the module draws it via #301); getters for cl_ents.c.

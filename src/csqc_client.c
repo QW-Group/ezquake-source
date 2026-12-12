@@ -3992,14 +3992,24 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 	}
 }
 
+// #371 deltalisten flags read by the entity bridge.
+#define CSQC_RSES_NOLERP	1
+#define CSQC_RSES_NOROTATE	2
+#define CSQC_RSES_NOTRAILS	4
+
+static void CSQC_Client_EntityLerp(const centity_t *cent, vec3_t org, vec3_t ang);
+
 /*
 =================
 #371 delta-entity bridge: packet entities of the frame (entity_state_t, projected
 from the replacement-delta slots on that protocol) with a model-registered callback
 are handed to the module as CSQC_Ent_Update (self/.entnum, PARM0 = isnew). Ones
 missing from the frame go through the remove path. Runs live and in QWD and MVD
-playback. RSES_NOLERP/NOROTATE: raw state (no interpolation); NOTRAILS/NOLIGHTS
-are invalid (ezq CSQC has no trails/dynamic light).
+playback. Flags: .origin/.angles are the engine's interpolated values, the newest
+state's with RSES_NOLERP. A rotating model's yaw turns 100 degrees a second unless
+RSES_NOROTATE. An entity the callback takes over (returns non-zero) keeps the
+model's trail, without lights, unless RSES_NOTRAILS. RSES_NOLIGHTS has no effect:
+a taken-over entity gets no engine lights anyway.
 =================
 */
 static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
@@ -4027,8 +4037,10 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 
 	for (i = 0; i < (CL_RD_Valid() ? CL_RD_SlotLimit() : pack->num_entities); i++) {
 		entity_state_t projected, *es;
-		int slot, func, isnew = 0;
+		int slot, func, flags, isnew = 0;
 		float *base;
+		model_t *model;
+		vec3_t org, ang;
 
 		if (CL_RD_Valid()) {
 			const rd_client_entity_t *rd = CL_RD_Entity(i, false);
@@ -4071,13 +4083,26 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 			isnew = 1;
 		}
 
+		flags = s_delta_flags[es->modelindex];
+		if (flags & CSQC_RSES_NOLERP) {
+			VectorCopy(es->origin, org);
+			VectorCopy(es->angles, ang);
+		}
+		else {
+			CSQC_Client_EntityLerp(&cl_entities[num], org, ang);
+		}
+		model = cl.model_precache[es->modelindex];
+		if (model && (model->flags & EF_ROTATE) && !(flags & CSQC_RSES_NOROTATE)) {
+			VectorSet(ang, 0, anglemod(100 * cl.time), 0);
+		}
+
 		CSQC_Client_SetContextSlot(vm, (unsigned)slot, (unsigned)num);
 		base = (float *)((byte *)vm->game_edicts + (size_t)slot * vm->edict_size);
 		if (s_csqc.f_origin >= 0) {
-			VectorCopy(es->origin, base + s_csqc.f_origin);
+			VectorCopy(org, base + s_csqc.f_origin);
 		}
 		if (s_csqc.f_angles >= 0) {
-			VectorCopy(es->angles, base + s_csqc.f_angles);
+			VectorCopy(ang, base + s_csqc.f_angles);
 		}
 		if (s_csqc.f_modelindex >= 0) {
 			base[s_csqc.f_modelindex] = (float)es->modelindex;
@@ -4101,6 +4126,7 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 			float pret = 0;
 			if (CSQC_Client_ExecRet(func, &pret) && pret != 0) {
 				s_delta_ent_owned[num] = 1;
+				CL_UpdateUnlinkedEntity(es, org, ang, !(flags & CSQC_RSES_NOTRAILS));
 			}
 		}
 		if (s_csqc.errored) {

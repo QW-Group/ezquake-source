@@ -1406,6 +1406,12 @@ static qbool CL_SetAlphaByDistance(entity_t* ent)
 	return true;
 }
 
+// Any modhint qualifies: CL_AddParticleTrail picks the effect, if there is one.
+static qbool CL_EntityHasTrail(const model_t *model, int number)
+{
+	return (model->flags & ~EF_ROTATE) || model->modhint || ((model->traileffect != P_INVALID || CL_EntityTrailEffect(number) != P_INVALID) && PScript_DynamicActive());
+}
+
 // TODO: OMG SPLIT THIS UP!
 void CL_LinkPacketEntities(void) 
 {
@@ -1698,7 +1704,7 @@ void CL_LinkPacketEntities(void)
 
 		// Add trails
 		VectorCopy(ent.origin, cent->lerp_origin);
-		if ((model->flags & ~EF_ROTATE) || model->modhint || ((model->traileffect != P_INVALID || CL_EntityTrailEffect(state->number) != P_INVALID) && PScript_DynamicActive())) {
+		if (CL_EntityHasTrail(model, state->number)) {
 			CL_AddParticleTrail(&ent, cent, &cst_lt, state, true);
 		}
 
@@ -1718,6 +1724,28 @@ void CL_LinkPacketEntities(void)
 
 		CL_AddEntity (&ent);
 	}
+}
+
+// For a packet entity that something else draws, so the link skips it: keeps its lerp
+// origin as the link would, and with trail runs the model's trail without lights.
+void CL_UpdateUnlinkedEntity(entity_state_t *state, vec3_t origin, vec3_t angles, qbool trail)
+{
+	model_t *model = cl.model_precache[state->modelindex];
+	centity_t *cent = &cl_entities[state->number];
+	customlight_t cst_lt = { 0 };
+	entity_t ent;
+
+	VectorCopy(origin, cent->lerp_origin);
+	if (!trail || !model || !CL_EntityHasTrail(model, state->number)) {
+		return;
+	}
+	memset(&ent, 0, sizeof(ent));
+	ent.model = model;
+	VectorCopy(origin, ent.origin);
+	VectorCopy(angles, ent.angles);
+	ent.frame = state->frame;
+	ent.skinnum = state->skinnum;
+	CL_AddParticleTrail(&ent, cent, &cst_lt, state, false);
 }
 
 

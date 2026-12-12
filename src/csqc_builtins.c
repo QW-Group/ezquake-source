@@ -6914,9 +6914,10 @@ static void CSQC_Setlistener(void)
 }
 /*
  float(string modelname, float(float isnew) updatecallback, float flags) deltalisten = #371
- Registers a callback by modelindex, called on entity updates (the player_state
- bridge in CSQC_Client_DeltaPlayers). modelname="*" - all models; func 0 - removal;
- an invalid func index is a no-op that keeps the existing listener.
+ Registers a callback by modelindex, called every frame for the players and packet
+ entities with that model (CSQC_Client_DeltaPlayers, CSQC_Client_DeltaEntities); the
+ RSES_* flags apply to packet entities only. modelname="*" - all models; func 0 -
+ removal; an invalid func index is a no-op that keeps the existing listener.
 */
 static void CSQC_Deltalisten(void)
 {
