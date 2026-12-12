@@ -424,6 +424,12 @@
         }
       ]
     },
+    "allow_rocketjump_scripts": {
+      "default": "1",
+      "desc": "Allows scripts to issue +jump. Set to 0 to require a key bound directly to +jump. The conservative ruleset locks this setting to 0.",
+      "group-id": "9",
+      "type": "boolean"
+    },
     "allow_scripts": {
       "default": "2",
       "desc": "Controls the complexity of movement scripts allowed in your client (e.g. rocket jump scripts). Other players can check your setting with 'f_scripts'.",

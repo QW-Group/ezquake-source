@@ -107,6 +107,7 @@ int		keyshift[UNKNOWN + 256];		// key to map to if shift held down in console
 int		key_repeats[UNKNOWN + 256];	// if > 1, it is autorepeating
 qbool	keydown[UNKNOWN + 256];
 qbool	keyactive[UNKNOWN + 256];
+qbool	jumpkeyactive[UNKNOWN + 256];
 
 // SDL2 sends a KEYDOWN event and then an optional TEXTINPUT event for the actual character generated
 // This stores the last quake key (K_*) from the KEYDOWN, or 0 if any subsequent TEXTINPUT event should be ignored.
@@ -2209,6 +2210,11 @@ static void Key_ReleaseBinds(int key)
 {
 	char *kb, cmd[1024];
 
+	if (jumpkeyactive[key]) {
+		IN_JumpKey(key, false);
+		jumpkeyactive[key] = false;
+	}
+
 	kb = keybindings[key];
 	if (kb) {
 		if (Key_TryMovementProtected(kb, false, key)) {
@@ -2402,6 +2408,13 @@ void Key_EventEx (int key, wchar unichar, qbool down)
 		{
 			if (Key_TryMovementProtected(kb, down, key)) {
 				// this was a protected movement binding and was executed
+				return;
+			}
+
+			// With scripted jumps disabled, only a direct +jump bind can jump.
+			if (!allow_rocketjump_scripts.integer && key > 0 && !strcasecmp(kb, "+jump") && !Key_IsModuleBind(key)) {
+				IN_JumpKey(key, true);
+				jumpkeyactive[key] = true;
 				return;
 			}
 

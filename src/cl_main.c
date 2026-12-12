@@ -2394,6 +2394,7 @@ void CL_Init (void)
 	strlcpy (cls.gamedirfile, com_gamedirfile, sizeof (cls.gamedirfile));
 	strlcpy (cls.gamedir, com_gamedir, sizeof (cls.gamedir));
 
+	Rulesets_SelectInitial();
 	FChecks_Init();
 
 	ReloadPaletteAndColormap();

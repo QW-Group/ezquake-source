@@ -97,6 +97,7 @@ void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation);
 void S_StaticSoundFlags (sfx_t *sfx, vec3_t origin, float vol, float attenuation, int flags);
 void S_StopSound (int entnum, int entchannel);
 void S_StopAllSounds(void);
+void S_FlushSoundCache(void);
 void S_Update (vec3_t origin, vec3_t v_forward, vec3_t v_right, vec3_t v_up);
 
 sfx_t *S_PrecacheSound (char *sample);

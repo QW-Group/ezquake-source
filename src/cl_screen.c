@@ -22,6 +22,7 @@ $Id: cl_screen.c,v 1.156 2007-10-29 00:56:47 qqshka Exp $
 /// declarations may be found in screen.h
 
 #include "quakedef.h"
+#include "rulesets.h"
 #include <time.h>
 #include "vx_tracker.h"
 #include "gl_model.h"
@@ -1346,6 +1347,10 @@ static void SCR_DamageInit(scr_damage_t * dmg, int damage, vec3_t origin, qbool 
 
 static void CL_SpawnDamageIndicatorDirect(int deathtype, vec3_t origin, int damage, qbool splash_damage, qbool team_damage)
 {
+	if (Rulesets_IsConservative() && !cl.spectator && !cls.demoplayback) {
+		return;
+	}
+
 	if (scr_damage_hitbeep.integer) {
 		S_LocalSound("dmg-notification.wav");
 	}

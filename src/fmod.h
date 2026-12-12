@@ -22,7 +22,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef __FMOD_H__
 #define __FMOD_H__
 
+typedef struct {
+	const char *path;
+	int length;
+	const int *sha1;
+} default_asset_t;
+
+const default_asset_t *FMod_FindDefaultAsset(const char *path);
 void FMod_Init (void);
+void FMod_ClearChecks(void);
 void FMod_CheckModel (const char *name, const void *buf, const size_t len);
 char *FMod_Response_Text(void);
 void FMod_Response (void);

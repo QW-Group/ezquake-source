@@ -575,7 +575,7 @@ static qbool PScript_LoadSet(const char *name, qbool implicit, qbool warn)
 	byte *data;
 	int size = 0;
 
-	if (!name[0]) {
+	if (Rulesets_IsConservative() || !name[0]) {
 		return false;
 	}
 	if (strlen(name) >= MAX_QPATH) {

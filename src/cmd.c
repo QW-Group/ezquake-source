@@ -2599,6 +2599,12 @@ void Cmd_If_Old (void)
 }
 
 void Cmd_If_f(void) {
+#ifndef SERVERONLY
+	if (Rulesets_RestrictIf()) {
+		Com_Printf("The use of if is not allowed\n");
+		return;
+	}
+#endif
 	if (Cmd_Argc() > 2 && Cmd_Argv(1)[0] == '(')
 		 // new "if" requires parentheses around the condition
 		 // while the original "if" wouldn't work with these so it's safe
@@ -2616,6 +2622,11 @@ void Cmd_If_Exists_f(void)
 	qbool	iscvar, isalias;
 #ifndef SERVERONLY
 	qbool	istrigger, ishud;
+
+	if (Rulesets_RestrictIf()) {
+		Com_Printf("The use of if_exists is not allowed\n");
+		return;
+	}
 #endif
 
 	argc = Cmd_Argc();

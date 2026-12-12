@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 static void IN_AttackUp_CommonHide(void);
 
+cvar_t allow_rocketjump_scripts = { "allow_rocketjump_scripts", "1", CVAR_NOTFROMSERVER };
 cvar_t cl_anglespeedkey = { "cl_anglespeedkey","1.5" };
 cvar_t cl_backspeed = { "cl_backspeed","400" };
 cvar_t cl_c2spps = { "cl_c2spps","0" };
@@ -416,7 +417,7 @@ void IN_Attack2Down(void) { KeyDown(&in_attack2); }
 void IN_Attack2Up(void) { KeyUp(&in_attack2); }
 
 
-void IN_JumpDown(void)
+static kbutton_t *IN_JumpButton(void)
 {
 	qbool up;
 	int pmt;
@@ -438,8 +439,30 @@ void IN_JumpDown(void)
 	else
 		up = false;
 
-	KeyDown(up ? &in_up : &in_jump);
+	return up ? &in_up : &in_jump;
 }
+
+void IN_JumpKey(int key, qbool down)
+{
+	if (down) {
+		KeyDown_common(IN_JumpButton(), key);
+	}
+	else {
+		// KeyUp_common releases only the button held by this key.
+		if (cl_smartjump.value)
+			KeyUp_common(&in_up, key);
+		KeyUp_common(&in_jump, key);
+	}
+}
+
+void IN_JumpDown(void)
+{
+	if (allow_rocketjump_scripts.integer)
+		KeyDown(IN_JumpButton());
+	else
+		Com_Printf("The use of rocket jump scripts is not allowed\n");
+}
+
 void IN_JumpUp(void)
 {
 	if (cl_smartjump.value)
@@ -1358,6 +1381,7 @@ void CL_InitInput(void)
 	Cvar_SetCurrentGroup(CVAR_GROUP_INPUT_KEYBOARD);
 
 	Cvar_Register(&cl_smartjump);
+	Cvar_Register(&allow_rocketjump_scripts);
 	Cvar_Register(&cl_weaponhide);
 	Cvar_Register(&cl_weaponpreselect);
 	Cvar_Register(&cl_weaponforgetorder);

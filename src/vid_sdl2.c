@@ -1665,6 +1665,17 @@ static void VID_Reload_f(void)
 	vid_reload_pending = false;
 }
 
+void VID_ReloadRulesetAssets(void)
+{
+	VID_SoftRestart();
+	ReloadPaletteAndColormap();
+	vid.colormap = host_colormap;
+	Check_Gamma(host_basepal);
+	VID_SetPalette(host_basepal);
+	VID_Startup();
+	vid_reload_pending = false;
+}
+
 void VID_ReloadCheck(void)
 {
 	if (vid_reload_pending && host_initialized) {

@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "quakedef.h"
+#include "rulesets.h"
 #include "r_texture_internal.h"
 #include "r_local.h"
 #include "image.h"
@@ -41,6 +42,7 @@ static const texture_ref invalid_texture_reference = { 0 };
 static qbool r_texture_support_non_power_of_two;
 
 #define Block24BitTextures (COM_CheckParm(cmdline_param_client_no24bittextures) || gl_no24bit.integer)
+#define BlockExternalTextures (Block24BitTextures || Rulesets_IsConservative())
 #define ForceTextureReload (COM_CheckParm(cmdline_param_client_forcetexturereload))
 
 static qbool CheckTextureLoaded(gltexture_t* current_texture)
@@ -67,7 +69,7 @@ texture_ref R_LoadTextureImage(const char *filename, const char *identifier, int
 	gltexture_t *gltexture;
 
 	R_TraceAPI("R_LoadTextureImage(filename=%s, identifier=%s, matchwidth=%d, matchheight=%d, mode=%d)", filename, identifier, matchwidth, matchheight, mode);
-	if (Block24BitTextures) {
+	if (BlockExternalTextures) {
 		return invalid_texture_reference;
 	}
 
@@ -191,8 +193,8 @@ mpic_t* R_LoadPicImage(const char *filename, char *id, int matchwidth, int match
 		return NULL;
 	}
 
-	data = R_LoadImagePixels(filename, matchwidth, matchheight, 0, &width, &height);
-	return data ? R_UploadPicImage(id ? id : filename, data, width, height, mode) : NULL;
+	data = R_LoadImagePixels(filename, matchwidth, matchheight, mode & TEX_CONSERVATIVE_ALLOW, &width, &height);
+	return data ? R_UploadPicImage(id ? id : filename, data, width, height, mode & ~TEX_CONSERVATIVE_ALLOW) : NULL;
 }
 
 #ifdef WITH_PNG
@@ -202,7 +204,7 @@ mpic_t* R_LoadPicPNG(const char *filename, const char *id, int mode, png_textp *
 	png_data *png;
 	mpic_t *pic;
 
-	if (Block24BitTextures) {
+	if (BlockExternalTextures) {
 		return NULL;
 	}
 
@@ -232,7 +234,7 @@ qbool R_LoadCharsetImage(char *filename, char *identifier, int flags, charset_t*
 		return false;
 	}
 
-	if (!(data = R_LoadImagePixels(filename, 0, 0, flags, &real_width, &real_height))) {
+	if (!(data = R_LoadImagePixels(filename, 0, 0, flags | TEX_CONSERVATIVE_ALLOW, &real_width, &real_height))) {
 		R_TraceAPI("Failed to load image pixels");
 		R_TraceLeaveRegion(true);
 		return false;
@@ -361,6 +363,10 @@ byte* R_LoadImagePixels(const char *filename, int matchwidth, int matchheight, i
 	vfsfile_t *f = NULL;
 	const image_load_format_t *best = NULL;
 	size_t i;
+
+	if (Rulesets_IsConservative() && !(mode & TEX_CONSERVATIVE_ALLOW)) {
+		return NULL;
+	}
 
 	COM_StripExtension(filename, basename, sizeof(basename));
 	for (c = (byte *)basename; *c; c++) {

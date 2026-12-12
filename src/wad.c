@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "quakedef.h"
 #include "gl_model.h"
 #include "wad.h"
+#include "rulesets.h"
 #include "crc.h"
 
 typedef struct {
@@ -286,7 +287,7 @@ void WAD3_LoadWadFile(const char *filename)
 	vfsfile_t *file;
 	vfserrno_t err;
 
-	if (wad3_numlumps == TEXWAD_MAXIMAGES)
+	if (Rulesets_IsConservative() || wad3_numlumps == TEXWAD_MAXIMAGES)
 		return;
 
 	if (!(file = FS_OpenVFS(va("textures/halflife/%s", filename), "rb", FS_GAME)))

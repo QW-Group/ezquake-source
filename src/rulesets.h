@@ -44,10 +44,14 @@ typedef enum {
 	rs_thunderdome,
 	rs_qcon,
 	rs_mtfl,
-	rs_smackdrive
+	rs_smackdrive,
+	rs_conservative
 } ruleset_t;
 
 void  Rulesets_Init(void);
+void Rulesets_SelectInitial(void);
+qbool Rulesets_IsConservative(void);
+qbool Rulesets_AllowAssetReplacement(const char *path);
 const char* Rulesets_Ruleset(void);
 qbool Rulesets_AllowTimerefresh(void);
 float Rulesets_MaxFPS(void);
@@ -55,7 +59,9 @@ qbool Rulesets_RestrictTriggers(void);
 qbool Rulesets_RestrictPacket(void);
 qbool Rulesets_RestrictParticles(void);
 qbool Rulesets_RestrictExec(void);
+qbool Rulesets_RestrictIf(void);
 qbool Rulesets_RestrictIPC(void);
+qbool Rulesets_RestrictSet(void);
 qbool Rulesets_RestrictSetCalc(void);
 qbool Rulesets_RestrictSetEval(void);
 qbool Rulesets_RestrictSetEx(void);

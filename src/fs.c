@@ -31,6 +31,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #else
 #include "quakedef.h"
 #include "utils.h"
+#include "fmod.h"
+#include "rulesets.h"
+#include "sha1.h"
 #endif
 #include "common.h"
 #include "hash.h"
@@ -414,9 +417,87 @@ static byte *FS_LoadFile(vfsfile_t *f, const char *path, fs_load_memory_t memory
 	return buf;
 }
 
+#ifndef SERVERONLY
+vfsfile_t *FS_OpenAssetWithDefaultChecksums(const char *path)
+{
+	const default_asset_t *asset;
+	searchpath_t *search;
+	flocation_t loc;
+	SHA1_CTX context;
+	byte digest[DIGEST_SIZE];
+	int expected[5], i;
+
+	if (FS_UnsafeFilename(path) || FS_HasAmbiguousWindowsPath(path)) {
+		return NULL;
+	}
+	asset = FMod_FindDefaultAsset(path);
+	if (!asset) {
+		return FS_OpenVFS(path, "rb", FS_GAME);
+	}
+
+	// fmod stores each SHA-1 as five little-endian words.
+	for (i = 0; i < 5; ++i) {
+		expected[i] = LittleLong(asset->sha1[i]);
+	}
+
+	// Try each copy of the stock asset in normal search order.
+	for (search = fs_searchpaths; search; search = search->next) {
+		vfsfile_t *file;
+		byte *data;
+		int count;
+
+		if (!search->funcs->FindFile(search->handle, &loc, asset->path, NULL) || loc.len != asset->length) {
+			continue;
+		}
+
+		loc.search = search;
+		file = search->funcs->OpenVFS(search->handle, &loc, "rb");
+		if (!file) {
+			continue;
+		}
+
+		if (VFS_GETLEN(file) != asset->length) {
+			VFS_CLOSE(file);
+			continue;
+		}
+
+		data = Q_malloc(asset->length);
+		count = VFS_READ(file, data, asset->length, NULL);
+		VFS_CLOSE(file);
+
+		if (count == asset->length) {
+			SHA1Init(&context);
+			SHA1Update(&context, data, count);
+			SHA1Final(digest, &context);
+
+			if (!memcmp(digest, expected, sizeof(digest))) {
+				file = FSMMAP_OpenVFS(data, count);
+				file->copyprotected = search->copyprotected;
+				return file;
+			}
+		}
+
+		Q_free(data);
+	}
+
+	return NULL;
+}
+#endif
+
+static vfsfile_t *FS_OpenGameAsset(const char *path)
+{
+#ifndef SERVERONLY
+	if (Rulesets_IsConservative()) {
+		return FS_OpenAssetWithDefaultChecksums(path);
+	}
+#endif
+
+	return FS_OpenVFS(path, "rb", FS_GAME);
+}
+
 byte *FS_LoadGameHeapFile(const char *path, int *len)
 {
-	return FS_LoadFile(FS_OpenVFS(path, "rb", FS_GAME), path, FS_LOAD_HEAP, len);
+	return FS_LoadFile(FS_OpenGameAsset(path), path, FS_LOAD_HEAP, len);
 }
 
 vfsfile_t *FS_OpenGameConfig(const char *path, const char **search_path)
@@ -432,12 +513,12 @@ byte *FS_LoadGameConfig(const char *path, const char **search_path)
 
 byte *FS_LoadGameHunkFile(const char *path, int *len)
 {
-	return FS_LoadFile(FS_OpenVFS(path, "rb", FS_GAME), path, FS_LOAD_HUNK, len);
+	return FS_LoadFile(FS_OpenGameAsset(path), path, FS_LOAD_HUNK, len);
 }
 
 byte *FS_LoadGameTempFile(const char *path, int *len)
 {
-	return FS_LoadFile(FS_OpenVFS(path, "rb", FS_GAME), path, FS_LOAD_TEMP, len);
+	return FS_LoadFile(FS_OpenGameAsset(path), path, FS_LOAD_TEMP, len);
 }
 
 byte *FS_LoadOSPathHeapFile(const char *path, int *len)

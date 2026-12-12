@@ -102,6 +102,7 @@ void Draw_ConsoleBackground (int lines);
 #define Draw_EndDisc() ((void)0)
 #else
 void Draw_InitConback(void);
+qbool Draw_CheckConservativeAssets(void);
 void Draw_BeginDisc(void);
 void Draw_EndDisc(void);
 #endif

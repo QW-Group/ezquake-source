@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "quakedef.h"
+#include "rulesets.h"
 #include "teamplay.h"
 #include "hud.h"
 #include "hud_common.h"
@@ -184,6 +185,9 @@ void SCR_HUD_WeaponStats(hud_t *hud)
 		alignment = 2;
 	}
 
+	if (Rulesets_IsConservative() && !cl.spectator && !cls.demoplayback) {
+		return;
+	}
 	i = (cl.spectator ? Cam_TrackNum() : cl.playernum);
 	if (i < 0 || i >= MAX_CLIENTS) {
 		HUD_PrepareDraw(hud, 0, 0, &x, &y);

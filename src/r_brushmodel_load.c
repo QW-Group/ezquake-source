@@ -100,7 +100,7 @@ static byte* LoadColoredLighting(char *name, char **litfilename, int *filesize)
 	mapname = TP_MapName();
 	groupname = TP_GetMapGroupName(mapname, &system);
 
-	if (strcmp(name, va("maps/%s.bsp", mapname))) {
+	if (strcmp(name, va("maps/%s.bsp", mapname)) || !Rulesets_AllowAssetReplacement(name)) {
 		return NULL;
 	}
 

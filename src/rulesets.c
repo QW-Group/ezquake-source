@@ -22,6 +22,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gl_model.h"
 #include "rulesets.h"
 #include "input.h"
+#include "qsound.h"
+#include "fmod.h"
+#include "vx_stuff.h"
 
 /* FIXME: Figure out a nicer way to do all this */
 
@@ -38,6 +41,8 @@ typedef struct rulesetDef_s {
 	qbool restrictRollAngle;
 	qbool restrictIPC;
 	qbool restrictExec;
+	qbool restrictIf;
+	qbool restrictSet;
 	qbool restrictSetCalc;
 	qbool restrictSetEval;
 	qbool restrictSetEx;
@@ -54,12 +59,24 @@ static rulesetDef_t rulesetDef = {
 	false,         // restrict rollangle
 	false,         // restrict IPC
 	false,         // restrict /exec command
+	false,         // restrict /if and /if_exists commands
+	false,         // restrict /set command
 	false,         // restrict /set_calc command
 	false,         // restrict /set_eval command
 	false          // restrict /set_ex command
 };
 
 cvar_t ruleset = {"ruleset", "default", 0, Rulesets_OnChange_ruleset};
+
+qbool Rulesets_IsConservative(void)
+{
+	return rulesetDef.ruleset == rs_conservative;
+}
+
+qbool Rulesets_AllowAssetReplacement(const char *path)
+{
+	return !Rulesets_IsConservative() || !FMod_FindDefaultAsset(path);
+}
 
 qbool RuleSets_DisallowExternalTexture(struct model_s *mod)
 {
@@ -94,6 +111,9 @@ qbool RuleSets_DisallowSimpleTexture(model_t* mod)
 // for models (gl_outline 1 and 3)
 qbool RuleSets_DisallowModelOutline(struct model_s *mod)
 {
+	if (rulesetDef.ruleset == rs_conservative) {
+		return true;
+	}
 	if (mod == NULL) {
 		// World model - only allow in default ruleset, cheats enabled
 		return !(r_refdef2.allow_cheats && rulesetDef.ruleset == rs_default);
@@ -130,6 +150,7 @@ float RuleSets_ModelOutlineScale(void) {
 qbool RuleSets_AllowEdgeOutline(void)
 {
 	switch(rulesetDef.ruleset) {
+		case rs_conservative:
 		case rs_qcon:
 			return false;
 		default:
@@ -140,6 +161,7 @@ qbool RuleSets_AllowEdgeOutline(void)
 qbool Rulesets_AllowTimerefresh(void)
 {
 	switch(rulesetDef.ruleset) {
+		case rs_conservative:
 		case rs_smackdown:
 		case rs_smackdrive:
 		case rs_thunderdome:
@@ -154,6 +176,7 @@ qbool Rulesets_AllowNoShadows(void)
 {
 	switch(rulesetDef.ruleset) {
 		case rs_mtfl:
+		case rs_conservative:
 		case rs_smackdown:
 		case rs_smackdrive:
 		case rs_thunderdome:
@@ -167,6 +190,8 @@ qbool Rulesets_AllowNoShadows(void)
 qbool Rulesets_AllowAlternateModel (const char* modelName)
 {
 	switch(rulesetDef.ruleset) {
+	case rs_conservative:
+		return false;
 	case rs_qcon:
 		if (! strcmp (modelName, "progs/player.mdl"))
 			return false;
@@ -227,6 +252,16 @@ qbool Rulesets_RestrictExec(void)
 	return cls.state == ca_active && !cl.spectator && !cls.demoplayback && !cl.standby && rulesetDef.restrictExec && cls.server_adr.type != NA_LOOPBACK;
 }
 
+qbool Rulesets_RestrictIf(void)
+{
+	return rulesetDef.restrictIf;
+}
+
+qbool Rulesets_RestrictSet(void)
+{
+	return cls.state == ca_active && !cl.spectator && !cls.demoplayback && !cl.standby && rulesetDef.restrictSet;
+}
+
 qbool Rulesets_RestrictSetCalc(void)
 {
 	return cls.state == ca_active && !cl.spectator && !cls.demoplayback && !cl.standby && rulesetDef.restrictSetCalc;
@@ -245,6 +280,7 @@ qbool Rulesets_RestrictSetEx(void)
 qbool Rulesets_RestrictTCL(void)
 {
 	switch(rulesetDef.ruleset) {
+		case rs_conservative:
 		case rs_smackdown:
 		case rs_smackdrive:
 		case rs_thunderdome:
@@ -269,6 +305,8 @@ const char *Rulesets_Ruleset(void)
 			return "qcon";
 		case rs_smackdrive:
 			return "smackdrive";
+		case rs_conservative:
+			return "conservative";
 		default:
 			return "default";
 	}
@@ -604,9 +642,106 @@ static void Rulesets_Smackdrive(qbool enable)
 	}
 }
 
+static void Rulesets_Conservative(qbool enable)
+{
+	extern cvar_t cl_independentPhysics, cl_c2spps, allow_scripts;
+	extern cvar_t cl_iDrive, cl_safestrafe, cl_safestrafe_print;
+	extern cvar_t cl_hud, cl_rollalpha, r_shiftbeam, scr_allowsnap;
+	extern cvar_t gl_shaftlight, r_drawflat, gl_textureless, gl_simpleitems, r_drawvweps;
+	extern cvar_t gl_outline, gl_powerupshells, r_fastsky, r_fastturb;
+	extern cvar_t r_explosionlightcolor;
+
+	static const locked_cvar_t locked[] = {
+		// Input and client settings
+		{ &allow_scripts, "0" },
+		{ &allow_rocketjump_scripts, "0" },
+		{ &cl_iDrive, "0" },
+		{ &cl_safestrafe, "0" },
+		{ &cl_safestrafe_print, "0" },
+		{ &cl_hud, "0" },
+		{ &cl_rollalpha, "20" },
+		{ &scr_allowsnap, "1" },
+		{ &cl_c2spps, "0" },
+
+		// Lightning and projectiles
+		{ &r_shiftbeam, "0" },
+		{ &cl_fakeshaft, "0" },
+		{ &r_shaftalpha, "1" },
+		{ &gl_shaftlight, "1" },
+		{ &amf_lightning, "0" },
+		{ &amf_lightning_sparks, "0" },
+		{ &r_rocketlightcolor, "0" },
+		{ &r_explosionlightcolor, "0" },
+		{ &amf_nailtrail, "0" },
+		{ &amf_hiderockets, "0" },
+		{ &amf_hidenails, "0" },
+
+		// World and model rendering
+		{ &r_fastsky, "0" },
+		{ &r_fastturb, "0" },
+		{ &r_drawflat, "0" },
+		{ &gl_textureless, "0" },
+		{ &gl_simpleitems, "0" },
+		{ &r_drawvweps, "0" },
+		{ &gl_outline, "0" },
+		{ &gl_powerupshells, "0" }
+	};
+	static char *previous[ARRAY_LEN(locked)];
+	size_t i;
+
+	rulesetDef.ruleset = enable ? rs_conservative : rs_default;
+	rulesetDef.maxfps = enable ? 77 : 72;
+	rulesetDef.restrictTriggers = enable;
+	rulesetDef.restrictPacket = enable;
+	rulesetDef.restrictParticles = enable;
+	rulesetDef.restrictLogging = enable;
+	rulesetDef.restrictRollAngle = enable;
+	rulesetDef.restrictIPC = enable;
+	rulesetDef.restrictExec = enable;
+	rulesetDef.restrictIf = enable;
+	rulesetDef.restrictSet = enable;
+	rulesetDef.restrictSetCalc = enable;
+	rulesetDef.restrictSetEval = enable;
+	rulesetDef.restrictSetEx = enable;
+	rulesetDef.restrictPlay = enable;
+
+	for (i = 0; i < ARRAY_LEN(locked); ++i) {
+		cvar_t *var = locked[i].var;
+
+		if (enable) {
+			// Some enhanced particle cvars are registered only when their assets exist.
+			if (Cvar_Find(var->name) != var || (var == &cl_c2spps && !cl_independentPhysics.value)) {
+				continue;
+			}
+
+			previous[i] = Q_strdup(var->string);
+			Cvar_RulesetSet(var, locked[i].value, 2);
+			Cvar_Set(var, locked[i].value);
+			Cvar_SetFlags(var, Cvar_GetFlags(var) | CVAR_ROM);
+		}
+		else if (previous[i]) {
+			Cvar_SetFlags(var, Cvar_GetFlags(var) & ~CVAR_ROM);
+			Cvar_Set(var, previous[i]);
+			Q_free(previous[i]);
+		}
+	}
+}
+
 static void Rulesets_Default(void)
 {
 	rulesetDef.ruleset = rs_default;
+}
+
+// Conservative must verify the palette and other assets loaded before Rulesets_Init.
+void Rulesets_SelectInitial(void)
+{
+	int i = COM_CheckParm(cmdline_param_client_ruleset);
+	const char *name = i && i + 1 < COM_Argc() ? COM_Argv(i + 1) : Cvar_String("ruleset");
+
+	if (!strcasecmp(name, "conservative")) {
+		rulesetDef.ruleset = rs_conservative;
+		rulesetDef.restrictIf = true;
+	}
 }
 
 void Rulesets_Init(void)
@@ -615,6 +750,11 @@ void Rulesets_Init(void)
 
 	Cvar_SetCurrentGroup(CVAR_GROUP_USERINFO);
 	Cvar_Register(&ruleset);
+
+	if (Rulesets_IsConservative()) {
+		Cvar_Set(&ruleset, "conservative");
+		return;
+	}
 
 	if ((temp = COM_CheckParm(cmdline_param_client_ruleset)) && temp + 1 < COM_Argc()) {
 		if (!strcasecmp(COM_Argv(temp + 1), "smackdown")) {
@@ -636,7 +776,7 @@ void Rulesets_Init(void)
 			Cvar_Set(&ruleset, "default");
 			return;
 		} else {
-			Rulesets_Default();
+			Cvar_Set(&ruleset, "default");
 			return;
 		}
 	}
@@ -804,9 +944,23 @@ void Rulesets_OnChange_cl_fakeshaft(cvar_t *var, char *value, qbool *cancel)
 	}
 }
 
+static void Rulesets_ReloadAssets(void)
+{
+	// A disconnected client can still reference models from the last map.
+	cl.worldmodel = NULL;
+	memset(cl.model_precache, 0, sizeof(cl.model_precache));
+	memset(cl.vw_model_precache, 0, sizeof(cl.vw_model_precache));
+	memset(cl_custommodels, 0, sizeof(cl_custommodels));
+	Mod_ClearAll();
+	FMod_ClearChecks();
+	S_FlushSoundCache();
+	VID_ReloadRulesetAssets();
+}
+
 static void Rulesets_OnChange_ruleset(cvar_t *var, char *value, qbool *cancel)
 {
 	extern void Cmd_ReInitAllMacro(void);
+	qbool was_conservative = Rulesets_IsConservative();
 
 	if (cls.state != ca_disconnected) {
 		Com_Printf("%s can be changed only when disconnected\n", var->name);
@@ -819,14 +973,30 @@ static void Rulesets_OnChange_ruleset(cvar_t *var, char *value, qbool *cancel)
 			strncasecmp(value, "mtfl", sizeof("mtfl")) &&
 			strncasecmp(value, "qcon", sizeof("qcon")) &&
 			strncasecmp(value, "smackdrive", sizeof("smackdrive")) &&
+			strncasecmp(value, "conservative", sizeof("conservative")) &&
 			strncasecmp(value, "default", sizeof("default"))) {
 		Com_Printf_State(PRINT_INFO, "Unknown ruleset \"%s\"\n", value);
 		*cancel = true;
 		return;
 	}
 
+	if (host_initialized && !strcasecmp(value, "conservative")) {
+		if (was_conservative) {
+			return;
+		}
+		if (!Draw_CheckConservativeAssets()) {
+			*cancel = true;
+			return;
+		}
+	}
+
 	// All checks passed  so we can remove old ruleset and set a new one
 	switch (rulesetDef.ruleset) {
+		case rs_conservative:
+			if (host_initialized) {
+				Rulesets_Conservative(false);
+			}
+			break;
 		case rs_mtfl:
 			Rulesets_MTFL(false);
 			break;
@@ -865,6 +1035,9 @@ static void Rulesets_OnChange_ruleset(cvar_t *var, char *value, qbool *cancel)
 	} else if (!strncasecmp(value, "smackdrive", sizeof("smackdrive"))) {
 		Rulesets_Smackdrive(true);
 		Com_Printf_State(PRINT_OK, "Ruleset Smackdrive initialized\n");
+	} else if (!strncasecmp(value, "conservative", sizeof("conservative"))) {
+		Rulesets_Conservative(true);
+		Com_Printf_State(PRINT_OK, "Ruleset conservative initialized\n");
 	} else if (!strncasecmp(value, "default", sizeof("default"))) {
 		Rulesets_Default();
 		Com_Printf_State(PRINT_OK, "Ruleset default initialized\n");
@@ -873,6 +1046,10 @@ static void Rulesets_OnChange_ruleset(cvar_t *var, char *value, qbool *cancel)
 		// this will never happen
 		*cancel = true;
 		return;
+	}
+
+	if (host_initialized && was_conservative != Rulesets_IsConservative()) {
+		Rulesets_ReloadAssets();
 	}
 
 	Cmd_ReInitAllMacro();
@@ -894,6 +1071,7 @@ qbool Ruleset_BlockHudPicChange(void)
 {
 	switch (rulesetDef.ruleset) {
 	case rs_qcon:
+	case rs_conservative:
 	case rs_smackdown:
 	case rs_smackdrive:
 	case rs_thunderdome:
@@ -946,7 +1124,7 @@ qbool Rulesets_FullbrightModel(struct model_s* model)
 	qbool protected_model = (model->modhint == MOD_EYES || model->modhint == MOD_BACKPACK) && rulesetDef.ruleset != rs_default;
 	qbool fb_requested = gl_fb_models.integer == 1 && model->modhint != MOD_GIB && model->modhint != MOD_VMODEL && !Ruleset_IsLocalSinglePlayerGame();
 
-	return !protected_model && fb_requested;
+	return !Rulesets_IsConservative() && !protected_model && fb_requested;
 }
 
 const char* Ruleset_BlockPlayerCountMacros(void)
