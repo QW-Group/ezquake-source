@@ -2656,13 +2656,15 @@ void CL_LinkEntities (void)
 			CL_PredictMove(false);
 		}
 
+		// Ahead of the engine's link, which leaves out what a deltalisten callback
+		// of this frame said the module draws.
+		CSQC_Client_Frame();
+
 		// With an active CSQC scene the module builds the entity list
 		// (#300 clearscene, #301 addentities).
 		if (!CSQC_Client_SceneActive()) {
 			CL_EmitEntities();
 		}
-
-		CSQC_Client_Frame();
 	}
 }
 
