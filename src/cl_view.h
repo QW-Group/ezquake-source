@@ -34,6 +34,7 @@ float V_CalcRoll (vec3_t angles, vec3_t velocity);
 
 float V_ViewWeaponBob(void);
 void V_CalcViewWeaponOrigin(float bob, vec3_t origin);
+qbool V_CalcRefdefAt(vec3_t origin, vec3_t velocity, qbool onground);
 
 void V_StartPitchDrift (void);
 void V_StopPitchDrift (void);

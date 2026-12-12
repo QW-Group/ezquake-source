@@ -1196,6 +1196,8 @@ typedef struct {
 } cl_crouch_t;
 
 void CL_StepCrouch(cl_crouch_t *state, vec3_t origin, qbool onground, qbool teleported);
+// The engine's stair smoothing as it was before this frame's step.
+void CL_CrouchAtFrameStart(cl_crouch_t *state);
 
 // cl_cam.c
 void vectoangles(vec3_t vec, vec3_t ang);

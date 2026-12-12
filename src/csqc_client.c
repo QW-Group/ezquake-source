@@ -8197,6 +8197,47 @@ restore:
 	movevars = saved_movevars;
 }
 
+// #640 V_CalcRefdef: clearscene's view reset, then VF_ORIGIN and VF_ANGLES set to the engine's
+// first-person view for the entity's origin, velocity and FL_ONGROUND.
+void CSQC_Client_CalcRefdef(int entnum)
+{
+	pr1vm_t *vm = &s_csqc.vm;
+	float *base;
+	vec3_t origin, velocity;
+	qbool onground;
+
+	if (!CSQC_Client_InUpdateView()) {
+		return;
+	}
+	if (entnum <= 0 || entnum >= CSQC_MAX_EDICTS) {
+		return;
+	}
+
+	base = (float *)((byte *)vm->game_edicts + (size_t)entnum * vm->edict_size);
+	if (s_csqc.f_origin >= 0) {
+		VectorCopy(base + s_csqc.f_origin, origin);
+	}
+	else {
+		VectorClear(origin);
+	}
+	if (s_csqc.f_velocity >= 0) {
+		VectorCopy(base + s_csqc.f_velocity, velocity);
+	}
+	else {
+		VectorClear(velocity);
+	}
+	onground = s_csqc.f_flags >= 0 && ((Q_ftoi(base[s_csqc.f_flags])) & CSQC_FL_ONGROUND) != 0;
+
+	CSQC_Client_ResetViewProps();
+	if (!V_CalcRefdefAt(origin, velocity, onground)) {
+		return;
+	}
+	VectorCopy(r_refdef.vieworg, s_vp_origin);
+	VectorCopy(r_refdef.viewangles, s_vp_angles);
+	s_vp_origin_set = s_vp_angles_set = true;
+	s_vp_on = true;
+}
+
 static csqc_buf_t *CSQC_Client_BufAt(int handle)
 {
 	if (handle < 1 || handle > s_numbufs || !s_bufs[handle - 1].inuse) {

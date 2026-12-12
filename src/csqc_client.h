@@ -150,6 +150,7 @@ qbool CSQC_Client_SetViewProperty(int prop, int argc, const float *args);
 void CSQC_Client_ApplyViewProps(void);
 void CSQC_Client_SnapshotEngineView(void); // engine camera, restored by clearscene
 void CSQC_Client_ResetViewProps(void); // #300 clearscene: reset view properties
+void CSQC_Client_CalcRefdef(int entnum); // #640 V_CalcRefdef: engine first-person view for the entity
 // Gates the engine sbar/HUD (#303 VF_DRAWENGINESBAR) and crosshair
 // (VF_DRAWCROSSHAIR) behind the CSQC takeover; clearscene defaults both to false.
 qbool CSQC_Client_DrawEngineSbar(void);

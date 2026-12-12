@@ -2140,6 +2140,22 @@ static void CSQC_Runstandardplayerphysics(void)
 }
 
 /*
+ void(entity e, float flags) V_CalcRefdef = #640
+ clearscene's view reset, then VF_ORIGIN and VF_ANGLES set to the engine's first-person
+ view for e.origin, e.velocity and e.flags & FL_ONGROUND. flags is ignored.
+*/
+static void CSQC_V_CalcRefdef(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	int entnum;
+	if (!vm) {
+		return;
+	}
+	entnum = CSQC_Ent_Of(vm, OFS_PARM0);
+	CSQC_Client_CalcRefdef(entnum);
+}
+
+/*
  entity(float entnum) edict_num = #459
  Returns the entity value (raw int bits N*edict_size, not a float). Outside the
  arena range -> 0 (world).
@@ -7665,6 +7681,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 346, (builtin_t)CSQC_Setsensitivityscaler); // #346 void(float sens) setsensitivityscaler (EXT_CSQC)
 	PR1VM_RegisterBuiltin(vm, 345, (builtin_t)CSQC_Getinputstate); // #345 float(float framenum) getinputstate (EXT_CSQC)
 	PR1VM_RegisterBuiltin(vm, 347, (builtin_t)CSQC_Runstandardplayerphysics); // #347 void() runstandardplayerphysics (EXT_CSQC)
+	PR1VM_RegisterBuiltin(vm, 640, (builtin_t)CSQC_V_CalcRefdef); // #640 void(entity e, float flags) V_CalcRefdef
 	PR1VM_RegisterBuiltin(vm, 459, (builtin_t)CSQC_Edict_Num); // #459 entity(float entnum) edict_num
 	PR1VM_RegisterBuiltin(vm, 460, (builtin_t)CSQC_Buf_Create); // #460 float() buf_create
 	PR1VM_RegisterBuiltin(vm, 461, (builtin_t)CSQC_Buf_Del); // #461 void(float bufhandle) buf_del
@@ -7973,7 +7990,6 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 621, (builtin_t)CSQC_Light_Nop_Ret0); // #621 float(float fld, float hostnr) gethostcachenumber
 	PR1VM_RegisterBuiltin(vm, 622, (builtin_t)CSQC_Light_Nop_Ret0); // #622 float(string key) gethostcacheindexforkey
 	PR1VM_RegisterBuiltin(vm, 638, (builtin_t)CSQC_Cl_Rotatemoves); // #638 void(vector anglechange, optional float seat) CL_RotateMoves (FTE)
-	PR1VM_RegisterBuiltin(vm, 640, (builtin_t)CSQC_Light_Nop_Ret0); // #640 float() V_CalcRefdef
 	PR1VM_RegisterBuiltin(vm, 653, (builtin_t)CSQC_Light_Nop_Ret0); // #653 float() fexists
 	PR1VM_RegisterBuiltin(vm, 740, (builtin_t)CSQC_Light_Nop_Ret0); // #740 float() controller_query
 	// STRING stubs - type-correct no-op.

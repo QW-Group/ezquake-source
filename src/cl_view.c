@@ -847,6 +847,16 @@ void V_CalcViewWeaponOrigin(float bob, vec3_t origin)
 	}
 }
 
+static void V_PlaceViewWeapon(centity_t *cent, float bob)
+{
+	//angles
+	cent->current.angles[YAW] = r_refdef.viewangles[YAW];
+	cent->current.angles[PITCH] = -r_refdef.viewangles[PITCH];
+	cent->current.angles[ROLL] = r_refdef.viewangles[ROLL];
+	//origin
+	V_CalcViewWeaponOrigin(bob, cent->current.origin);
+}
+
 static void V_AddViewWeapon(float bob)
 {
 	centity_t *cent;
@@ -870,12 +880,7 @@ static void V_AddViewWeapon(float bob)
 		return;
 	}
 
-	//angles
-	cent->current.angles[YAW] = r_refdef.viewangles[YAW];
-	cent->current.angles[PITCH] = -r_refdef.viewangles[PITCH];
-	cent->current.angles[ROLL] = r_refdef.viewangles[ROLL];
-	//origin
-	V_CalcViewWeaponOrigin(bob, cent->current.origin);
+	V_PlaceViewWeapon(cent, bob);
 
 	if (cent->current.modelindex != gunmodel) {
 		cent->frametime = -1;
@@ -982,15 +987,30 @@ static float V_CalcPlayerView(v_viewstate_t *state, vec3_t origin, vec3_t veloci
 	return bob + height_adjustment;
 }
 
-static void V_CalcRefdef(void)
+// v_engineview and v_dmg_time as they were before the engine's pass of frame v_engineview_frame
+static v_viewstate_t v_engineview_start;
+static float v_dmg_time_start;
+static int v_engineview_frame;
+static qbool v_engineview_recorded;
+
+static qbool V_ViewIsDead(void)
 {
-	qbool dead = (view_message.flags & PF_DEAD)
+	return (view_message.flags & PF_DEAD)
 		|| ((cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
 			&& view_message.pm_type == PM_LOCK && cl.stats[STAT_HEALTH] <= 0);
+}
+
+static void V_CalcRefdef(void)
+{
+	qbool dead = V_ViewIsDead();
 
 	V_DriftPitch();
 
 	v_engineview.rollangle = cl.rollangle;
+	v_engineview_start = v_engineview;
+	v_dmg_time_start = v_dmg_time;
+	v_engineview_frame = cls.framecount;
+	v_engineview_recorded = true;
 	v_weaponbob = V_CalcPlayerView(&v_engineview, cl.simorg, cl.simvel, cl.onground, cl.crouch, v_dmg_time, dead);
 	cl.rollangle = v_engineview.rollangle;
 	if (v_dmg_time > 0) {
@@ -1006,6 +1026,57 @@ static void V_CalcRefdef(void)
 	CSQC_Client_ApplyViewProps();
 
 	V_AddViewWeapon(v_weaponbob);
+}
+
+typedef struct {
+	cl_crouch_t crouch;
+	v_viewstate_t view;
+} v_refdefstate_t;
+
+// The engine's first-person view of this frame for a player at origin, written to r_refdef,
+// with stair, bob and roll smoothing of its own that advances once per frame. Returns false,
+// changing nothing, in intermission and with the external cameras.
+qbool V_CalcRefdefAt(vec3_t origin, vec3_t velocity, qbool onground)
+{
+	static v_refdefstate_t start, after;
+	static int frame;
+	static qbool called;
+	qbool recorded;
+	centity_t *cent;
+
+	if (cl.intermission || cameratype != C_NORMAL) {
+		return false;
+	}
+
+	recorded = v_engineview_recorded && v_engineview_frame == cls.framecount;
+	if (!called || frame != cls.framecount) {
+		if (called && frame == cls.framecount - 1) {
+			start = after;
+		}
+		else {
+			// Take over the engine's smoothing, so the view does not jump when the calls start.
+			CL_CrouchAtFrameStart(&start.crouch);
+			if (recorded) {
+				start.view = v_engineview_start;
+			}
+			else {
+				start.view = v_engineview;
+				start.view.rollangle = cl.rollangle;
+			}
+		}
+		frame = cls.framecount;
+		called = true;
+	}
+
+	after = start;
+	CL_StepCrouch(&after.crouch, origin, onground, false);
+	v_weaponbob = V_CalcPlayerView(&after.view, origin, velocity, onground, after.crouch.crouch, recorded ? v_dmg_time_start : v_dmg_time, V_ViewIsDead());
+
+	cent = CL_WeaponModelForView();
+	if (cent->current.modelindex) {
+		V_PlaceViewWeapon(cent, v_weaponbob);
+	}
+	return true;
 }
 
 void DropPunchAngle (void) {

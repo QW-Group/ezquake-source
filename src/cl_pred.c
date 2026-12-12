@@ -154,15 +154,33 @@ void CL_StepCrouch(cl_crouch_t *state, vec3_t origin, qbool onground, qbool tele
 	}
 }
 
+static cl_crouch_t crouch_state = { { 0, 0, 0 }, 0, 0, 100, 0 };
+// crouch_state as it was before the step of frame crouch_start_frame
+static cl_crouch_t crouch_start;
+static int crouch_start_frame;
+static qbool crouch_start_valid;
+
 //Smooth out stair step ups.
 //Called before CL_EmitEntities so that the player's lightning model origin is updated properly
 void CL_CalcCrouch (void)
 {
-	static cl_crouch_t state = {{0, 0, 0}, 0, 0, 100, 0};
+	crouch_state.crouch = cl.crouch;
+	crouch_start = crouch_state;
+	crouch_start_frame = cls.framecount;
+	crouch_start_valid = true;
+	CL_StepCrouch(&crouch_state, cl.simorg, cl.onground, nolerp[0]);
+	cl.crouch = crouch_state.crouch;
+}
 
-	state.crouch = cl.crouch;
-	CL_StepCrouch(&state, cl.simorg, cl.onground, nolerp[0]);
-	cl.crouch = state.crouch;
+void CL_CrouchAtFrameStart(cl_crouch_t *state)
+{
+	if (crouch_start_valid && crouch_start_frame == cls.framecount) {
+		*state = crouch_start;
+	}
+	else {
+		*state = crouch_state;
+		state->crouch = cl.crouch;
+	}
 }
 
 void CL_DisableLerpMove(void)
