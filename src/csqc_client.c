@@ -8032,7 +8032,8 @@ cl_pred.c):
   getinputstate(seq) before #347); fallback - the last recorded usercmd (if input_*
   are not declared);
 - the solid set is rebuilt inside the call (CL_SetSolidEntities + Players + the
-  module's SOLID_BSP brush entities at their .origin, unrotated); entity fields
+  module's SOLID_BSP brush entities at their .origin, unrotated; a deltalisten
+  packet entity is in it once, as its packet entry); entity fields
   .mins/.maxs/.gravity/.pmove_flags/.flags; writes .origin/.velocity/.angles,
   .flags (FL_ONGROUND), .pmove_flags (PMF_JUMP_HELD);
 - chunks <=50 ms (as cl_pred.c).
@@ -8091,6 +8092,7 @@ static void CSQC_Client_ClearPmoveScalars(void)
 
 // Appends the module's SOLID_BSP entities with an inline model at their .origin, angles
 // ignored. They come after the engine's solids, so a full set leaves out the highest slots.
+// A deltalisten packet entity is left out; its packet entry is already in the set.
 static void CSQC_Client_AddSolidBrushes(pr1vm_t *vm, int skipslot)
 {
 	int ofs_solid = s_fieldcache[CSQC_FLD_SOLID];
@@ -8104,8 +8106,12 @@ static void CSQC_Client_AddSolidBrushes(pr1vm_t *vm, int skipslot)
 	for (slot = 1; slot < s_slothigh; slot++) {
 		float *base;
 		cmodel_t *cm;
+		int num = s_slotnum[slot];
 
 		if (!s_used[slot] || slot == skipslot) {
+			continue;
+		}
+		if (num > 0 && num < CSQC_MAX_NUM && s_delta_slot[num] == slot) {
 			continue;
 		}
 		base = (float *)((byte *)vm->game_edicts + (size_t)slot * vm->edict_size);
@@ -8239,8 +8245,9 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	}
 
 	// Solid set: world + packet entities + predicted player boxes + the module's SOLID_BSP
-	// entities, minus the simulated entity itself (by .entnum, and by slot among the
-	// module's). A pure CSQC entity has no .entnum, so it collides with the local player too.
+	// entities other than deltalisten ones, minus the simulated entity itself (by .entnum,
+	// and by slot among the module's). A pure CSQC entity has no .entnum, so it collides
+	// with the local player too.
 	CL_SetSolidEntities();
 	if (skipnum > 0) {
 		int n = 1;
