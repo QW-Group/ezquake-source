@@ -2125,8 +2125,8 @@ static void CSQC_Getinputstate(void)
 /*
  void(entity ent) runstandardplayerphysics = #347
  PM_PlayerMove over the input_* globals (the module calls getinputstate(seq)
- first), against world+ent+players, reading .mins/.maxs/.gravity/.pmove_flags/.flags
- and writing .flags/.pmove_flags.
+ first), against world+ent+players+the module's SOLID_BSP brush entities, reading
+ .mins/.maxs/.gravity/.pmove_flags/.flags and writing .flags/.pmove_flags.
 */
 static void CSQC_Runstandardplayerphysics(void)
 {
@@ -5877,29 +5877,6 @@ static hull_t *CSQC_Choose_Hull(cmodel_t *cm, vec3_t mins, vec3_t maxs, vec3_t o
 	return hull;
 }
 
-// Clip model of an inline ("*N") model in the sign-split index space, else NULL.
-static cmodel_t *CSQC_Clipmodel_For_Index(int idx)
-{
-	const char *name;
-	int num;
-
-	if (!cl.clipmodels[1] || idx == 1) {
-		return NULL;
-	}
-	if (idx > 1 && idx < MAX_MODELS) {
-		return cl.clipmodels[idx];
-	}
-	name = CSQC_Client_ModelNameForIndex(idx);
-	if (!name || name[0] != '*') {
-		return NULL;
-	}
-	num = atoi(name + 1);
-	if (num < 1 || num >= CM_NumInlineModels()) {
-		return NULL;
-	}
-	return CM_InlineModel((char *)name);
-}
-
 // Box trace against a BSP clip model placed at origin. mins/maxs NULL = point.
 static trace_t CSQC_Hull_Trace(cmodel_t *cm, vec3_t origin, vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end)
 {
@@ -6153,7 +6130,7 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 		}
 
 		// Brush entities clip against their submodel's hull (angles ignored).
-		if (solf == CSQC_SOLID_BSP && ofs_mi >= 0 && (cm = CSQC_Clipmodel_For_Index(CSQC_Client_ModelIndexFromFloat(base[ofs_mi]))) != NULL) {
+		if (solf == CSQC_SOLID_BSP && ofs_mi >= 0 && (cm = CSQC_Client_ClipModelForIndex(CSQC_Client_ModelIndexFromFloat(base[ofs_mi]))) != NULL) {
 			trace_t bt = CSQC_Hull_Trace(cm, org, start, boxmin, boxmax, end);
 
 			if (bt.fraction >= tr->fraction && !bt.startsolid) {

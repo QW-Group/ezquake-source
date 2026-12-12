@@ -366,6 +366,9 @@ static csqc_cursormode_t s_cursormode;
 // remove() of an owned slot drops its mapping; a remove() of an engine-owned
 // network slot frees it but keeps the mapping (see CSQC_Client_EntFree).
 static qbool s_used[CSQC_MAX_EDICTS];
+// One past the highest slot handed out since the arena was made, so a pass over the
+// used slots does not walk the never-used end of the pool.
+static int s_slothigh;
 static qbool s_own[CSQC_MAX_EDICTS];
 static int s_numslot[CSQC_MAX_NUM];
 // Reverse map slot->number. Invariant: s_numslot[N] must not outlive the slot's
@@ -2434,6 +2437,29 @@ struct model_s *CSQC_Client_ModelForIndex(int idx)
 	return NULL;
 }
 
+// Clip model of an inline ("*N") model in the sign-split index space, else NULL.
+cmodel_t *CSQC_Client_ClipModelForIndex(int idx)
+{
+	const char *name;
+	int num;
+
+	if (!cl.clipmodels[1] || idx == 1) {
+		return NULL;
+	}
+	if (idx > 1 && idx < MAX_MODELS) {
+		return cl.clipmodels[idx];
+	}
+	name = CSQC_Client_ModelNameForIndex(idx);
+	if (!name || name[0] != '*') {
+		return NULL;
+	}
+	num = atoi(name + 1);
+	if (num < 1 || num >= CM_NumInlineModels()) {
+		return NULL;
+	}
+	return CM_InlineModel((char *)name);
+}
+
 /* #334 modelnameforindex: reverse lookup across both index spaces. */
 const char *CSQC_Client_ModelNameForIndex(int idx)
 {
@@ -2983,6 +3009,7 @@ static void CSQC_Client_AllocArena(pr1vm_t *vm)
 	}
 
 	memset(s_used, 0, sizeof(s_used));
+	s_slothigh = 0;
 	memset(s_own, 0, sizeof(s_own));
 	memset(s_numslot, 0, sizeof(s_numslot));
 	memset(s_slotnum, 0, sizeof(s_slotnum));
@@ -3431,6 +3458,7 @@ static int CSQC_Client_AllocSlot(pr1vm_t *vm)
 				CSQC_Client_ClearSlotBridges(i);
 			}
 			s_used[i] = true;
+			s_slothigh = max(s_slothigh, i + 1);
 			s_own[i] = false;
 			s_allocseq[i]++;
 			CSQC_Client_DropTrail(i);
@@ -8003,8 +8031,9 @@ cl_pred.c):
 - the movement command comes from the input_* globals (the module calls
   getinputstate(seq) before #347); fallback - the last recorded usercmd (if input_*
   are not declared);
-- the solid set is rebuilt inside the call (CL_SetSolidEntities + Players); entity
-  fields .mins/.maxs/.gravity/.pmove_flags/.flags; writes .origin/.velocity/.angles,
+- the solid set is rebuilt inside the call (CL_SetSolidEntities + Players + the
+  module's SOLID_BSP brush entities at their .origin, unrotated); entity fields
+  .mins/.maxs/.gravity/.pmove_flags/.flags; writes .origin/.velocity/.angles,
   .flags (FL_ONGROUND), .pmove_flags (PMF_JUMP_HELD);
 - chunks <=50 ms (as cl_pred.c).
 
@@ -8023,6 +8052,7 @@ The entity box maps onto the global player_mins/maxs (other players' box is the 
 #define CSQC_MV_NOCLIP	8
 #define CSQC_PMF_JUMP_HELD	1
 #define CSQC_FL_ONGROUND	512
+#define CSQC_SOLID_BSP	4
 #define CSQC_PHYSICS_MAX_MSECS	1000	// defensive cap for #347 (module input_timelength)
 
 static playermove_t s_physics_saved_pmove; // too large for the stack
@@ -8057,6 +8087,39 @@ static void CSQC_Client_ClearPmoveScalars(void)
 	memset(&pmove, 0, offsetof(playermove_t, physents));
 	memset((byte *)&pmove + CSQC_PMOVE_PHYSENTS_END, 0, offsetof(playermove_t, touchindex) - CSQC_PMOVE_PHYSENTS_END);
 	memset((byte *)&pmove + CSQC_PMOVE_TOUCHINDEX_END, 0, sizeof(playermove_t) - CSQC_PMOVE_TOUCHINDEX_END);
+}
+
+// Appends the module's SOLID_BSP entities with an inline model at their .origin, angles
+// ignored. They come after the engine's solids, so a full set leaves out the highest slots.
+static void CSQC_Client_AddSolidBrushes(pr1vm_t *vm, int skipslot)
+{
+	int ofs_solid = s_fieldcache[CSQC_FLD_SOLID];
+	int ofs_mi = s_fieldcache[CSQC_FLD_MODELINDEX];
+	int ofs_org = s_fieldcache[CSQC_FLD_ORIGIN];
+	int slot;
+
+	if (ofs_solid < 0 || ofs_mi < 0 || ofs_org < 0) {
+		return;
+	}
+	for (slot = 1; slot < s_slothigh; slot++) {
+		float *base;
+		cmodel_t *cm;
+
+		if (!s_used[slot] || slot == skipslot) {
+			continue;
+		}
+		base = (float *)((byte *)vm->game_edicts + (size_t)slot * vm->edict_size);
+		if (Q_ftoi(base[ofs_solid]) != CSQC_SOLID_BSP) {
+			continue;
+		}
+		cm = CSQC_Client_ClipModelForIndex(CSQC_Client_ModelIndexFromFloat(base[ofs_mi]));
+		if (!cm) {
+			continue;
+		}
+		if (!CL_AddSolidBrush(cm, base + ofs_org)) {
+			break;
+		}
+	}
 }
 
 void CSQC_Client_RunPlayerPhysics(int entnum)
@@ -8175,9 +8238,9 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 		movevars.entgravity = base[s_csqc.f_gravity];
 	}
 
-	// Solid set: world + packet entities + predicted player boxes, minus the
-	// simulated entity itself (by .entnum). A pure CSQC entity skips nothing, so it
-	// collides with the local player too.
+	// Solid set: world + packet entities + predicted player boxes + the module's SOLID_BSP
+	// entities, minus the simulated entity itself (by .entnum, and by slot among the
+	// module's). A pure CSQC entity has no .entnum, so it collides with the local player too.
 	CL_SetSolidEntities();
 	if (skipnum > 0) {
 		int n = 1;
@@ -8189,6 +8252,7 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 		pmove.numphysent = n;
 	}
 	CL_SetSolidPlayers((skipnum >= 1 && skipnum <= MAX_CLIENTS) ? skipnum - 1 : -1);
+	CSQC_Client_AddSolidBrushes(vm, entnum);
 
 	while (msecs > 0) {
 		int step = (msecs > 50) ? 50 : msecs;

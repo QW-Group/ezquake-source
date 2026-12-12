@@ -3252,6 +3252,23 @@ void CL_SetSolidPlayers(int playernum)
 	CL_SetSolidPlayersEx(playernum, true);
 }
 
+// Appends a brush solid that is not a packet entity (CSQC #347). The entry is zeroed
+// first: physents past numphysent still hold what an earlier set left there.
+qbool CL_AddSolidBrush(cmodel_t *model, vec3_t origin)
+{
+	physent_t *pent;
+
+	if (pmove.numphysent == MAX_PHYSENTS) {
+		CL_PhysentOverflow();
+		return false;
+	}
+	pent = &pmove.physents[pmove.numphysent++];
+	memset(pent, 0, sizeof(*pent));
+	pent->model = model;
+	VectorCopy(origin, pent->origin);
+	return true;
+}
+
 static qbool CL_EmitEntitiesReady(void)
 {
 	if (cls.state != ca_active)

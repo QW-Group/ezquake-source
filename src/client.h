@@ -1149,6 +1149,7 @@ void CL_NewDlightEx (int key, vec3_t origin, float radius, float time, customlig
 void CL_DecayLights (void);
 
 void CL_SetSolidPlayers (int playernum);
+qbool CL_AddSolidBrush(cmodel_t *model, vec3_t origin); // false when the set is full
 void CL_SetUpPlayerPrediction(qbool dopred);
 void CL_EmitEntities (void);
 void CL_EmitEntitiesKeepScene(void); // CSQC #301: link engine entities without clearing the scene

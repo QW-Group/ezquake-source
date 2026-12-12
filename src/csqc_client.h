@@ -170,6 +170,7 @@ int CSQC_Client_ModelIndexKnown(const char *name); // 0 if not found
 int CSQC_Client_ModelIndex(const char *name);  // 0 if empty name / registry exhausted (a missing file still yields a stable csqc slot)
 int CSQC_Client_ModelIndexFromFloat(float f);
 struct model_s *CSQC_Client_ModelForIndex(int idx); // NULL if absent
+cmodel_t *CSQC_Client_ClipModelForIndex(int idx); // clip model of an inline ("*N") model, else NULL
 const char *CSQC_Client_ModelNameForIndex(int idx); // #334: reverse lookup (NULL if absent)
 void CSQC_Client_ModelReset(void);
 // Reload CSQC model(s) whose name matches a downloaded file (downloadname =
