@@ -249,7 +249,8 @@ void CL_RocketLight(vec3_t origin, int lightkey, centity_t *cent, int coronakey,
 // A scripted trail replaces the classic and QMB trails; lights stay. It ends
 // at ent's origin rather than cent->lerp_origin, which NetQuake demos set
 // only after the call.
-void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, entity_state_t *state)
+// With lights false the model's dlights and coronas are left out.
+void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, entity_state_t *state, qbool lights)
 {
 	extern cvar_t gl_no24bit;
 	model_t* model = cl.model_precache[state->modelindex];
@@ -267,7 +268,9 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 				R_UserMissileTrail(cent, false);
 			}
 
-			CL_RocketLight(ent->origin, state->number, cent, 0, NULL, cst_lt);
+			if (lights) {
+				CL_RocketLight(ent->origin, state->number, cent, 0, NULL, cst_lt);
+			}
 		}
 		else if (model->flags & EF_GRENADE) {
 			if (!scripted) {
@@ -311,9 +314,11 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 		else if (model->flags & EF_TRACER) {
 			// VULT TRACER GLOW
 			rocketlightsize = 35 * (1 + bound(0, r_rocketlight.value, 1));
-			CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.01, lt_green, true);
-			if (!ISPAUSED && amf_coronas.integer) {
-				R_CoronasEntityNew(C_WIZLIGHT, cent);
+			if (lights) {
+				CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.01, lt_green, true);
+				if (!ISPAUSED && amf_coronas.integer) {
+					R_CoronasEntityNew(C_WIZLIGHT, cent);
+				}
 			}
 
 			if (!scripted) {
@@ -323,9 +328,11 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 		else if (model->flags & EF_TRACER2) {
 			// VULT TRACER GLOW
 			rocketlightsize = 35 * (1 + bound(0, r_rocketlight.value, 1));
-			CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.01, lt_default, true);
-			if (!ISPAUSED && amf_coronas.integer) {
-				R_CoronasEntityNew(C_KNIGHTLIGHT, cent);
+			if (lights) {
+				CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.01, lt_default, true);
+				if (!ISPAUSED && amf_coronas.integer) {
+					R_CoronasEntityNew(C_KNIGHTLIGHT, cent);
+				}
 			}
 
 			if (!scripted) {
@@ -335,9 +342,11 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 		else if (model->flags & EF_TRACER3) {
 			// VULT TRACER GLOW
 			rocketlightsize = 35 * (1 + bound(0, r_rocketlight.value, 1));
-			CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.01, lt_blue, true);
-			if (!ISPAUSED && amf_coronas.integer) {
-				R_CoronasEntityNew(C_VORELIGHT, cent);
+			if (lights) {
+				CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.01, lt_blue, true);
+				if (!ISPAUSED && amf_coronas.integer) {
+					R_CoronasEntityNew(C_VORELIGHT, cent);
+				}
 			}
 
 			if (!scripted) {
@@ -365,9 +374,11 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 		}
 		else if (model->modhint == MOD_LASER && amf_extratrails.integer) {
 			rocketlightsize = 35 * (1 + bound(0, r_rocketlight.value, 1));
-			CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.01, lt_default, true);
-			if (!ISPAUSED && amf_coronas.integer) {
-				R_CoronasEntityNew(C_KNIGHTLIGHT, cent);
+			if (lights) {
+				CL_NewDlight(state->number, ent->origin, rocketlightsize, 0.01, lt_default, true);
+				if (!ISPAUSED && amf_coronas.integer) {
+					R_CoronasEntityNew(C_KNIGHTLIGHT, cent);
+				}
 			}
 			if (!scripted) {
 				if (cent->trails[1].lasttime + 0.01 < particle_time) {
@@ -391,7 +402,7 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 				if (!scripted) {
 					ParticleAlphaTrail(cent, 10, 0.8);
 				}
-				if (!ISPAUSED && amf_coronas.integer) {
+				if (lights && !ISPAUSED && amf_coronas.integer) {
 					if (ent->skinnum > 0) {
 						R_CoronasNew(C_REDLIGHT, liteorg);
 					}
@@ -412,7 +423,7 @@ void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, 
 			VectorMA(liteorg, rand() % 10 - 5, right, liteorg);
 			VectorMA(liteorg, rand() % 10 - 5, forward, liteorg);
 			SparkGen(liteorg, col, (int)(6 * amf_buildingsparks.value), 100, 1);
-			if (amf_coronas.integer) {
+			if (lights && amf_coronas.integer) {
 				R_CoronasNew(C_BLUESPARK, liteorg);
 			}
 		}

@@ -1077,7 +1077,7 @@ void NQD_LinkEntities (void)
 		
 		// add automatic particle trails
 		if ((modelflags & ~EF_ROTATE) || (model->traileffect != P_INVALID && PScript_DynamicActive())) {
-			CL_AddParticleTrail(&ent, cent, &cst_lt, state);
+			CL_AddParticleTrail(&ent, cent, &cst_lt, state, true);
 		}
 
 		VectorCopy(ent.origin, cent->lerp_origin);
