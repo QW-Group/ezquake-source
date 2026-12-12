@@ -3791,10 +3791,11 @@ int CSQC_Client_MapNumber(int number, int slot)
 
 /*
 =================
-#371 deltalisten: engine bridge player_state -> arena edict. The bridge gives
-the module the authoritative (no-lerp) player state: `self`/`.entnum` = pnum+1, fields
+#371 deltalisten: engine bridge player_state -> arena edict. Every frame the bridge
+gives the module the player state of the newest frame (cl.parsecount), which in an
+MVD the engine has interpolated: `self`/`.entnum` = pnum+1, fields
 origin/velocity/angles (+modelindex/skin). The module callback is invoked as
-CSQC_Ent_Update (PARM0 = isnew) once per new acked frame (cl.parsecount).
+CSQC_Ent_Update (PARM0 = isnew). Runs live and in QWD and MVD playback.
 =================
 */
 static int s_delta_func[MAX_MODELS];
@@ -3895,8 +3896,9 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 	if (!s_delta_any) {
 		return;
 	}
-	if (cls.demoplayback || cls.mvdplayback) {
-		return;  // live game only
+	// The engine links no entities from these frames in a NetQuake demo or a seek.
+	if (cls.nqdemoplayback || cls.demoseeking) {
+		return;
 	}
 	memset(s_delta_player_owned, 0, sizeof(s_delta_player_owned));
 	for (pnum = 0; pnum < MAX_CLIENTS; pnum++) {
@@ -3905,7 +3907,9 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 		int slot = s_player_slot[pnum];
 		int func = 0, isnew = 0;
 
-		if (st->messagenum == cl.parsecount && st->modelindex > 0 && st->modelindex < MAX_MODELS) {
+		// In an MVD cl.playernum is the viewer's camera slot, not a recorded player.
+		if (st->messagenum == cl.parsecount && st->modelindex > 0 && st->modelindex < MAX_MODELS &&
+				!(cls.mvdplayback && pnum == cl.playernum)) {
 			func = s_delta_func[st->modelindex];
 		}
 
@@ -3946,8 +3950,8 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 				VectorCopy(st->velocity, base + s_csqc.f_velocity);
 			}
 			if (s_csqc.f_angles >= 0) {
-				// The server sends viewangles only in demos; for the local player use
-				// fresh cl.viewangles (updated from usercmd).
+				// A client is not sent its own angles but has them in cl.viewangles,
+				// in a QWD from the demo.
 				const float *ang = (pnum == cl.playernum) ? cl.viewangles : st->viewangles;
 				VectorCopy(ang, base + s_csqc.f_angles);
 				// .angles carries model-space pitch: -pitch/3 (QW player models).
@@ -3990,10 +3994,11 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 
 /*
 =================
-#371 delta-entity bridge: packet entities of the frame (entity_state_t) with a
-model-registered callback are handed to the module as
-CSQC_Ent_Update (self/.entnum, PARM0 = isnew). Ones missing from the frame go through
-the remove path. RSES_NOLERP/NOROTATE: raw state (no interpolation); NOTRAILS/NOLIGHTS
+#371 delta-entity bridge: packet entities of the frame (entity_state_t, projected
+from the replacement-delta slots on that protocol) with a model-registered callback
+are handed to the module as CSQC_Ent_Update (self/.entnum, PARM0 = isnew). Ones
+missing from the frame go through the remove path. Runs live and in QWD and MVD
+playback. RSES_NOLERP/NOROTATE: raw state (no interpolation); NOTRAILS/NOLIGHTS
 are invalid (ezq CSQC has no trails/dynamic light).
 =================
 */
@@ -4008,7 +4013,8 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 	if (!s_delta_any) {
 		return;
 	}
-	if (cls.demoplayback || cls.mvdplayback) {
+	// The engine links no entities from these frames in a NetQuake demo or a seek.
+	if (cls.nqdemoplayback || cls.demoseeking) {
 		return;
 	}
 	if (!cl.validsequence) {
@@ -4019,10 +4025,23 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 	memset(s_delta_ent_owned, 0, sizeof(s_delta_ent_owned));
 	pack = &cl.frames[cl.validsequence & UPDATE_MASK].packet_entities;
 
-	for (i = 0; i < pack->num_entities; i++) {
-		entity_state_t *es = &pack->entities[i];
+	for (i = 0; i < (CL_RD_Valid() ? CL_RD_SlotLimit() : pack->num_entities); i++) {
+		entity_state_t projected, *es;
 		int slot, func, isnew = 0;
 		float *base;
+
+		if (CL_RD_Valid()) {
+			const rd_client_entity_t *rd = CL_RD_Entity(i, false);
+
+			if (i <= MAX_CLIENTS || !rd) {
+				continue;
+			}
+			CL_RD_ToLegacy(&rd->state, &projected);
+			es = &projected;
+		}
+		else {
+			es = &pack->entities[i];
+		}
 
 		num = es->number;
 		if (num <= 0 || num >= CSQC_MAX_NUM) {
