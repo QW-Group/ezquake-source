@@ -1994,7 +1994,10 @@ static void Cmd_ExpandStringEx (const char *data, char *dest, qbool untrusted)
 				str = bestvar->string;
 				name_length = strlen(bestvar->name);
 #ifndef SERVERONLY
-				if (bestvar->teamplay)
+				// Text from a server, gamecode or a demo keeps its own buffer and
+				// checks; moved, its later $names would no longer be hidden.
+				if (bestvar->teamplay && cbuf_current != &cbuf_svc &&
+				        cbuf_current != &cbuf_server && cbuf_current != &cbuf_demo_extension)
 					cbuf_current = &cbuf_formatted_comms;
 #endif
 			}
