@@ -1188,6 +1188,15 @@ void CL_PredictMove(qbool physframe);
 void CL_PredictUsercmd(player_state_t *from, player_state_t *to, usercmd_t *u);
 void CL_DisableLerpMove(void);
 
+// Stair step smoothing state; crouch is the view height offset it produces.
+typedef struct {
+	vec3_t oldorigin;
+	float oldz, extracrouch, crouchspeed;
+	float crouch;
+} cl_crouch_t;
+
+void CL_StepCrouch(cl_crouch_t *state, vec3_t origin, qbool onground, qbool teleported);
+
 // cl_cam.c
 void vectoangles(vec3_t vec, vec3_t ang);
 #define CAM_NONE	0
