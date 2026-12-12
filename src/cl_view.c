@@ -122,22 +122,29 @@ float V_CalcRoll (vec3_t angles, vec3_t velocity) {
 	
 }
 
-float V_CalcBob (void) {
-	static double bobtime;
-	static float bob;
+// Smoothing state the first-person view carries from one frame to the next.
+typedef struct {
+	double bobtime;
+	float bob;
+	float rollangle;
+} v_viewstate_t;
+
+static v_viewstate_t v_engineview;
+
+static float V_CalcBob (v_viewstate_t *state, vec3_t velocity, qbool onground) {
 	float cycle;
 	
 	if (cl.spectator)
 		return 0;
 
-	if (!cl.onground)
-		return bob;		// just use old value
+	if (!onground)
+		return state->bob;		// just use old value
 
 	if (cl_bobcycle.value <= 0)	
 		return 0;
 
-	bobtime += cls.frametime;
-	cycle = bobtime - (int) (bobtime / cl_bobcycle.value) * cl_bobcycle.value;
+	state->bobtime += cls.frametime;
+	cycle = state->bobtime - (int) (state->bobtime / cl_bobcycle.value) * cl_bobcycle.value;
 	cycle /= cl_bobcycle.value;
 	if (cycle < cl_bobup.value)
 		cycle = M_PI * cycle / cl_bobup.value;
@@ -146,10 +153,10 @@ float V_CalcBob (void) {
 
 	// bob is proportional to simulated velocity in the xy plane
 	// (don't count Z, or jumping messes it up)
-	bob = sqrt(cl.simvel[0] * cl.simvel[0] + cl.simvel[1] * cl.simvel[1]) * cl_bob.value;
-	bob = bob * 0.3 + bob * 0.7 * sin(cycle);
-	bob = bound (-7, bob, 4);
-	return bob;	
+	state->bob = sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]) * cl_bob.value;
+	state->bob = state->bob * 0.3 + state->bob * 0.7 * sin(cycle);
+	state->bob = bound (-7, state->bob, 4);
+	return state->bob;
 }
 
 //=============================================================================
@@ -722,26 +729,25 @@ void V_AddIdle (void) {
 }
 
 //Roll is induced by movement and damage
-void V_CalcViewRoll (void) {
+static void V_CalcViewRoll (v_viewstate_t *state, vec3_t velocity, float dmg_time) {
 	float side, adjspeed;
 
-	side = V_CalcRoll (cl.simangles, cl.simvel);
+	side = V_CalcRoll (cl.simangles, velocity);
 	adjspeed = cl_rollalpha.value * bound (2, Ruleset_RollAngle(), 45);
-	if (side > cl.rollangle) {
-		cl.rollangle += cls.frametime * adjspeed;
-		if (cl.rollangle > side)
-			cl.rollangle = side;
-	} else if (side < cl.rollangle) {
-		cl.rollangle -= cls.frametime * adjspeed;
-		if (cl.rollangle < side)
-			cl.rollangle = side;
+	if (side > state->rollangle) {
+		state->rollangle += cls.frametime * adjspeed;
+		if (state->rollangle > side)
+			state->rollangle = side;
+	} else if (side < state->rollangle) {
+		state->rollangle -= cls.frametime * adjspeed;
+		if (state->rollangle < side)
+			state->rollangle = side;
 	}
-	r_refdef.viewangles[ROLL] += cl.rollangle;
+	r_refdef.viewangles[ROLL] += state->rollangle;
 
-	if (v_dmg_time > 0) {
-		r_refdef.viewangles[ROLL] += v_dmg_time/v_kicktime.value*v_dmg_roll;
-		r_refdef.viewangles[PITCH] += v_dmg_time/v_kicktime.value*v_dmg_pitch;
-		v_dmg_time -= cls.frametime;
+	if (dmg_time > 0) {
+		r_refdef.viewangles[ROLL] += dmg_time/v_kicktime.value*v_dmg_roll;
+		r_refdef.viewangles[PITCH] += dmg_time/v_kicktime.value*v_dmg_pitch;
 	}
 }
 
@@ -905,27 +911,22 @@ static void V_CalcIntermissionRefdef(void)
 	CSQC_Client_SnapshotEngineView();
 }
 
-static void V_CalcRefdef(void)
+static float V_CalcPlayerView(v_viewstate_t *state, vec3_t origin, vec3_t velocity, qbool onground, float crouch, float dmg_time, qbool dead)
 {
 	vec3_t forward;
 	float bob;
 	float height_adjustment;
-	qbool dead = (view_message.flags & PF_DEAD)
-		|| ((cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
-			&& view_message.pm_type == PM_LOCK && cl.stats[STAT_HEALTH] <= 0);
 
-	V_DriftPitch();
+	bob = V_CalcBob(state, velocity, onground);
 
-	bob = V_CalcBob();
-
-	height_adjustment = v_viewheight.value ? bound(-7, v_viewheight.value, 4) : V_CalcBob();
+	height_adjustment = v_viewheight.value ? bound(-7, v_viewheight.value, 4) : V_CalcBob(state, velocity, onground);
 	if (cl_bobhead.integer) {
 		height_adjustment += bob;
 		bob = 0;
 	}
 
 	// set up the refresh position
-	VectorCopy(cl.simorg, r_refdef.vieworg);
+	VectorCopy(origin, r_refdef.vieworg);
 
 	// never let it sit exactly on a node line, because a water plane can
 	// dissapear when viewed with the eye exactly on it.
@@ -952,7 +953,7 @@ static void V_CalcRefdef(void)
 		r_refdef.vieworg[2] += height_adjustment;
 
 		// smooth out stair step ups
-		r_refdef.vieworg[2] += cl.crouch;
+		r_refdef.vieworg[2] += crouch;
 
 		// standard offset
 		r_refdef.viewheight_test = 10;
@@ -960,7 +961,7 @@ static void V_CalcRefdef(void)
 
 	// set up refresh view angles
 	VectorCopy(cl.simangles, r_refdef.viewangles);
-	V_CalcViewRoll();
+	V_CalcViewRoll(state, velocity, dmg_time);
 	V_AddIdle();
 
 	if (v_gunkick.value) {
@@ -976,6 +977,26 @@ static void V_CalcRefdef(void)
 		r_refdef.viewangles[ROLL] = 80;	// dead view angle
 	}
 
+	// meag: really viewheight shouldn't be here, but it was incorrectly passed for years instead of bob,
+	//       and so without it the gun is rendered too far forward if e.g. viewheight -6
+	return bob + height_adjustment;
+}
+
+static void V_CalcRefdef(void)
+{
+	qbool dead = (view_message.flags & PF_DEAD)
+		|| ((cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+			&& view_message.pm_type == PM_LOCK && cl.stats[STAT_HEALTH] <= 0);
+
+	V_DriftPitch();
+
+	v_engineview.rollangle = cl.rollangle;
+	v_weaponbob = V_CalcPlayerView(&v_engineview, cl.simorg, cl.simvel, cl.onground, cl.crouch, v_dmg_time, dead);
+	cl.rollangle = v_engineview.rollangle;
+	if (v_dmg_time > 0) {
+		v_dmg_time -= cls.frametime;
+	}
+
 	//VULT CAMERAS
 	CameraUpdate(dead);
 
@@ -984,9 +1005,6 @@ static void V_CalcRefdef(void)
 	CSQC_Client_SnapshotEngineView();
 	CSQC_Client_ApplyViewProps();
 
-	// meag: really viewheight shouldn't be here, but it was incorrectly passed for years instead of bob,
-	//       and so without it the gun is rendered too far forward if e.g. viewheight -6
-	v_weaponbob = bob + height_adjustment;
 	V_AddViewWeapon(v_weaponbob);
 }
 
