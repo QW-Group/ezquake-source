@@ -1478,6 +1478,12 @@ void Cvar_Set_Calc_f(void)
 		var2len = strlen (var2->string);
 		pos = atoi (Cmd_Argv (4));
 
+		// the result and its terminator must fit in buf
+		if (pos < 0 || pos > (int) sizeof (buf) - 1 - var2len) {
+			Com_Printf ("set_substr: invalid pos or string length exceeded\n");
+			return;
+		}
+
 		strlcpy (buf, var->string, sizeof (buf));
 
 		if (pos + var2len > var1len) { // need to expand
