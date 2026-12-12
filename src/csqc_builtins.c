@@ -123,11 +123,7 @@ static float *CSQC_Ent_Ofs(pr1vm_t *vm, int entnum, int fldofs);
 static void CSQC_Ret_Entity(pr1vm_t *vm, int entnum);
 static void CSQC_Add_One_Entity(int e, qbool run_predraw);
 
-// SOLID/FL constants (csdefs.qc values).
-#define CSQC_SOLID_NOT		0
-#define CSQC_SOLID_TRIGGER	1
-#define CSQC_SOLID_BSP		4
-#define CSQC_SOLID_BSPTRIGGER	22
+// FL constants (csdefs.qc values).
 #define CSQC_FL_FLY			1
 #define CSQC_FL_SWIM		2
 #define CSQC_FL_MONSTER		32
@@ -4975,6 +4971,10 @@ static qbool CSQC_Edict_To_Entity(pr1vm_t *vm, int e, entity_t *ent)
 		}
 	}
 	if (!model) {
+		// A deltalisten edict's .modelindex is the server's each frame; its .model may be stale.
+		if (CSQC_Client_DeltaSlot(e)) {
+			return false;
+		}
 		if ((ofs = CSQC_Client_FieldOfs(vm, CSQC_FLD_MODEL)) < 0) {
 			return false;
 		}
@@ -5042,8 +5042,9 @@ static qbool CSQC_Edict_To_Entity(pr1vm_t *vm, int e, entity_t *ent)
 	}
 	// Player frame interpolation with the CL_LinkPlayers formula, only when the
 	// module does not blend itself (lerpfrac 0). Without it the pose would jump
-	// when toggling csqc_delta, since the engine lerps player frames.
-	else if (playernum >= 0) {
+	// when toggling csqc_delta, since the engine lerps player frames. Not for a packet
+	// entity from the entity bridge (a corpse in the player's colors): it has its own.
+	else if (playernum >= 0 && !CSQC_Client_DeltaEntitySlot(e)) {
 		centity_t *cent = &cl_entities[playernum + 1];
 		if (cent->frametime >= 0 && cent->frametime <= cl.time) {
 			ent->oldframe = cent->oldframe;
@@ -6916,8 +6917,9 @@ static void CSQC_Setlistener(void)
  float(string modelname, float(float isnew) updatecallback, float flags) deltalisten = #371
  Registers a callback by modelindex, called every frame for the players and packet
  entities with that model (CSQC_Client_DeltaPlayers, CSQC_Client_DeltaEntities); the
- RSES_* flags apply to packet entities only. modelname="*" - all models; func 0 -
- removal; an invalid func index is a no-op that keeps the existing listener.
+ RSES_* flags apply to packet entities only, which players are on replacement deltas.
+ modelname="*" - all models; func 0 - removal; an invalid func index is a no-op that
+ keeps the existing listener.
 */
 static void CSQC_Deltalisten(void)
 {

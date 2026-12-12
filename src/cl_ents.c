@@ -2136,6 +2136,8 @@ void CL_ParsePlayerinfo (void)
 			state->scale = MSG_ReadByte();
 #endif
 #ifdef FTE_PEXT_TRANS
+		// Likewise only sent while translucent; 0 = not sent (opaque).
+		state->alpha = 0;
 		if (flags & PF_TRANS_Z && cls.fteprotocolextensions & FTE_PEXT_TRANS)
 			state->alpha = MSG_ReadByte();
 #endif
@@ -3129,6 +3131,13 @@ static void CL_PhysentOverflow(void)
 	}
 }
 
+// The box of a replacement-delta solid size other than 0 and ES_SOLID_BSP.
+void CL_RD_DecodeSolidSize(unsigned int solid, vec3_t mins, vec3_t maxs)
+{
+	VectorSet(mins, -(int)(solid & 31) * 8, -(int)(solid & 31) * 8, -(int)((solid >> 5) & 31) * 8);
+	VectorSet(maxs, (solid & 31) * 8, (solid & 31) * 8, ((solid >> 10) & 63) * 8 - 32);
+}
+
 // Builds all the pmove physents for the current frame
 void CL_SetSolidEntities (void)
 {
@@ -3172,8 +3181,7 @@ void CL_SetSolidEntities (void)
 			memset(phys, 0, sizeof(*phys));
 			phys->info = state->number;
 			VectorCopy(state->origin, phys->origin);
-			VectorSet(phys->mins, -(int)(solid & 31)*8, -(int)(solid & 31)*8, -(int)((solid >> 5)&31)*8);
-			VectorSet(phys->maxs, (solid & 31)*8, (solid & 31)*8, ((solid >> 10)&63)*8-32);
+			CL_RD_DecodeSolidSize(solid, phys->mins, phys->maxs);
 			continue;
 		}
 

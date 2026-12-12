@@ -1159,6 +1159,7 @@ void CL_ClearProjectiles (void);
 // Project retained RD state into the existing render/prediction interfaces, one entity at a time.
 void CL_RD_ToLegacy(const rd_entity_state_t *source, entity_state_t *target);
 void CL_RD_ToPlayer(const rd_client_entity_t *source, player_state_t *target);
+void CL_RD_DecodeSolidSize(unsigned int solid, vec3_t mins, vec3_t maxs);
 // Publish a completely decoded RD frame to player prediction and entity interpolation.
 void CL_RD_PublishFrame(void);
 qbool CL_RD_ReadState(rd_client_entity_t *result, const rd_client_entity_t *old,
