@@ -8027,6 +8027,38 @@ The entity box maps onto the global player_mins/maxs (other players' box is the 
 
 static playermove_t s_physics_saved_pmove; // too large for the stack
 
+// playermove_t's scalar fields lie before, between and after its two arrays; bounds taken
+// from the arrays keep fields added to the struct later inside the scalar regions.
+#define CSQC_PMOVE_PHYSENTS_END		(offsetof(playermove_t, physents) + sizeof(pmove.physents))
+#define CSQC_PMOVE_TOUCHINDEX_END	(offsetof(playermove_t, touchindex) + sizeof(pmove.touchindex))
+
+#ifdef C_ASSERT
+C_ASSERT(CSQC_PMOVE_PHYSENTS_END <= offsetof(playermove_t, touchindex));
+#endif
+
+// Copies the scalar fields and the array entries src has in use, below its numphysent and
+// numtouch: a whole-struct copy is about 123 KB and #347 runs many times a frame.
+static void CSQC_Client_CopyPmoveInUse(playermove_t *dst, const playermove_t *src)
+{
+	memcpy(dst, src, offsetof(playermove_t, physents));
+	// Entry 0 is the world and is read whatever numphysent is.
+	memcpy(dst->physents, src->physents, (size_t)max(src->numphysent, 1) * sizeof(src->physents[0]));
+	memcpy((byte *)dst + CSQC_PMOVE_PHYSENTS_END, (const byte *)src + CSQC_PMOVE_PHYSENTS_END,
+		offsetof(playermove_t, touchindex) - CSQC_PMOVE_PHYSENTS_END);
+	memcpy(dst->touchindex, src->touchindex, (size_t)src->numtouch * sizeof(src->touchindex[0]));
+	memcpy((byte *)dst + CSQC_PMOVE_TOUCHINDEX_END, (const byte *)src + CSQC_PMOVE_TOUCHINDEX_END,
+		sizeof(playermove_t) - CSQC_PMOVE_TOUCHINDEX_END);
+}
+
+// The arrays are left as they are: the solid set is rebuilt and the touch list restarted
+// before the move reads them.
+static void CSQC_Client_ClearPmoveScalars(void)
+{
+	memset(&pmove, 0, offsetof(playermove_t, physents));
+	memset((byte *)&pmove + CSQC_PMOVE_PHYSENTS_END, 0, offsetof(playermove_t, touchindex) - CSQC_PMOVE_PHYSENTS_END);
+	memset((byte *)&pmove + CSQC_PMOVE_TOUCHINDEX_END, 0, sizeof(playermove_t) - CSQC_PMOVE_TOUCHINDEX_END);
+}
+
 void CSQC_Client_RunPlayerPhysics(int entnum)
 {
 	extern vec3_t player_mins, player_maxs;
@@ -8050,9 +8082,9 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	// pmove/movevars carry the frame's prediction state (CL_PredictMove appends to
 	// pmove.numphysent from the last parse); run on scratch and put them back.
 	saved_pmove = &s_physics_saved_pmove;
-	*saved_pmove = pmove;
+	CSQC_Client_CopyPmoveInUse(saved_pmove, &pmove);
 	saved_movevars = movevars;
-	memset(&pmove, 0, sizeof(pmove));
+	CSQC_Client_ClearPmoveScalars();
 
 	if (s_csqc.in_timelength >= 0 || s_csqc.in_angles >= 0 || s_csqc.in_movevalues >= 0) {
 		// msecs = input_timelength*1000; a zero/negative duration means no
@@ -8193,7 +8225,7 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	CSQC_Client_LinkBounds(vm, entnum);
 
 restore:
-	pmove = *saved_pmove;
+	CSQC_Client_CopyPmoveInUse(&pmove, saved_pmove);
 	movevars = saved_movevars;
 }
 
