@@ -969,9 +969,9 @@ static void CSQC_Clearscene(void)
 }
 /*
  void(float mask) addentities = #301.
- mask&1 (MASK_ENGINE) adds the engine scene (world/players/entities), mask&2
- (MASK_STDVIEWMODEL) the engine view model; then every arena edict with
- `drawmask & mask` is added.
+ mask&1 (MASK_ENGINE) runs the deltalisten callbacks and adds the engine scene
+ (world/players/entities), mask&2 (MASK_STDVIEWMODEL) the engine view model; then
+ every arena edict with `drawmask & mask` is added.
  */
 static void CSQC_Addentities(void)
 {
@@ -6916,8 +6916,8 @@ static void CSQC_Setlistener(void)
 }
 /*
  float(string modelname, float(float isnew) updatecallback, float flags) deltalisten = #371
- Registers a callback by modelindex, called every frame for the players and packet
- entities with that model (CSQC_Client_DeltaPlayers, CSQC_Client_DeltaEntities); the
+ Registers a callback by modelindex, called by the engine's entity link (#301 when the
+ module has CSQC_UpdateView) for the players and packet entities with that model; the
  RSES_* flags apply to packet entities only, which players are on replacement deltas.
  modelname="*" - all models; func 0 - removal; an invalid func index is a no-op that
  keeps the existing listener.

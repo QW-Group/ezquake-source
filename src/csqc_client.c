@@ -3792,13 +3792,13 @@ int CSQC_Client_MapNumber(int number, int slot)
 
 /*
 =================
-#371 deltalisten: engine bridge player_state -> arena edict. Every frame the bridge
+#371 deltalisten: engine bridge player_state -> arena edict. The bridge
 gives the module the player state of the newest frame (cl.parsecount), which in an
 MVD the engine has interpolated: `self`/`.entnum` = pnum+1; origin, velocity, angles,
 modelindex, skin, frame with its blend fields (frame2, lerpfrac, frame1time,
 frame2time), effects, colormap, scale, alpha, and drawmask when new. The module
-callback is invoked as CSQC_Ent_Update (PARM0 = isnew). Runs live and in QWD and
-MVD playback. With replacement deltas the entity bridge hands out players instead.
+callback is invoked as CSQC_Ent_Update (PARM0 = isnew). Runs in the engine's link,
+also in QW demos. With replacement deltas the entity bridge hands out players instead.
 =================
 */
 static int s_delta_func[MAX_MODELS];
@@ -4015,10 +4015,6 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 	if (!s_delta_any) {
 		return;
 	}
-	// The engine links no entities from these frames in a NetQuake demo or a seek.
-	if (cls.nqdemoplayback || cls.demoseeking) {
-		return;
-	}
 	memset(s_delta_player_owned, 0, sizeof(s_delta_player_owned));
 	for (pnum = 0; pnum < MAX_CLIENTS; pnum++) {
 		player_state_t *st = &cl.frames[cl.parsecount & UPDATE_MASK].playerstate[pnum];
@@ -4144,7 +4140,7 @@ static void CSQC_Client_EntityLerp(const centity_t *cent, vec3_t org, vec3_t ang
 from the replacement-delta slots on that protocol) with a model-registered callback
 are handed to the module as CSQC_Ent_Update (self/.entnum, PARM0 = isnew); a "*"
 listener also gets model index 0. Ones missing from the frame go through the remove
-path. Runs live and in QWD and MVD playback. Fields: origin, angles, modelindex,
+path. Runs in the engine's link, also in QW demos. Fields: origin, angles, modelindex,
 frame with its blend fields, skin, effects, colormap, scale, alpha, solid/mins/maxs
 (then absmin/absmax), drawmask when new, and velocity and movetype for a player or
 a replacement-delta state with prediction info. Solid comes from the replacement-delta
@@ -4168,13 +4164,6 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 		return;
 	}
 	if (!s_delta_any) {
-		return;
-	}
-	// The engine links no entities from these frames in a NetQuake demo or a seek.
-	if (cls.nqdemoplayback || cls.demoseeking) {
-		return;
-	}
-	if (!cl.validsequence) {
 		return;
 	}
 
@@ -4338,6 +4327,32 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 			s_delta_slot[num] = 0;
 			CSQC_Client_NetRemove(vm, slot, num, true);
 		}
+	}
+}
+
+void CSQC_Client_DeltaLink(void)
+{
+	pr1vm_t *vm = &s_csqc.vm;
+	int oldself = 0;
+
+	if (!s_csqc.loaded || !s_csqc.inited || s_csqc.errored) {
+		return;
+	}
+	// A module with CSQC_UpdateView gets the callbacks only from its #301 addentities.
+	if (s_csqc.func_update > 0 && !s_csqc.inupdateview) {
+		return;
+	}
+
+	// The link can run inside CSQC_UpdateView, whose self the callbacks must not change.
+	if (s_csqc.global_self >= 0) {
+		oldself = *(int *)&vm->globals[s_csqc.global_self];
+	}
+	CSQC_Client_DeltaPlayers(vm);
+	if (!s_csqc.errored) {
+		CSQC_Client_DeltaEntities(vm);
+	}
+	if (s_csqc.global_self >= 0) {
+		*(int *)&vm->globals[s_csqc.global_self] = oldself;
 	}
 }
 
@@ -6981,9 +6996,8 @@ void CSQC_Client_SignonFrame(void)
 =================
 CSQC_Client_Frame
 
-Once per client frame, when the entities for the frame are linked
-(CL_LinkEntities), whether or not anything is drawn: publishes the per-frame
-globals and runs the deltalisten bridges.
+Once per client frame, from CL_LinkEntities ahead of the engine's entity link,
+whether or not anything is drawn: publishes the per-frame globals.
 =================
 */
 void CSQC_Client_Frame(void)
@@ -7017,11 +7031,6 @@ void CSQC_Client_Frame(void)
 		s_csqc.vm.globals[s_csqc.global_gamespeed] = !(cl.paused & PAUSED_SERVER);
 	}
 	CSQC_Client_PublishSimGlobals();
-
-	CSQC_Client_DeltaPlayers(vm);
-	if (!s_csqc.errored) {
-		CSQC_Client_DeltaEntities(vm);
-	}
 
 	// With an active CSQC cursor, send the absolute mouse position to the module
 	// only when it changed since last frame.

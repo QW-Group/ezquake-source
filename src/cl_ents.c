@@ -3355,6 +3355,7 @@ static void CL_LinkEntityList(void)
 		NQD_LinkEntities();
 	}
 	else {
+		CSQC_Client_DeltaLink();
 		CL_LinkPlayers();
 		CL_LinkPacketEntities();
 		CL_LinkProjectiles();

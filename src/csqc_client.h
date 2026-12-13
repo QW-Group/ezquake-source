@@ -149,6 +149,7 @@ qbool CSQC_Client_DeltaPlayerOwned(int pnum);
 qbool CSQC_Client_DeltaEntityOwned(int number);
 qbool CSQC_Client_DeltaEntitySlot(int slot); // arena slot the entity bridge maps to a packet entity
 qbool CSQC_Client_DeltaSlot(int slot); // arena slot either bridge (players or packet entities) maps
+void CSQC_Client_DeltaLink(void); // the deltalisten callbacks, called by the engine's entity link
 
 // `#351 setlistener` sets the module's audio listener, used by S_Update.
 void CSQC_Client_SetListener(const float *origin, const float *forward, const float *right, const float *up);
@@ -194,7 +195,7 @@ int CSQC_Client_Active(void);   // module loaded and not in error
 qbool CSQC_Client_PreBegin(void);
 void CSQC_Client_SnapshotAccepted(qbool timed);
 void CSQC_Client_SignonFrame(void); // every client frame: module and csprogs downloads
-void CSQC_Client_Frame(void);   // every client frame: per-frame globals + deltalisten bridges
+void CSQC_Client_Frame(void);   // every client frame: per-frame globals
 void CSQC_Client_ConnectCheck(void); // world entry: time base + fallback module load
 void CSQC_Client_Disconnect(void);  // CSQC_Shutdown + unload + command removal
 void CSQC_Client_Update(void);   // every 2D frame: WorldLoaded-once + UpdateView
