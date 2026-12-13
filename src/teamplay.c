@@ -52,6 +52,8 @@ cvar_t cl_nofake = {"cl_nofake", "2"};
 cvar_t tp_loadlocs = {"tp_loadlocs", "1"};
 cvar_t tp_pointpriorities = {"tp_pointpriorities", "0"}; // FIXME: buggy
 cvar_t tp_tookpriorities = {"tp_tookpriorities", "0"};
+cvar_t tp_tooksilent = {"tp_tooksilent", "0"};
+cvar_t tp_pointsilent = {"tp_pointsilent", "0"};
 cvar_t tp_tooktimeout = {"tp_tooktimeout", "15"};
 cvar_t tp_pointtimeout = {"tp_pointtimeout", "15"};
 static cvar_t tp_poweruptextstyle = { "tp_poweruptextstyle", "0" };
@@ -117,6 +119,19 @@ cvar_t	tp_name_at = {"tp_name_at", "at"};
 cvar_t	tp_name_none = {"tp_name_none", ""};
 cvar_t	tp_name_separator = {"tp_name_separator", "/"};
 cvar_t	tp_weapon_order = {"tp_weapon_order", "78654321"};
+cvar_t	tp_bestweaponammo = {"tp_bestweaponammo", "rl+lg rl lg sng ssg rockets+cells cells rockets"};
+cvar_t	tp_bestweaponammo_format_axe = {"tp_bestweaponammo_format_axe", ""};
+cvar_t	tp_bestweaponammo_format_sg = {"tp_bestweaponammo_format_sg", ""};
+cvar_t	tp_bestweaponammo_format_ssg = {"tp_bestweaponammo_format_ssg", ""};
+cvar_t	tp_bestweaponammo_format_ng = {"tp_bestweaponammo_format_ng", ""};
+cvar_t	tp_bestweaponammo_format_sng = {"tp_bestweaponammo_format_sng", ""};
+cvar_t	tp_bestweaponammo_format_gl = {"tp_bestweaponammo_format_gl", ""};
+cvar_t	tp_bestweaponammo_format_rl = {"tp_bestweaponammo_format_rl", "{&cf13rl:%ammo&cfff}"};
+cvar_t	tp_bestweaponammo_format_lg = {"tp_bestweaponammo_format_lg", "{&c2aalg:%ammo&cfff}"};
+cvar_t	tp_bestweaponammo_format_shells = {"tp_bestweaponammo_format_shells", ""};
+cvar_t	tp_bestweaponammo_format_nails = {"tp_bestweaponammo_format_nails", ""};
+cvar_t	tp_bestweaponammo_format_rockets = {"tp_bestweaponammo_format_rockets", ""};
+cvar_t	tp_bestweaponammo_format_cells = {"tp_bestweaponammo_format_cells", ""};
 
 cvar_t	tp_name_status_green = {"tp_name_status_green", "$G"};
 cvar_t	tp_name_status_yellow = {"tp_name_status_yellow", "$Y"};
@@ -136,6 +151,7 @@ cvar_t	tp_need_nails = {"tp_need_nails", "0"}; // not so important, so let's not
 cvar_t	tp_need_shells = {"tp_need_shells", "0"}; // not so important, so let's not have it spam msg need
 
 static qbool suppress;
+qbool tp_cancel_team_message;
 
 char *skinforcing_team = "";
 
@@ -328,6 +344,139 @@ char *TP_ItemName(int item_flag)
 		case IT_SIGIL4: return tp_name_rune4.string;
 		default: return tp_name_none.string;
 	}
+}
+
+static void TP_FormatBestItem(int flag, int count, const char *format)
+{
+	static const char ammo_placeholder[] = "%ammo";
+	const char *placeholder;
+	size_t used;
+
+	if (*macro_buf) {
+		strlcat(macro_buf, " ", sizeof(macro_buf));
+	}
+
+	if (!*format) {
+		used = strlen(macro_buf);
+		snprintf(macro_buf + used, sizeof(macro_buf) - used, "%s:%i", TP_ItemName(flag), count);
+		return;
+	}
+
+	// Replace each %ammo with the ammo count and copy the rest literally.
+	while ((placeholder = strstr(format, ammo_placeholder))) {
+		used = strlen(macro_buf);
+		snprintf(macro_buf + used, sizeof(macro_buf) - used, "%.*s%i", (int)(placeholder - format), format, count);
+		format = placeholder + strlen(ammo_placeholder);
+	}
+
+	strlcat(macro_buf, format, sizeof(macro_buf));
+}
+
+static qbool TP_AppendBestItem(const char *name, size_t length)
+{
+	static const struct {
+		const char *name;
+		int flag;
+		int ammo;
+		const cvar_t *format;
+	} items[] = {
+		{ "axe", IT_AXE, 0, &tp_bestweaponammo_format_axe },
+		{ "sg", IT_SHOTGUN, STAT_SHELLS, &tp_bestweaponammo_format_sg },
+		{ "ssg", IT_SUPER_SHOTGUN, STAT_SHELLS, &tp_bestweaponammo_format_ssg },
+		{ "ng", IT_NAILGUN, STAT_NAILS, &tp_bestweaponammo_format_ng },
+		{ "sng", IT_SUPER_NAILGUN, STAT_NAILS, &tp_bestweaponammo_format_sng },
+		{ "gl", IT_GRENADE_LAUNCHER, STAT_ROCKETS, &tp_bestweaponammo_format_gl },
+		{ "rl", IT_ROCKET_LAUNCHER, STAT_ROCKETS, &tp_bestweaponammo_format_rl },
+		{ "lg", IT_LIGHTNING, STAT_CELLS, &tp_bestweaponammo_format_lg },
+
+		{ "shells", IT_SHELLS, STAT_SHELLS, &tp_bestweaponammo_format_shells },
+		{ "nails", IT_NAILS, STAT_NAILS, &tp_bestweaponammo_format_nails },
+		{ "rockets", IT_ROCKETS, STAT_ROCKETS, &tp_bestweaponammo_format_rockets },
+		{ "cells", IT_CELLS, STAT_CELLS, &tp_bestweaponammo_format_cells }
+	};
+
+	int i;
+
+	// Match the item name from tp_bestweaponammo, such as "rl" or "rockets".
+	for (i = 0; i < ARRAY_LEN(items); i++) {
+		int flag = items[i].flag;
+		int count;
+
+		if (strlen(items[i].name) != length || strncasecmp(name, items[i].name, length)) {
+			continue;
+		}
+
+		// The ammo field indexes cl.stats. Zero means the item uses no ammo (axe).
+		count = items[i].ammo ? cl.stats[items[i].ammo] : 0;
+
+		// Owned weapons match even when empty. Ammo on its own requires a positive count.
+		if (flag & IT_ALL_WEAPONS) {
+			if (!(cl.stats[STAT_ITEMS] & flag)) {
+				return false;
+			}
+		}
+		else if (count <= 0) {
+			return false;
+		}
+
+		TP_FormatBestItem(flag, count, items[i].format->string);
+
+		return true;
+	}
+
+	return false;
+}
+
+// Every item in a group such as "rl+lg" must be available.
+static qbool TP_TryBestItemGroup(const char *group, const char *end)
+{
+	const char *item = group;
+	const char *p;
+
+	// Discard any partial report from the previous group.
+	macro_buf[0] = 0;
+
+	// Each '+' ends an item. If that item is missing, skip the whole group.
+	for (p = group; p < end; p++) {
+		if (*p == '+') {
+			if (!TP_AppendBestItem(item, p - item)) {
+				return false;
+			}
+
+			item = p + 1;
+		}
+	}
+
+	// The last item (or the only item) ends at the group boundary.
+	return TP_AppendBestItem(item, end - item);
+}
+
+static char *Macro_BestWeaponAmmo(void)
+{
+	const char *p = tp_bestweaponammo.string;
+
+	// Try groups in priority order until one matches.
+	while (*p) {
+		const char *group;
+
+		// Skip spaces and tabs before the next group.
+		while (*p == ' ' || *p == '\t') {
+			p++;
+		}
+
+		group = p;
+
+		// Find the end of the group, keeping joined items like "rl+lg" together.
+		while (*p && *p != ' ' && *p != '\t') {
+			p++;
+		}
+
+		if (group != p && TP_TryBestItemGroup(group, p)) {
+			return macro_buf;
+		}
+	}
+
+	return tp_name_none.string;
 }
 
 char *Macro_BestAmmo (void)
@@ -530,10 +679,14 @@ char* Macro_TimeStamp(void)
 // returns the last item picked up
 char *Macro_Took (void)
 {
-	if (TOOK_EMPTY())
+	if (TOOK_EMPTY()) {
+		if (tp_tooksilent.integer)
+			tp_cancel_team_message = true;
 		strlcpy (macro_buf, tp_name_nothing.string, sizeof(macro_buf));
+	}
 	else
 		strlcpy (macro_buf, vars.tookname, sizeof(macro_buf));
+
 	return macro_buf;
 }
 
@@ -550,11 +703,15 @@ char *Macro_TookLoc (void)
 // %i macro - last item picked up in "name at location" style
 char *Macro_TookAtLoc (void)
 {
-	if (TOOK_EMPTY())
+	if (TOOK_EMPTY()) {
+		if (tp_tooksilent.integer)
+			tp_cancel_team_message = true;
 		strlcpy (macro_buf, tp_name_nothing.string, sizeof(macro_buf));
+	}
 	else {
 		strlcpy (macro_buf, va("%s %s %s", vars.tookname, tp_name_at.string, vars.tookloc), sizeof(macro_buf));
 	}
+
 	return macro_buf;
 }
 
@@ -562,10 +719,16 @@ char *Macro_TookAtLoc (void)
 // in vars.pointname & vars.pointloc
 char *Macro_PointName (void)
 {
-	if (flashed) // there should be more smart way to do it
+	if (flashed) {
+		if (tp_pointsilent.integer)
+			tp_cancel_team_message = true;
 		return tp_name_nothing.string;
+	}
 
 	TP_FindPoint ();
+	if (tp_pointsilent.integer && !vars.pointflag)
+		tp_cancel_team_message = true;
+
 	return vars.pointname;
 }
 
@@ -589,10 +752,16 @@ char *Macro_LastPointAtLoc (void)
 
 char *Macro_PointNameAtLocation (void)
 {
-	if (flashed) // there should be more smart way to do it
+	if (flashed) {
+		if (tp_pointsilent.integer)
+			tp_cancel_team_message = true;
 		return tp_name_nothing.string;
+	}
 
 	TP_FindPoint();
+	if (tp_pointsilent.integer && !vars.pointflag)
+		tp_cancel_team_message = true;
+
 	return Macro_LastPointAtLoc();
 }
 
@@ -1224,6 +1393,7 @@ void TP_AddMacros(void)
 
 	Cmd_AddMacroEx(macro_bestweapon, Macro_BestWeapon, teamplay);
 	Cmd_AddMacroEx(macro_bestammo, Macro_BestAmmo, teamplay);
+	Cmd_AddMacroEx(macro_bestweaponammo, Macro_BestWeaponAmmo, teamplay);
 
 	Cmd_AddMacroEx(macro_powerups, Macro_Powerups, teamplay);
 
@@ -1549,6 +1719,7 @@ char *TP_ParseMacroString (char *s)
 				case 'a':	macro_string = Macro_Armor(); break;
 				case 'A':	macro_string = Macro_ArmorType(); break;
 				case 'b':	macro_string = Macro_BestWeaponAndAmmo(); break;
+				case 'B':	macro_string = Macro_BestWeaponAmmo(); break;
 				case 'c':	macro_string = Macro_Cells(); break;
 				case 'd':	macro_string = Macro_LastDeath(); cvar_lookup_char = 'l'; break;
 				case 'h':	macro_string = Macro_Health(); break;
@@ -1596,6 +1767,13 @@ char *TP_ParseMacroString (char *s)
 			strlcpy (&buf[i], macro_string, MAX_MACRO_STRING - i);
 			i += strlen(macro_string);
 			s += 2;	// skip % and letter
+
+			// Skip one space when an empty item report would leave two.
+			if (cvar_lookup_char == 'B' && macro_string[0] == '\0') {
+				if (i > 0 && buf[i - 1] == ' ' && *s == ' ') {
+					s++;
+				}
+			}
 			continue;
 		}
 		buf[i++] = *s++;
@@ -3320,6 +3498,21 @@ void TP_Init (void)
 	Cvar_Register(&tp_pointpriorities);
 	Cvar_Register(&tp_tookpriorities);
 	Cvar_Register(&tp_weapon_order);
+	Cvar_Register(&tp_bestweaponammo);
+	Cvar_Register(&tp_bestweaponammo_format_axe);
+	Cvar_Register(&tp_bestweaponammo_format_sg);
+	Cvar_Register(&tp_bestweaponammo_format_ssg);
+	Cvar_Register(&tp_bestweaponammo_format_ng);
+	Cvar_Register(&tp_bestweaponammo_format_sng);
+	Cvar_Register(&tp_bestweaponammo_format_gl);
+	Cvar_Register(&tp_bestweaponammo_format_rl);
+	Cvar_Register(&tp_bestweaponammo_format_lg);
+	Cvar_Register(&tp_bestweaponammo_format_shells);
+	Cvar_Register(&tp_bestweaponammo_format_nails);
+	Cvar_Register(&tp_bestweaponammo_format_rockets);
+	Cvar_Register(&tp_bestweaponammo_format_cells);
+	Cvar_Register(&tp_tooksilent);
+	Cvar_Register(&tp_pointsilent);
 	Cvar_Register(&tp_tooktimeout);
 	Cvar_Register(&tp_pointtimeout);
 	Cvar_Register(&tp_poweruptextstyle);

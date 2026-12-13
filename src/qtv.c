@@ -202,6 +202,9 @@ void QTV_ForwardToServerEx (qbool skip_if_no_params, qbool use_first_argument)
 	SZ_Init(&buf, (byte*) data, sizeof(data));
 
 	s = TP_ParseMacroString (Cmd_Args());
+	if (tp_cancel_team_message && !strcmp(Cmd_Argv(0), "say_team"))
+		return;
+
 	s = TP_ParseFunChars (s, true);
 
 	text[0] = 0; // *cat is dangerous, ensure we empty buffer before use it

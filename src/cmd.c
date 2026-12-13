@@ -2007,6 +2007,13 @@ static void Cmd_ExpandStringEx (const char *data, char *dest, qbool untrusted)
 				TP_SetDefaultMacroFormat(buf, &fixed_width, &alignment);
 				if (fixed_width != 0)
 					str = TP_AlignMacroText(str, fixed_width, alignment);
+
+				// Skip one space when an empty item report would leave two.
+				if (str[0] == '\0' && !strcasecmp(buf, Cmd_MacroName(macro_bestweaponammo))) {
+					if (len > 0 && dest[len - 1] == ' ' && *data == ' ') {
+						data++;
+					}
+				}
 #endif
 
 				// check buffer size
@@ -2151,6 +2158,9 @@ static void Cmd_ExecuteStringEx (cbuf_t *context, char *text)
 	oldcontext = cbuf_current;
 	cbuf_current = context;
 
+#ifndef SERVERONLY
+	tp_cancel_team_message = false;
+#endif
 	Cmd_ExpandString(text, text_exp);
 	Cmd_TokenizeStringEx2(&cmd_tokenizecontext, text_exp, cl_curlybraces.integer);
 

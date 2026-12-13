@@ -21001,6 +21001,85 @@
         }
       ]
     },
+    "tp_bestweaponammo": {
+      "default": "rl+lg rl lg sng ssg rockets+cells cells rockets",
+      "desc": "Set the priority for %B/$bestweaponammo. The first matching group wins. Join items with + to require all of them.",
+      "group-id": "49",
+      "remarks": "Use axe, sg, ssg, ng, sng, gl, rl, lg, shells, nails, rockets or cells. Weapons match even with zero ammo. Ammo matches only above zero. If nothing matches, $bestweaponammo returns tp_name_none. Use %ammo in tp_bestweaponammo_format_* for the ammo count.",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_axe": {
+      "default": "",
+      "desc": "Format the axe in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_cells": {
+      "default": "",
+      "desc": "Format cells in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_gl": {
+      "default": "",
+      "desc": "Format the GL in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_lg": {
+      "default": "{&c2aalg:%ammo&cfff}",
+      "desc": "Format the LG in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_nails": {
+      "default": "",
+      "desc": "Format nails in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_ng": {
+      "default": "",
+      "desc": "Format the NG in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_rl": {
+      "default": "{&cf13rl:%ammo&cfff}",
+      "desc": "Format the RL in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_rockets": {
+      "default": "",
+      "desc": "Format rockets in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_sg": {
+      "default": "",
+      "desc": "Format the SG in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_shells": {
+      "default": "",
+      "desc": "Format shells in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_sng": {
+      "default": "",
+      "desc": "Format the SNG in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
+    "tp_bestweaponammo_format_ssg": {
+      "default": "",
+      "desc": "Format the SSG in %B/$bestweaponammo.",
+      "group-id": "49",
+      "type": "string"
+    },
     "tp_forceTriggers": {
       "default": "0",
       "desc": "Controls whether f_took, f_death etc are forced to execute even if the game isn't a team game.",
@@ -21433,6 +21512,12 @@
         }
       ]
     },
+    "tp_pointsilent": {
+      "default": "0",
+      "desc": "Skip say_team messages containing %x, %t, $point or $pointatloc when pointing at nothing.",
+      "group-id": "49",
+      "type": "boolean"
+    },
     "tp_pointtimeout": {
       "default": "15",
       "desc": "Time (in seconds) before the last pointed item (%j) is cleared.",
@@ -21460,6 +21545,12 @@
       "desc": "SoundTrigger like proxys.\nA SoundTrigger must be terminated by either a CR, LF or filter. The .wav extension is not required at the end.\nTrigger is a character before the sound file.\n\nExample:\nfilter #a\nsay_team I'm at %l ~location.wav\"\nsay_team ~location.wav$\\me: I'm at %l #a\"\nsay_team ~location$\\me: I'm at %l #a\"\nsay_team I'm at %l ~location #a\"",
       "group-id": "49",
       "type": "string"
+    },
+    "tp_tooksilent": {
+      "default": "0",
+      "desc": "Skip say_team messages containing %X, %i, $took or $tookatloc when there is no recent pickup.",
+      "group-id": "49",
+      "type": "boolean"
     },
     "tp_tooktimeout": {
       "default": "15",
