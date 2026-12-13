@@ -43,6 +43,15 @@
     "teamplay-restricted": false,
     "type": "string"
   },
+  "bestweaponammo": {
+    "description": "reports the first available group in tp_bestweaponammo with ammo counts. Use %B in team messages.",
+    "related-cvars": [
+      "tp_bestweaponammo",
+      "tp_name_none"
+    ],
+    "teamplay-restricted": false,
+    "type": "string"
+  },
   "cam_angles": {
     "description": "returns current camera angles, in format that can be passed to /cam_angles command.",
     "flags": [
