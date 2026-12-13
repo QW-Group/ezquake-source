@@ -1290,6 +1290,7 @@ void QTV_Streams_UserList (void);
 void QTV_Client_UserList (client_t *client);
 const char* SV_MVDDemoName(void);
 qbool SV_FormatActiveDemoTxtPath(char *path, size_t size);
+qbool SV_FormatRecordingTxtPath(char *path, size_t size);
 
 //
 // sv_login.c

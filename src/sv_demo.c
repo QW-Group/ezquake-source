@@ -2544,4 +2544,13 @@ qbool SV_FormatActiveDemoTxtPath(char *path, size_t size)
 	return strlcpy(path, SV_RecordTxtPath(d->record_path), size) < size;
 }
 
+// The .txt of the demo being recorded, wherever the recorder opened it. The
+// server chose that path itself, so a demo name with ".." in it works too.
+qbool SV_FormatRecordingTxtPath(char *path, size_t size)
+{
+	const mvddest_t *d = SV_MVDActiveFile();
+
+	return d && strlcpy(path, SV_RecordTxtPath(d->record_path), size) < size;
+}
+
 #endif // !CLIENTONLY
