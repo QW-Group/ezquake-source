@@ -77,26 +77,38 @@ static qbool SV_DemoDirUsesBasedir(const char *directory)
 	return !strncmp(directory, "../", 3);
 }
 
-static qbool SV_DemoPathIsRelative(const char *path)
+// The separators of the system the server runs on. Off Windows a backslash
+// is an ordinary character of a file name.
+#ifdef _WIN32
+#define SV_DEMO_PATH_SEPARATORS "/\\"
+#else
+#define SV_DEMO_PATH_SEPARATORS "/"
+#endif
+
+static qbool SV_DemoPathHasParent(const char *path, const char *separators)
 {
 	const char *component = path;
 	size_t length;
 
-	if (*path == '/' || *path == '\\' || strchr(path, ':')) {
-		return false;
-	}
-
 	while (*component) {
-		length = strcspn(component, "/\\");
+		length = strcspn(component, separators);
 		if (length == 2 && component[0] == '.' && component[1] == '.') {
-			return false;
+			return true;
 		}
 		component += length;
 		if (*component) {
 			++component;
 		}
 	}
-	return true;
+	return false;
+}
+
+static qbool SV_DemoPathIsRelative(const char *path)
+{
+	if (*path == '/' || *path == '\\' || strchr(path, ':')) {
+		return false;
+	}
+	return !SV_DemoPathHasParent(path, "/\\");
 }
 
 const char *SV_DemoPathRoot(const char **directory)
@@ -121,8 +133,11 @@ qbool SV_FormatDemoPath(char *path, size_t size, const char *directory, const ch
 {
 	const char *root;
 
-	if (!filename || (SV_DemoDirUsesBasedir(directory)
-		&& (!SV_DemoPathIsRelative(filename) || FS_HasAmbiguousWindowsPath(filename)))) {
+	// A parent component in the name leaves the demo directory whichever
+	// root is in use. The other tests keep to the basedir root.
+	if (!filename || SV_DemoPathHasParent(filename, SV_DEMO_PATH_SEPARATORS)
+		|| FS_HasAmbiguousWindowsPath(filename)
+		|| (SV_DemoDirUsesBasedir(directory) && !SV_DemoPathIsRelative(filename))) {
 		return false;
 	}
 	root = SV_DemoPathRoot(&directory);
