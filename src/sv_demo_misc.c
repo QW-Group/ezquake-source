@@ -848,14 +848,33 @@ void SV_MVDRemoveNum_f (void)
 		Con_Printf("invalid demo num\n");
 }
 
+// Format the path of a file in the game directory that a demo command reads.
+// The content reaches the demo, and through sv_demoinfo an rcon user, so the
+// name has to stay in the game directory and cannot be a config file. Look
+// for ".cfg" anywhere in it, as sv_web_postfile does: server.cfg.bak is a
+// config file too, and the extension of server.cfg/. is empty.
+static qbool SV_MVDSourcePath(char *path, size_t size, const char *name)
+{
+	if (FS_UnsafeFilename(name) || FS_HasAmbiguousWindowsPath(name) || strstri(name, ".cfg")) {
+		return false;
+	}
+
+	return FS_FormatOSPath(path, size, "%s/%s", fs_gamedir, name);
+}
+
 void SV_MVDInfoAdd_f (void)
 {
-	char *name, *args, path[MAX_OSPATH];
+	char *name, *args, path[MAX_OSPATH], source[MAX_OSPATH];
 	FILE *f;
 
 	if (Cmd_Argc() < 3)
 	{
 		Con_Printf("usage:demoInfoAdd <demonum> <info string>\n<demonum> = * for currently recorded demo\n");
+		return;
+	}
+
+	if (!strcmp(Cmd_Argv(1), "**") && !SV_MVDSourcePath(source, sizeof(source), Cmd_Argv(2))) {
+		Con_Printf("Unsafe filename detected - cancelled\n");
 		return;
 	}
 
@@ -894,9 +913,7 @@ void SV_MVDInfoAdd_f (void)
 		// put content of one file to another
 		FILE *src;
 
-		snprintf(path, MAX_OSPATH, "%s/%s", fs_gamedir, Cmd_Argv(2));
-
-		if ((src = fopen(path, "rb")) == NULL) // open src
+		if ((src = fopen(source, "rb")) == NULL) // open src
 		{
 			Con_Printf("failed to open input file\n");
 		}
@@ -944,9 +961,7 @@ void SV_MVDEmbedInfo_f(void)
 	FILE* src;
 	byte* buf;
 	size_t sz;
-	const char* name;
 	char path[MAX_OSPATH];
-	int path_length;
 
 	if (Cmd_Argc() == 1) {
 		Con_Printf("Embeds contents of a file into mvd/qtv stream\n");
@@ -954,14 +969,7 @@ void SV_MVDEmbedInfo_f(void)
 		return;
 	}
 
-	name = Cmd_Argv(1);
-	if (FS_UnsafeFilename(name) || FS_HasAmbiguousWindowsPath(name) || !strcasecmp(COM_FileExtension(name), "cfg")) {
-		Con_Printf("Unsafe filename detected - cancelled\n");
-		return;
-	}
-
-	path_length = snprintf(path, sizeof(path), "%s/%s", fs_gamedir, name);
-	if (path_length < 0 || (size_t)path_length >= sizeof(path)) {
+	if (!SV_MVDSourcePath(path, sizeof(path), Cmd_Argv(1))) {
 		Con_Printf("Unsafe filename detected - cancelled\n");
 		return;
 	}
