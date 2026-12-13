@@ -784,8 +784,8 @@ static void CSQC_Strconv(void)
 
 /*
  float(float property, ...) getproperty = #309
- Reads the current engine render state (r_refdef/cl/vid), not values the module
- set via #303. Set-only flags (DRAWWORLD etc.) read as 0.
+ Reads the current engine render state (r_refdef/cl/vid), not the view
+ properties #303 stores. Set-only flags (DRAWWORLD etc.) read as 0.
  */
 #define CSQC_VF_MIN		1	// viewport top-left (x,y)
 #define CSQC_VF_MIN_X		2
@@ -1003,7 +1003,8 @@ static void CSQC_Addentities(void)
  float(float property, ...) setproperty = #303 (view subset).
  Handles VF_MIN/SIZE/VIEWPORT/FOV/ORIGIN/ANGLES (and _X/_Y/_Z); the values are
  applied to r_refdef after V_CalcRefdef when CSQC is active (1-frame lag:
- CSQC_UpdateView runs in the HUD phase). Other properties are no-ops.
+ CSQC_UpdateView runs in the HUD phase). VF_CL_VIEWANGLES (and _X/_Y/_Z) sets
+ cl.viewangles. Other properties are no-ops.
  Returns 1 for a recognized VF_*, 0 otherwise.
  */
 static void CSQC_Setproperty(void)

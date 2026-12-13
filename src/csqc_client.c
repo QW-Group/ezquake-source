@@ -4370,6 +4370,7 @@ view/listener/view_angles + project/unproject.
   S_Update while the module is active (otherwise as usual).
 - `#303 setproperty` (VF_* subset) - the module's view-origin/angles/vrect/fov;
   applied to r_refdef after V_CalcRefdef (cl_view.c) when CSQC is active.
+  VF_CL_VIEWANGLES instead writes cl.viewangles at once, for the next moves.
   Update timing differs by mode: takeover modules run CSQC_UpdateView before 3D
   rendering, non-takeover modules in the HUD phase (one frame after the scene).
 - `#310/#311 project/unproject` - screen<->world via the engine matrices
@@ -4394,6 +4395,10 @@ view/listener/view_angles + project/unproject.
 #define CSQC_VFP_ANGLES_X	16
 #define CSQC_VFP_ANGLES_Y	17
 #define CSQC_VFP_ANGLES_Z	18
+#define CSQC_VFP_CL_VIEWANGLES	33
+#define CSQC_VFP_CL_VIEWANGLES_X	34
+#define CSQC_VFP_CL_VIEWANGLES_Y	35
+#define CSQC_VFP_CL_VIEWANGLES_Z	36
 // set flags (standard VF_* numbers). VF_PERSPECTIVE is recognized (return 1) but
 // not implemented - the ezq renderer has no orthographic view.
 #define CSQC_VFP_DRAWWORLD	19
@@ -4532,6 +4537,27 @@ qbool CSQC_Client_SetViewProperty(int prop, int argc, const float *args)
 		case CSQC_VFP_ANGLES_Z:
 			s_vp_angles[2] = args[0];
 			s_vp_angles_set = true;
+			break;
+		case CSQC_VFP_CL_VIEWANGLES:
+			// The player's own view angles, which the next move commands carry.
+			if (argc >= 3) {
+				VectorCopy(args, cl.viewangles);
+			}
+			break;
+		case CSQC_VFP_CL_VIEWANGLES_X:
+			if (argc >= 1) {
+				cl.viewangles[0] = args[0];
+			}
+			break;
+		case CSQC_VFP_CL_VIEWANGLES_Y:
+			if (argc >= 1) {
+				cl.viewangles[1] = args[0];
+			}
+			break;
+		case CSQC_VFP_CL_VIEWANGLES_Z:
+			if (argc >= 1) {
+				cl.viewangles[2] = args[0];
+			}
 			break;
 		case CSQC_VFP_VIEWPORT:
 			// position vector (PARM1) + size vector (PARM2), i.e. 6 words.
