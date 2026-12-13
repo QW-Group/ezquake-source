@@ -305,11 +305,9 @@ void CL_Say_f (void) {
 		return;
 	}
 
-	MSG_WriteByte (&cls.netchan.message, clc_stringcmd);
 	// lowercase command
 	for (s = Cmd_Argv(0); *s; s++)
 		*s = (char) tolower(*s);
-	SZ_Print (&cls.netchan.message, Cmd_Argv(0));
 
 	if (CL_ConnectedToProxy()) {	
 		for (s = Cmd_Argv(1); *s == ' '; s++)
@@ -332,9 +330,14 @@ void CL_Say_f (void) {
 	}
 	
 
+	s = TP_ParseMacroString (Cmd_Args());
+	if (tp_cancel_team_message && !strcmp(Cmd_Argv(0), "say_team"))
+		return;
+
+	MSG_WriteByte (&cls.netchan.message, clc_stringcmd);
+	SZ_Print (&cls.netchan.message, Cmd_Argv(0));
 	SZ_Print (&cls.netchan.message, " ");
 
-	s = TP_ParseMacroString (Cmd_Args());
 	s = TP_ParseFunChars (s, true);
 
     /* The string in 's' can be both wrapped in quotes or without wrapper quotes,

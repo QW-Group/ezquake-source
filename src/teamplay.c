@@ -52,6 +52,8 @@ cvar_t cl_nofake = {"cl_nofake", "2"};
 cvar_t tp_loadlocs = {"tp_loadlocs", "1"};
 cvar_t tp_pointpriorities = {"tp_pointpriorities", "0"}; // FIXME: buggy
 cvar_t tp_tookpriorities = {"tp_tookpriorities", "0"};
+cvar_t tp_tooksilent = {"tp_tooksilent", "0"};
+cvar_t tp_pointsilent = {"tp_pointsilent", "0"};
 cvar_t tp_tooktimeout = {"tp_tooktimeout", "15"};
 cvar_t tp_pointtimeout = {"tp_pointtimeout", "15"};
 static cvar_t tp_poweruptextstyle = { "tp_poweruptextstyle", "0" };
@@ -149,6 +151,7 @@ cvar_t	tp_need_nails = {"tp_need_nails", "0"}; // not so important, so let's not
 cvar_t	tp_need_shells = {"tp_need_shells", "0"}; // not so important, so let's not have it spam msg need
 
 static qbool suppress;
+qbool tp_cancel_team_message;
 
 char *skinforcing_team = "";
 
@@ -676,10 +679,14 @@ char* Macro_TimeStamp(void)
 // returns the last item picked up
 char *Macro_Took (void)
 {
-	if (TOOK_EMPTY())
+	if (TOOK_EMPTY()) {
+		if (tp_tooksilent.integer)
+			tp_cancel_team_message = true;
 		strlcpy (macro_buf, tp_name_nothing.string, sizeof(macro_buf));
+	}
 	else
 		strlcpy (macro_buf, vars.tookname, sizeof(macro_buf));
+
 	return macro_buf;
 }
 
@@ -696,11 +703,15 @@ char *Macro_TookLoc (void)
 // %i macro - last item picked up in "name at location" style
 char *Macro_TookAtLoc (void)
 {
-	if (TOOK_EMPTY())
+	if (TOOK_EMPTY()) {
+		if (tp_tooksilent.integer)
+			tp_cancel_team_message = true;
 		strlcpy (macro_buf, tp_name_nothing.string, sizeof(macro_buf));
+	}
 	else {
 		strlcpy (macro_buf, va("%s %s %s", vars.tookname, tp_name_at.string, vars.tookloc), sizeof(macro_buf));
 	}
+
 	return macro_buf;
 }
 
@@ -708,10 +719,16 @@ char *Macro_TookAtLoc (void)
 // in vars.pointname & vars.pointloc
 char *Macro_PointName (void)
 {
-	if (flashed) // there should be more smart way to do it
+	if (flashed) {
+		if (tp_pointsilent.integer)
+			tp_cancel_team_message = true;
 		return tp_name_nothing.string;
+	}
 
 	TP_FindPoint ();
+	if (tp_pointsilent.integer && !vars.pointflag)
+		tp_cancel_team_message = true;
+
 	return vars.pointname;
 }
 
@@ -735,10 +752,16 @@ char *Macro_LastPointAtLoc (void)
 
 char *Macro_PointNameAtLocation (void)
 {
-	if (flashed) // there should be more smart way to do it
+	if (flashed) {
+		if (tp_pointsilent.integer)
+			tp_cancel_team_message = true;
 		return tp_name_nothing.string;
+	}
 
 	TP_FindPoint();
+	if (tp_pointsilent.integer && !vars.pointflag)
+		tp_cancel_team_message = true;
+
 	return Macro_LastPointAtLoc();
 }
 
@@ -3488,6 +3511,8 @@ void TP_Init (void)
 	Cvar_Register(&tp_bestweaponammo_format_nails);
 	Cvar_Register(&tp_bestweaponammo_format_rockets);
 	Cvar_Register(&tp_bestweaponammo_format_cells);
+	Cvar_Register(&tp_tooksilent);
+	Cvar_Register(&tp_pointsilent);
 	Cvar_Register(&tp_tooktimeout);
 	Cvar_Register(&tp_pointtimeout);
 	Cvar_Register(&tp_poweruptextstyle);

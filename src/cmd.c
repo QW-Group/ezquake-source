@@ -2158,6 +2158,9 @@ static void Cmd_ExecuteStringEx (cbuf_t *context, char *text)
 	oldcontext = cbuf_current;
 	cbuf_current = context;
 
+#ifndef SERVERONLY
+	tp_cancel_team_message = false;
+#endif
 	Cmd_ExpandString(text, text_exp);
 	Cmd_TokenizeStringEx2(&cmd_tokenizecontext, text_exp, cl_curlybraces.integer);
 

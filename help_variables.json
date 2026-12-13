@@ -21512,6 +21512,12 @@
         }
       ]
     },
+    "tp_pointsilent": {
+      "default": "0",
+      "desc": "Skip say_team messages containing %x, %t, $point or $pointatloc when pointing at nothing.",
+      "group-id": "49",
+      "type": "boolean"
+    },
     "tp_pointtimeout": {
       "default": "15",
       "desc": "Time (in seconds) before the last pointed item (%j) is cleared.",
@@ -21539,6 +21545,12 @@
       "desc": "SoundTrigger like proxys.\nA SoundTrigger must be terminated by either a CR, LF or filter. The .wav extension is not required at the end.\nTrigger is a character before the sound file.\n\nExample:\nfilter #a\nsay_team I'm at %l ~location.wav\"\nsay_team ~location.wav$\\me: I'm at %l #a\"\nsay_team ~location$\\me: I'm at %l #a\"\nsay_team I'm at %l ~location #a\"",
       "group-id": "49",
       "type": "string"
+    },
+    "tp_tooksilent": {
+      "default": "0",
+      "desc": "Skip say_team messages containing %X, %i, $took or $tookatloc when there is no recent pickup.",
+      "group-id": "49",
+      "type": "boolean"
     },
     "tp_tooktimeout": {
       "default": "15",
