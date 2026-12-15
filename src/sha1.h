@@ -24,9 +24,9 @@ typedef struct {
 } SHA1_CTX;
 
 #define DIGEST_SIZE 20
-void SHA1Transform(unsigned int state[5], unsigned char buffer[64]);
+void SHA1Transform(unsigned int state[5], const unsigned char* buffer);
 void SHA1Init(SHA1_CTX* context);
-void SHA1Update(SHA1_CTX* context, unsigned char* data, size_t len);
+void SHA1Update(SHA1_CTX* context, const unsigned char* data, size_t len);
 void SHA1Final(unsigned char digest[DIGEST_SIZE], SHA1_CTX* context);
 
 #define rol(value, bits) (((value) << (bits)) | ((value) >> (32 - (bits))))
