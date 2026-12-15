@@ -451,12 +451,11 @@ static void GLC_DrawSkyFace(int axis, qbool multitexture)
 	int i, j;
 	vec3_t vecs[4];
 	float s, t;
-	int v;
 	float fstep = 2.0 / SUBDIVISIONS;
 	float skyrange = R_FarPlaneZ() * 0.577; // 0.577 < 1/sqrt(3)
 
 	GLC_Begin(GL_QUADS);
-	for (v = 0, i = 0; i < SUBDIVISIONS; i++, v++)
+	for (i = 0; i < SUBDIVISIONS; i++)
 	{
 		s = (float)(i*2 - SUBDIVISIONS) / SUBDIVISIONS;
 
@@ -464,7 +463,7 @@ static void GLC_DrawSkyFace(int axis, qbool multitexture)
 			continue;
 		}
 
-		for (j = 0; j < SUBDIVISIONS; j++, v++) {
+		for (j = 0; j < SUBDIVISIONS; j++) {
 			t = (float)(j * 2 - SUBDIVISIONS) / SUBDIVISIONS;
 
 			if (t + fstep < skymins[1][axis] || t > skymaxs[1][axis]) {
