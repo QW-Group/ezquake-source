@@ -412,8 +412,7 @@ wchar *decode_string (const char *s)
 		}
 
 		q++;	// skip the :
-		assert (q - p <= sizeof(encoding));
-		strlcpy (encoding, p, q - p);
+		strlcpy (encoding, p, min(q - p, sizeof(encoding)));
 		
 		r = strstr(q, "`=");
 		if (!r) {
