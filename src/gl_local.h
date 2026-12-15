@@ -261,6 +261,13 @@ GLenum GL_ProcessAllErrors(const char* message);
 #ifdef WITH_RENDERING_TRACE
 #define GL_ProcessErrors GL_ProcessAllErrors
 
+// Wrappers without arguments, or never called, leave the format string unread
+#ifdef __GNUC__
+#define GL_FORMAT_STRING_UNUSED __attribute__((unused))
+#else
+#define GL_FORMAT_STRING_UNUSED
+#endif
+
 #define GL_LoadRequiredFunction(varName, functionName)           (((varName) = (functionName##_t)SDL_GL_GetProcAddress(#functionName)) != NULL)
 #define GL_LoadMandatoryFunction(functionName,testFlag)          { testFlag &= ((q##functionName##_impl = (functionName##_t)SDL_GL_GetProcAddress(#functionName)) != NULL); }
 #define GL_LoadMandatoryFunctionEXT(functionName,testFlag)       { testFlag &= ((q##functionName##_impl = (functionName##_t)SDL_GL_GetProcAddress(#functionName "EXT")) != NULL); }
@@ -273,11 +280,11 @@ GLenum GL_ProcessAllErrors(const char* message);
 #define GL_StaticProcedureDeclaration(name, formatString, ...) \
 	typedef void (APIENTRY *name ## _t)(__VA_ARGS__); \
 	static name ## _t    q ## name ## _impl; \
-	static const char* q ## name ## _formatString = formatString;
+	static const char* q ## name ## _formatString GL_FORMAT_STRING_UNUSED = formatString;
 #define GL_StaticFunctionDeclaration(name, formatString, resultFormatString, returnType, ...)\
 	typedef returnType (APIENTRY *name ## _t)(__VA_ARGS__); \
 	static name ## _t    q ## name ## _impl; \
-	static const char* q ## name ## _formatString = formatString; \
+	static const char* q ## name ## _formatString GL_FORMAT_STRING_UNUSED = formatString; \
 	static const char* q ## name ## _resultString = resultFormatString; \
 	static returnType GL_Wrapper_ ## name(__VA_ARGS__)
 
