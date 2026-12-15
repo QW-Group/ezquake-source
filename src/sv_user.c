@@ -5379,6 +5379,7 @@ void SV_ExecuteClientMessage (client_t *cl)
 			else {
 				Con_Printf("SV_ReadClientMessage: unknown debug message type %d\n", type);
 				SV_DropClient(cl);
+				return;
 			}
 			break;
 		}
