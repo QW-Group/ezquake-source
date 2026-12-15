@@ -265,7 +265,7 @@ static void SV_BroadcastQueryMaster(socket_t sock, netadr_t *naddr, netadr_t *se
 	// This is the header we expect to receive from the master server.
 	static const char header[] = { 0xff, 0xff, 0xff, 0xff, 0x64, 0x0a };
 
-	const size_t header_size = sizeof(header);
+	const int header_size = (int)sizeof(header);
 	const int addr_size = 6;
 	struct sockaddr_storage addr;
 	netadr_t new_addr = {.type = NA_IP};

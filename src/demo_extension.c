@@ -101,7 +101,7 @@ qbool DemoExtension_LoadFile(const char *path, byte **data, int *len)
 	}
 
 	*data = loaded;
-	*len = unpacked_len;
+	*len = (int)unpacked_len;
 	return true;
 #else
 	return false;

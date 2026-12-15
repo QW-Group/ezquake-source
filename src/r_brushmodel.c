@@ -52,7 +52,7 @@ void R_BrushModelEnsureIndexCapacity(size_t required)
 		capacity = min(capacity * 2, maximum);
 	}
 	modelIndexes = Q_realloc(modelIndexes, capacity * sizeof(*modelIndexes));
-	modelIndexMaximum = capacity;
+	modelIndexMaximum = (unsigned int)capacity;
 }
 
 static int R_BrushModelMeasureVBOSize(model_t* m);

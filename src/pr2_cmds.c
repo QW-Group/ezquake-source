@@ -2628,7 +2628,7 @@ int PF2_QVMstrftime(char *valbuff, int sizebuff, char *fmt, int offset)
 		return 0;
 	}
 
-	ret = strftime(valbuff, sizebuff-1, fmt, newtime);
+	ret = (int)strftime(valbuff, sizebuff-1, fmt, newtime);
 
 	if (!ret) {
 		valbuff[0] = 0; // or may be better set to "#bad date#" ?
