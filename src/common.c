@@ -452,7 +452,20 @@ qbool COM_WriteToUniqueTempFile(char *path, int path_buffer_size, const char* ex
 			return false;
 		}
 
-		write(fd, buffer, bytes);
+		while (bytes > 0) {
+			ssize_t written = write(fd, buffer, bytes);
+
+			if (written < 0) {
+				if (errno == EINTR) {
+					continue;
+				}
+				close(fd);
+				unlink(path);
+				return false;
+			}
+			buffer += written;
+			bytes -= written;
+		}
 
 		close(fd);
 		return true;
