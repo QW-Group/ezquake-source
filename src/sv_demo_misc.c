@@ -569,7 +569,7 @@ char *SV_MVDNum (int num)
 char *SV_MVDName2Txt (const char *name)
 {
 	char	s[MAX_OSPATH];
-	int		len;
+	size_t	len;
 
 	PCRE2_SIZE	error_offset;
 	pcre2_code	*preg;

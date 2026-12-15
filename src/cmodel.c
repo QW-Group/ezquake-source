@@ -1245,7 +1245,7 @@ static void CM_MakeHull0(void)
 CM_LoadPlanes
 =================
 */
-static void CM_LoadPlanes(byte *buffer, size_t length)
+static void CM_LoadPlanes(byte *buffer, int length)
 {
 	int i, j, count, bits;
 	mplane_t *out;

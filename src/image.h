@@ -39,7 +39,7 @@ typedef struct
 {
 	byte *data;
 	png_textp textchunks;
-	size_t text_count;
+	int text_count;
 } png_data;
 
 png_data *Image_LoadPNGData(vfsfile_t *vin, const char *filename, int matchwidth, int matchheight, qbool load_text, int *real_width, int *real_height);
