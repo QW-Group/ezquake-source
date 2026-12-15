@@ -449,6 +449,14 @@ void S_FlushSoundCache(void)
 	}
 	if (snd_started) {
 		S_FModCheckExtraSounds();
+
+		// S_UpdateAmbientSounds hands these to the mixer unloaded, which would
+		// then load them on the audio thread through the hunk
+		for (i = 0; s_precache.value && i < NUM_AMBIENTS; ++i) {
+			if (ambient_sfx[i]) {
+				S_LoadSound(ambient_sfx[i]);
+			}
+		}
 	}
 }
 
