@@ -1409,7 +1409,7 @@ void SV_UpdateClientStats (client_t *client)
 	const char *statss[MAX_SV_STATS];
 
 	memset (statsf, 0, sizeof(statsf));
-	memset (statss, 0, sizeof(statss));
+	memset ((void *)statss, 0, sizeof(statss));
 #endif
 
 	memset (statsi, 0, sizeof(statsi));
@@ -2149,7 +2149,7 @@ void MVD_WriteStats(void)
 		memset (statsi, 0, sizeof(statsi));
 #ifdef SV_HAS_CSQC
 		memset (statsf, 0, sizeof(statsf));
-		memset (statss, 0, sizeof(statss));
+		memset ((void *)statss, 0, sizeof(statss));
 #endif
 
 		statsi[STAT_HEALTH] = ent->v->health;
