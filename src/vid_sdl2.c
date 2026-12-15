@@ -567,16 +567,15 @@ static void window_event(SDL_Event *event)
 			break;
 
 		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-			if (!(flags & SDL_WINDOW_FULLSCREEN) && !r_fullscreen.integer) {
-				glConfig.vidWidth = event->window.data1;
-				glConfig.vidHeight = event->window.data2;
-				if (r_win_save_size.integer) {
-					Cvar_LatchedSetValue(&vid_win_width, event->window.data1);
-					Cvar_LatchedSetValue(&vid_win_height, event->window.data2);
-				}
-				if (!r_conwidth.integer || !r_conheight.integer)
-					VID_UpdateConRes();
+			// The fullscreen size can arrive after the first frame, so follow it in fullscreen too
+			glConfig.vidWidth = event->window.data1;
+			glConfig.vidHeight = event->window.data2;
+			if (!(flags & SDL_WINDOW_FULLSCREEN) && !r_fullscreen.integer && r_win_save_size.integer) {
+				Cvar_LatchedSetValue(&vid_win_width, event->window.data1);
+				Cvar_LatchedSetValue(&vid_win_height, event->window.data2);
 			}
+			if (!r_conwidth.integer || !r_conheight.integer)
+				VID_UpdateConRes();
 			if (renderer.InvalidateViewport)
 				renderer.InvalidateViewport();
 			break;
