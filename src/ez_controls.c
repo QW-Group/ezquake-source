@@ -1631,8 +1631,8 @@ static void EZ_control_CalculatePositionPercentages(ez_control_t *self)
 	{
 		ez_control_t *p = self->parent;
 		// TODO: Should we ever use the normal width of the parent here? If the control is out of the parents view port in this case, it will never be visible.
-		int p_width		= (self->int_flags & control_anchor_viewport) ? p->width  : p->virtual_width;
-		int p_height	= (self->int_flags & control_anchor_viewport) ? p->height : p->virtual_height;
+		int p_width		= (self->ext_flags & control_anchor_viewport) ? p->width  : p->virtual_width;
+		int p_height	= (self->ext_flags & control_anchor_viewport) ? p->height : p->virtual_height;
 
 		self->x_percent = self->x / (float)p_width;
 		self->y_percent = self->y / (float)p_height;
