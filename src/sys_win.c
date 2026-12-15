@@ -252,8 +252,9 @@ void OnChange_sys_highpriority (cvar_t *var, char *s, qbool *cancel)
 /// turn back on screen saver and monitor power off
 static void Sys_RestoreScreenSaving(void)
 {
-    if (ScreenSaver_isDisabled)
+    if (ScreenSaver_isDisabled) {
         SystemParametersInfo(SPI_SETSCREENSAVEACTIVE, TRUE, 0, SPIF_SENDWININICHANGE);
+    }
 
 	if (PowerOff_isDisabled)
 		SystemParametersInfo(SPI_SETPOWEROFFACTIVE, TRUE, 0, SPIF_SENDWININICHANGE);
