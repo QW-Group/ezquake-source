@@ -119,6 +119,15 @@ else()
     if(HAS_UNUSED_RESULT)
         add_compile_options("-Werror=unused-result")
     endif()
+    # Clang's counterpart of MSVC C5287
+    check_c_compiler_flag("-Wenum-enum-conversion" HAS_ENUM_ENUM_CONVERSION)
+    if(HAS_ENUM_ENUM_CONVERSION)
+        add_compile_options("-Werror=enum-enum-conversion")
+    endif()
+    check_c_compiler_flag("-Wstring-plus-int" HAS_STRING_PLUS_INT)
+    if(HAS_STRING_PLUS_INT)
+        add_compile_options("-Werror=string-plus-int")
+    endif()
 
     # Const-preserving strchr and friends; _DEFAULT_SOURCE keeps the implicit defaults
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
