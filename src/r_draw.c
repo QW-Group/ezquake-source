@@ -361,6 +361,7 @@ mpic_t *Draw_CacheWadPic(char *name, int code)
 	qbool optional_face = code == WADPIC_FACE_QUADINVU ||
 		code == WADPIC_FACE_QUADINVI || code == WADPIC_FACE_QUADINVUI;
 	qbool missing_optional_lump = true;
+	const int flags = TEX_ALPHA | TEX_CONSERVATIVE_ALLOW;
 	qpic_t *p;
 	mpic_t *pic, *pic_24bit;
 	wadpic_t* wadpic = NULL;
@@ -382,8 +383,8 @@ mpic_t *Draw_CacheWadPic(char *name, int code)
 		wadpic->pic = pic;
 	}
 
-	if ((pic_24bit = R_LoadPicImage(va("textures/wad/%s", name), name, 0, 0, TEX_ALPHA)) ||
-		(pic_24bit = R_LoadPicImage(va("gfx/%s", name), name, 0, 0, TEX_ALPHA)))
+	if ((pic_24bit = R_LoadPicImage(va("textures/wad/%s", name), name, 0, 0, flags)) ||
+		(pic_24bit = R_LoadPicImage(va("gfx/%s", name), name, 0, 0, flags)))
 	{
 		if (missing_optional_lump) {
 			pic = &optional_faces[code - WADPIC_FACE_QUADINVU];
