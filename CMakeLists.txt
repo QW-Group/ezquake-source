@@ -120,6 +120,11 @@ else()
         add_compile_options("-Werror=unused-result")
     endif()
 
+    # Const-preserving strchr and friends; _DEFAULT_SOURCE keeps the implicit defaults
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_compile_definitions(_ISOC23_SOURCE _DEFAULT_SOURCE)
+    endif()
+
     check_c_compiler_flag("-Wstrlcpy-strlcat-size" HAS_STRLCPY_STRLCAT_SIZE)
     if(HAS_STRLCPY_STRLCAT_SIZE)
         add_compile_options("-Werror=strlcpy-strlcat-size")
