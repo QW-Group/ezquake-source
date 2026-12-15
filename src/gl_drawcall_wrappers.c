@@ -38,7 +38,7 @@ GL_StaticProcedureDeclaration(glMultiDrawElementsIndirect, "mode=%u, type=%u, in
 GL_StaticProcedureDeclaration(glDrawArraysInstancedBaseInstance, "mode=%u, first=%d, count=%d, primcount=%d, baseinstance=%u", GLenum mode, GLint first, GLsizei count, GLsizei primcount, GLuint baseinstance)
 GL_StaticProcedureDeclaration(glDrawElementsInstancedBaseInstance, "mode=%u, count=%d, type=%u, indices=%p, primcount=%d, baseinstance=%d", GLenum mode, GLsizei count, GLenum type, const void* indices, GLsizei primcount, GLuint baseinstance)
 GL_StaticProcedureDeclaration(glDrawElementsInstancedBaseVertexBaseInstance, "mode=%u, count=%d, type=%u, indices=%p, primcount=%d, basevertex=%d, baseinstance=%u", GLenum mode, GLsizei count, GLenum type, GLvoid* indices, GLsizei primcount, GLint basevertex, GLuint baseinstance)
-GL_StaticProcedureDeclaration(glDrawElementsIndirect, "mode=%u, type=%u, indirect=%p", GLenum mode, GLenum type, GLvoid* indirect)
+GL_StaticProcedureDeclaration(glDrawElementsIndirect, "mode=%u, type=%u, indirect=%p", GLenum mode, GLenum type, const void* indirect)
 GL_StaticProcedureDeclaration(glDrawArraysIndirect, "mode=%u, indirect=%p", GLenum mode, const void* indirect)
 GL_StaticProcedureDeclaration(glUniformBlockBinding, "program=%u, index=%u, binding=%u", GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding)
 GL_StaticFunctionDeclaration(glGetUniformBlockIndex, "program=%u, name=%s", "returns %u", GLuint, GLuint program, const GLchar *uniformBlockName)
