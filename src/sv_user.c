@@ -443,7 +443,7 @@ static void Cmd_New_f (void)
 	if (sv_client->fteprotocolextensions & FTE_PEXT_TRANS)
 	{
 		const char *client_string = Info_Get(&sv_client->_userinfo_ctx_, "*client");
-		char *ptr = strchr(client_string, ' ');
+		const char *ptr = strchr(client_string, ' ');
 		if (ptr != NULL) {
 			ptr++;
 			if (strncmp(client_string, "ezQuake", 7) == 0 && *ptr != '\0')
