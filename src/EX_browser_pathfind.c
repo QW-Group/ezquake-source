@@ -657,7 +657,7 @@ static qbool SB_Proxy_WriteTCP(proxy_query_request_t *item)
 		item->state = PROXY_TCP_SENDING;
 		item->deadline = item->tcp_started + PROXY_TCP_HEADER_TIMEOUT;
 	}
-	result = send(item->sock, PROXY_TCP_QUERY + item->sent, (int)(length - item->sent), flags);
+	result = send(item->sock, &PROXY_TCP_QUERY[item->sent], (int)(length - item->sent), flags);
 	if (result <= 0) {
 		return result == SOCKET_ERROR && SB_Proxy_WouldBlock(qerrno);
 	}

@@ -43,8 +43,6 @@ qbool VID_VsyncLagEnabled(void)
 
 void VID_RenderFrameEnd(void)
 {
-	extern double render_frame_end;
-
 	if (VID_VsyncLagEnabled()) {
 		render_frame_end = Sys_DoubleTime();
 	}

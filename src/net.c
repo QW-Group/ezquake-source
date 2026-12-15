@@ -1781,7 +1781,9 @@ void NET_GetLocalAddress (socket_t socket, netadr_t *out)
 	struct sockaddr_storage address;
 	socklen_t namelen;
 	netadr_t adr = {0};
+#ifndef SERVERONLY
 	qbool notvalid = false;
+#endif
 
 	strlcpy (buff, "localhost", sizeof (buff));
 	gethostname (buff, sizeof (buff));
@@ -1792,7 +1794,9 @@ void NET_GetLocalAddress (socket_t socket, netadr_t *out)
 
 	namelen = sizeof(address);
 	if (getsockname (socket, (struct sockaddr *)&address, &namelen) == -1) {
+#ifndef SERVERONLY
 		notvalid = true;
+#endif
 		memset(&address, 0, sizeof(address));
 		address.ss_family = AF_INET;
 //		Sys_Error ("NET_Init: getsockname:", strerror(qerrno));

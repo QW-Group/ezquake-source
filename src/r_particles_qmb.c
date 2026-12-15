@@ -277,7 +277,7 @@ static void QMB_AddParticleType(part_type_t id, part_draw_t drawtype, int blendt
 	type->move = move;
 	type->custom = custom;
 	type->verts_per_primitive = verts_per_primitive;
-	type->billboard_type = SPRITE3D_PARTICLES_NEW_p_spark + id;
+	type->billboard_type = SPRITE3D_PARTICLES_NEW_p_spark + (int)id;
 	assert(type->billboard_type < SPRITE3D_PARTICLES_NEW_LIMIT);
 	particle_type_index[id] = *count;
 	*count = *count + 1;

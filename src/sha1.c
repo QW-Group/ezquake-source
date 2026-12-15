@@ -23,7 +23,7 @@ A million repetitions of "a"
 
 /* Hash a single 512-bit block. This is the core of the algorithm. */
 
-void SHA1Transform(unsigned int state[5], unsigned char buffer[64])
+void SHA1Transform(unsigned int state[5], const unsigned char* buffer)
 {
     unsigned int a, b, c, d, e;
     typedef union {
@@ -92,7 +92,7 @@ void SHA1Init(SHA1_CTX* context)
 
 /* Run your data through this. */
 
-void SHA1Update(SHA1_CTX* context, unsigned char* data, size_t len)
+void SHA1Update(SHA1_CTX* context, const unsigned char* data, size_t len)
 {
 	volatile unsigned int i, j;
 

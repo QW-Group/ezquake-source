@@ -97,7 +97,7 @@ void HUD_Sort_Scoreboard(int flags);
 extern int active_player_position;
 extern int active_team_position;
 
-void SCR_HUD_MultiLineString(hud_t* hud, const char* in, qbool large_font, int alignment, float scale, qbool proportional);
+void SCR_HUD_MultiLineString(hud_t* hud, char* in, qbool large_font, int alignment, float scale, qbool proportional);
 
 float SCR_HUD_TotalStrength(float health, float armorValue, float armorType);
 

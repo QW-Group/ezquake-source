@@ -1618,7 +1618,7 @@ static void GLC_VerifyArray(glc_vertex_array_element_t* arr, GLenum enabled, GLe
 			GL_BuiltinProcedure(glGetIntegerv, "name=%u, output=%p", size, &arr->size);
 		}
 		GL_BuiltinProcedure(glGetIntegerv, "name=%u, output=%p", stride, &arr->stride);
-		GL_BuiltinProcedure(glGetIntegerv, "name=%u, output=%p", type, &arr->type);
+		GL_BuiltinProcedure(glGetIntegerv, "name=%u, output=%p", type, (GLint*)&arr->type);
 	}
 	else {
 		memset(arr, 0, sizeof(*arr));
@@ -1648,7 +1648,7 @@ static void GLC_DownloadVAOState(rendering_state_t* state)
 				GLC_ClientActiveTexture(GL_TEXTURE0 + i);
 				GLC_VerifyArray(&state->textureUnits[i].va, GL_TEXTURE_COORD_ARRAY, GL_TEXTURE_COORD_ARRAY_BUFFER_BINDING, GL_TEXTURE_COORD_ARRAY_POINTER, GL_TEXTURE_COORD_ARRAY_SIZE, GL_TEXTURE_COORD_ARRAY_STRIDE, GL_TEXTURE_COORD_ARRAY_TYPE);
 				GL_SelectTexture(GL_TEXTURE0 + i);
-				GL_BuiltinProcedure(glGetTexEnviv, "target=%u, pname=%u, params=%p", GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, &texture_modes[i]);
+				GL_BuiltinProcedure(glGetTexEnviv, "target=%u, pname=%u, params=%p", GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, (GLint*)&texture_modes[i]);
 				state->textureUnits[i].mode = GL_FindSpecificInEnum(texture_modes[i], glTextureEnvModeValues, sizeof(glTextureEnvModeValues) / sizeof(glTextureEnvModeValues[0]));
 				state->textureUnits[i].enabled = GL_IsEnabled(GL_TEXTURE_2D);
 			}
@@ -1728,12 +1728,12 @@ static void GL_DownloadTextureUnitState(GLuint* bound_textures, GLuint* bound_ar
 		bound_cubemaps[i] = bound_textures[i] = bound_arrays[i] = 0;
 
 		GL_SelectTexture(GL_TEXTURE0 + i);
-		glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound_textures[i]);
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, (GLint*)&bound_textures[i]);
 		if (GL_Supported(R_SUPPORT_TEXTURE_ARRAYS)) {
-			glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &bound_arrays[i]);
+			glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, (GLint*)&bound_arrays[i]);
 		}
 		if (GL_Supported(R_SUPPORT_CUBE_MAPS)) {
-			glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, &bound_cubemaps[i]);
+			glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, (GLint*)&bound_cubemaps[i]);
 		}
 	}
 }

@@ -507,12 +507,10 @@ void DumpHUD262(FILE *f)
 	hud_element_t *elem;
 	char *type;
 	char *param;
-	int i, mask;
+	int mask;
 	extern hud_element_t *hud_list;
 
-	elem = hud_list;
-
-	for(i = 0; elem; elem = elem->next, i++) {
+	for(elem = hud_list; elem; elem = elem->next) {
 		if (elem->flags & HUD_CVAR) {
 			type = "cvar";
 			param = ((cvar_t*)elem->contents)->name;

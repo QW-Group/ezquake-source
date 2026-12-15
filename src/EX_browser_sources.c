@@ -927,11 +927,12 @@ void Reload_Sources(void)
     //Com_Printf("Read %d sources for Server Browser\n", sourcesn);
 
     // update all file sources
-    for (i=0; i < sourcesn; i++)
+    for (i=0; i < sourcesn; i++) {
         if (sources[i]->type == type_file)
             Update_Source(sources[i]);
         else if (sources[i]->type == type_master || sources[i]->type == type_url)
             Precache_Source(sources[i]);
+    }
 
 	SB_ServerList_Invalidate();
     resort_sources = 1;

@@ -381,10 +381,12 @@ qbool COM_WriteToUniqueTempFileVFS(char* path, int path_buffer_size, const char*
 	if (!buffer) {
 		return false;
 	}
-	VFS_READ(input, buffer, (int)bytes, &err);
+	result = VFS_READ(input, buffer, (int)bytes, &err) == (int)bytes;
 	VFS_SEEK(input, 0, SEEK_SET);
 
-	result = COM_WriteToUniqueTempFile(path, path_buffer_size, ext, buffer, bytes);
+	if (result) {
+		result = COM_WriteToUniqueTempFile(path, path_buffer_size, ext, buffer, bytes);
+	}
 	Q_free(buffer);
 	return result;
 }
@@ -452,7 +454,20 @@ qbool COM_WriteToUniqueTempFile(char *path, int path_buffer_size, const char* ex
 			return false;
 		}
 
-		write(fd, buffer, bytes);
+		while (bytes > 0) {
+			ssize_t written = write(fd, buffer, bytes);
+
+			if (written < 0) {
+				if (errno == EINTR) {
+					continue;
+				}
+				close(fd);
+				unlink(path);
+				return false;
+			}
+			buffer += written;
+			bytes -= written;
+		}
 
 		close(fd);
 		return true;

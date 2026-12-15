@@ -3280,7 +3280,12 @@ static void PlayQWZDemo(const char* name)
 	char* initialName = NULL;
 	memset(tempqwz_name, 0, sizeof(tempqwz_name));
 	if (playbackfile) {
-		COM_WriteToUniqueTempFileVFS(qwz_name, sizeof(qwz_name), ".qwz", playbackfile);
+		if (!COM_WriteToUniqueTempFileVFS(qwz_name, sizeof(qwz_name), ".qwz", playbackfile)) {
+			Com_Printf("Error: Couldn't write %s to a temporary file\n", COM_SkipPath(name));
+			VFS_CLOSE(playbackfile);
+			playbackfile = NULL;
+			return;
+		}
 
 		// Store the temporary path here so we can delete it when decompression is finished
 		strlcpy(tempqwz_name, qwz_name, sizeof(tempqwz_name));

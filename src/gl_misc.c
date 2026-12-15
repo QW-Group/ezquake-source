@@ -83,8 +83,6 @@ void GL_EnsureFinished(void)
 	glFinish();
 }
 
-GLenum GL_ProcessErrors(const char* message);
-
 GLenum GL_ProcessAllErrors(const char* message)
 {
 	GLenum error = glGetError();

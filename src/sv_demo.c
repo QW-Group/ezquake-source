@@ -2113,7 +2113,7 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 		memset(statsi, 0, sizeof(statsi));
 #ifdef SV_HAS_CSQC
 		memset(statsf, 0, sizeof(statsf));
-		memset(statss, 0, sizeof(statss));
+		memset((void *)statss, 0, sizeof(statss));
 #endif
 
 		statsi[STAT_HEALTH]       = ent->v->health;
