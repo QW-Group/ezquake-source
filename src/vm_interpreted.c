@@ -479,7 +479,7 @@ nextInstruction2:
 			break;
 
 		case OP_NEGI:
-			*opStack = -r0.u;
+			*opStack = 0u - r0.u;
 			break;
 
 		case OP_ADD:
