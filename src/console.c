@@ -871,17 +871,16 @@ void SCR_DrawNotify(int posX, int posY, float scale, int notifyTime, int notifyL
 			clearnotify = 0;
 			scr_copytop = 1;
 
-			int printed = 0;
-			int last = idx + con_linewidth - 1;
-			while (last > idx && (con.text + last)[0] == 32) {
-				--last;
+			int end = idx + con_linewidth;
+			while (end > idx && con.text[end - 1] == ' ') {
+				--end;
 			}
 
-			while (last > idx) {
-				printed = Draw_ConsoleString(posX, v + posY, con.text + idx, con.clr + idx, min(notifyCols, last - idx + 1), 0, scale, proportional);
+			while (idx < end) {
+				int printed = Draw_ConsoleString(posX, v + posY, con.text + idx, con.clr + idx, min(notifyCols, end - idx), 0, scale, proportional);
 				idx += printed;
 				v += (8 * scale);
-				if (printed == 0 || con.text[idx] == 0 || con.text[idx] == 0x80) {
+				if (printed == 0 || idx >= end || con.text[idx] == 0 || con.text[idx] == 0x80) {
 					break;
 				}
 			}
