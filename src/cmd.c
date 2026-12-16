@@ -2371,11 +2371,12 @@ checkaliases:
 	}
 #endif
 
+#ifndef SERVERONLY
+	if (!cl_warncmd.integer && !developer.integer)
+		goto done;
+#endif
 	if (cbuf_current != &cbuf_svc)
-	{
-		if (cl_warncmd.integer || developer.integer)
-			Com_Printf ("Unknown command \"%s\"\n", Cmd_Argv(0));
-	}
+		Com_Printf ("Unknown command \"%s\"\n", Cmd_Argv(0));
 
 done:
 	cbuf_current = oldcontext;
