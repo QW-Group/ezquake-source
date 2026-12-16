@@ -410,6 +410,7 @@ typedef struct client_s
 	double          whensaid[10];           // JACK: For floodprots
 	int             whensaidhead;           // Head value for floodprots
 	double          lockedtill;
+	qbool           penalties_restored;
 
 	FILE			*upload;
 	char			uploadfn[MAX_QPATH];
