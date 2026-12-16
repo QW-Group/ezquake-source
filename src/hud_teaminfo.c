@@ -87,7 +87,7 @@ static int HUD_CompareTeamInfoSlots(const void* lhs_, const void* rhs_)
 
 void SCR_HUD_DrawTeamInfo(hud_t *hud)
 {
-	int x, y, _y, width, height;
+	int x, y, _y, width, height, offset_x;
 	int i, j, k, slots[MAX_CLIENTS], slots_num, maxname, maxloc;
 	char tmp[1024], *nick;
 	float header_spacing;
@@ -185,8 +185,10 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 	width = SCR_HudDrawTeamInfoPlayer(&ti_clients[0], 0, 0, maxname, maxloc, true, hud_teaminfo_scale->value, hud_teaminfo_layout->string, hud_teaminfo_weapon_style->integer, hud_teaminfo_show_ammo->integer, hud_teaminfo_show_countdown->integer, hud_teaminfo_armor_style->integer, hud_teaminfo_powerup_style->integer, hud_teaminfo_flag_style->integer, hud_teaminfo_low_health->integer, hud_teaminfo_proportional->integer);
 	height = FONTWIDTH * hud_teaminfo_scale->value * (hud_teaminfo_show_enemies->integer && hud_teaminfo_show_headers->integer ? slots_num + max(2 * n_teams - 1, 0) * header_spacing : slots_num);
 
+	// The measured width already includes scaling. Move the frame and rows together.
+	offset_x = hud_teaminfo_align_right->value ? -width : 0;
 	if (hud_editor) {
-		HUD_PrepareDraw(hud, width, FONTWIDTH, &x, &y);
+		HUD_PrepareDrawWithOffset(hud, width, FONTWIDTH, offset_x, &x, &y);
 	}
 
 	if (!slots_num) {
@@ -198,12 +200,11 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 		return;
 	}
 
-	if (!HUD_PrepareDraw(hud, width, height, &x, &y)) {
+	if (!HUD_PrepareDrawWithOffset(hud, width, height, offset_x, &x, &y)) {
 		return;
 	}
 
 	_y = y;
-	x = (hud_teaminfo_align_right->value ? x - (width * (FONTWIDTH * hud_teaminfo_scale->value)) : x);
 
 	// If multiple teams are displayed then sort the display and print team header on overlay
 	k = 0;
