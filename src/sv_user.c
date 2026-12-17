@@ -382,10 +382,12 @@ static void Cmd_New_f (void)
 			return;
 		}
 
-		//bliP: cuff, mute ->
-		sv_client->lockedtill = SV_RestorePenaltyFilter(sv_client, ft_mute);
-		sv_client->cuff_time = SV_RestorePenaltyFilter(sv_client, ft_cuff);
-		//<-
+		// Map changes repeat signon without saving the connected player's penalties.
+		if (!sv_client->penalties_restored) {
+			sv_client->lockedtill = SV_RestorePenaltyFilter(sv_client, ft_mute);
+			sv_client->cuff_time = SV_RestorePenaltyFilter(sv_client, ft_cuff);
+			sv_client->penalties_restored = true;
+		}
 	}
 	// send the info about the new client to all connected clients
 	//	SV_FullClientUpdate (sv_client, &sv.reliable_datagram);
