@@ -786,12 +786,21 @@ void SCR_HUD_DrawStaticText(hud_t *hud)
 	SCR_HUD_MultiLineString(hud, TP_ParseFunChars(in, false), hud_statictext_big->integer, alignment, hud_statictext_scale->value, hud_statictext_proportional->integer);
 }
 
+static float SCR_HUD_LineWidth(const char *line, qbool large_font, float scale, qbool proportional)
+{
+	if (large_font) {
+		return SCR_WadStringWidth(line, scale);
+	}
+
+	return Draw_StringLengthColorsByTerminator(line, -1, scale, proportional, '\r');
+}
+
 void SCR_HUD_MultiLineString(hud_t* hud, char* in, qbool large_font, int alignment, float scale, qbool proportional)
 {
 	// find carriage returns
 	int x, y;
 	char *line_start = in;
-	int max_length = Draw_StringLengthColorsByTerminator(line_start, -1, scale, proportional, '\r');
+	int max_length = SCR_HUD_LineWidth(line_start, large_font, scale, proportional);
 	char* line_end;
 	int lines = 0;
 	int character_height;
@@ -800,7 +809,7 @@ void SCR_HUD_MultiLineString(hud_t* hud, char* in, qbool large_font, int alignme
 		int line_length;
 
 		line_start = line_end + 1;
-		line_length = Draw_StringLengthColorsByTerminator(line_start, -1, scale, proportional, '\r');
+		line_length = SCR_HUD_LineWidth(line_start, large_font, scale, proportional);
 		max_length = max(max_length, line_length);
 
 		++lines;
@@ -831,11 +840,11 @@ void SCR_HUD_MultiLineString(hud_t* hud, char* in, qbool large_font, int alignme
 
 			if (alignment == 1) {
 				// Right-justified
-				line_x += (max_length - Draw_StringLengthColors(line_start, -1, scale, proportional));
+				line_x += (max_length - SCR_HUD_LineWidth(line_start, large_font, scale, proportional));
 			}
 			else if (alignment == 2) {
 				// Centered
-				line_x += (max_length - Draw_StringLengthColors(line_start, -1, scale, proportional)) / 2;
+				line_x += (max_length - SCR_HUD_LineWidth(line_start, large_font, scale, proportional)) / 2;
 			}
 
 			if (large_font) {
