@@ -2030,21 +2030,34 @@ static void SV_Say (qbool team)
 		snprintf(text, sizeof(text), "%s\n", p);
 	}
 
+	if (!sv_client->logged && !sv_client->logged_in_via_web)
+	{
+		SV_ParseLogin(sv_client);
+		return;
+	}
+
 #ifdef SV_HAS_BROADCAST
 	if (!team && strncmp(text, BROADCAST_PREFIX, BROADCAST_PREFIX_LEN) == 0)
 	{
+		// a saved mute is restored in Cmd_New_f once the login is settled; nothing goes out before that.
+		if (!sv_client->penalties_restored)
+		{
+			return;
+		}
+
+		// the mute test further down would be too late here, and is skipped when the mod handles say.
+		if (curtime < sv_client->lockedtill)
+		{
+			SV_ClientPrintf(sv_client, PRINT_CHAT, "You can't talk for %d more seconds\n", (int) (sv_client->lockedtill - curtime));
+			return;
+		}
+
 		if (!SV_Broadcast(text+BROADCAST_PREFIX_LEN))
 		{
 			return;
 		}
 	}
 #endif
-
-	if (!sv_client->logged && !sv_client->logged_in_via_web)
-	{
-		SV_ParseLogin(sv_client);
-		return;
-	}
 
 	// try handle say in the mod.
 	SV_EndRedirect ();
