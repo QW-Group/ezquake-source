@@ -420,7 +420,11 @@ void Web_PostResponse(web_request_data_t* req, qbool valid)
 					// Ok - could be demo_dir, or full path
 					char demoName[MAX_OSPATH];
 
-					if (sv_demoDir.string[0]) {
+					// a demo still being recorded, or never finished, is not offered
+					if (!upload[6] || SV_DemoIsHiddenName(upload + 6)) {
+						Con_Printf("Upload request deemed unsafe, ignoring...\n");
+					}
+					else if (sv_demoDir.string[0]) {
 						char url[512];
 						struct curl_httppost *first_form_ptr = NULL;
 						struct curl_httppost *last_form_ptr = NULL;
@@ -578,7 +582,7 @@ static void Web_PostFileRequest_f(void)
 	struct curl_httppost* first_form_ptr = NULL;
 	struct curl_httppost* last_form_ptr = NULL;
 	char url[512];
-	char path[MAX_OSPATH];
+	char path[MAX_OSPATH * 7];
 	CURLFORMcode code = CURL_FORMADD_OK;
 	const char* filename;
 

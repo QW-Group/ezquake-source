@@ -2375,7 +2375,7 @@ void SV_SendDemoMessage(void)
 	if (SV_MVD_UsesRD()) {
 		SV_MVD_FlushCurrentFrame();
 		if (!SV_MVD_WriteRDEntities(false)) {
-			SV_MVDStop(4, false);
+			SV_MVDStop(MVD_ERROR, false);
 			return;
 		}
 	}

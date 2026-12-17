@@ -20029,6 +20029,8 @@
       "type": ""
     },
     "sv_demoDir": {
+      "desc": "Directory for completed server demos.",
+      "remarks": "Recordings stay in .recording/<port>/ until the server writes the end marker and closes the file successfully. Servers sharing a demo directory need distinct ports. Cancel deletes the recording. Files left after errors, size cuts or crashes are excluded from sv_demoMaxDirSize and sv_demoClearOld. Remove them manually when the server is stopped.",
       "group-id": "43",
       "type": "string"
     },

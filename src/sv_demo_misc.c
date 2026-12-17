@@ -242,9 +242,9 @@ static char *SV_AppendRecordArg(char *out, const char *value)
 	return out;
 }
 
-void SV_RunOnRecordFinish(char *relpath, qbool destroyfiles)
+void SV_RunOnRecordFinish(char *relpath)
 {
-	if (sv_onrecordfinish.string[0] && !destroyfiles)
+	if (sv_onrecordfinish.string[0])
 	{
 		extern redirect_t sv_redirected;
 		redirect_t old = sv_redirected;
@@ -467,17 +467,13 @@ void SV_DemoList (qbool use_regex)
 	{
 		i = files[j];
 
-		if ((d = DestByName(list[i - 1].name)))
-			Con_Printf("*%4d: %s (%dk)\n", i, list[i - 1].name, d->totalsize / 1024);
-		else
-			Con_Printf("%4d: %s (%dk)\n", i, list[i - 1].name, list[i - 1].size / 1024);
+		Con_Printf("%4d: %s (%dk)\n", i, list[i - 1].name, list[i - 1].size / 1024);
 	}
 
 	for (d = demo.dest; d; d = d->nextdest)
 	{
-		if (d->desttype == DEST_STREAM)
-			continue; // streams are not saved on to HDD, so inogre it...
-		dir.size += d->totalsize;
+		if (d->record_path)
+			Con_Printf("*rec: %s (%dk)\n", d->name, d->totalsize / 1024);
 	}
 
 	Con_Printf("\ndirectory size: %.1fMB\n", (float)dir.size / (1024 * 1024));
@@ -724,10 +720,6 @@ void SV_MVDRemove_f (void)
 		{
 			if (strstr(list->name, ptr))
 			{
-				if (sv.mvdrecording && DestByName(list->name)/*!strcmp(list->name, demo.name)*/)
-					SV_MVDStop_f(); // FIXME: probably we must stop not all demos, but only partial dest
-
-				// stop recording first;
 				if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, list->name))
 					continue;
 				if (!Sys_remove(path))
@@ -757,14 +749,15 @@ void SV_MVDRemove_f (void)
 
 	strlcpy(name, Cmd_Argv(1), MAX_DEMO_NAME);
 	COM_DefaultExtension(name, ".mvd", sizeof(name));
+	if (SV_DemoIsHiddenName(name)) {
+		Con_Printf("%s is not a finished demo\n", name);
+		return;
+	}
 
 	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
 		Con_Printf("Invalid or too long demo path\n");
 		return;
 	}
-
-	if (sv.mvdrecording && DestByName(name) /*!strcmp(name, demo.name)*/)
-		SV_MVDStop_f(); // FIXME: probably we must stop not all demos, but only partial dest
 
 	if (!Sys_remove(path))
 	{
@@ -814,9 +807,6 @@ void SV_MVDRemoveNum_f (void)
 
 	if (name != NULL)
 	{
-		if (sv.mvdrecording && DestByName(name)/*!strcmp(name, demo.name)*/)
-			SV_MVDStop_f(); // FIXME: probably we must stop not all demos, but only partial dest
-
 		if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
 			Con_Printf("Invalid or too long demo path\n");
 			return;
@@ -863,7 +853,7 @@ static qbool SV_MVDSourcePath(char *path, size_t size, const char *name)
 }
 
 /* Resolve <demonum> of the demoinfo commands. The demo being recorded keeps
- * its .txt next to it, in sv_demoTmpDir until the recording completes. */
+ * its .txt next to it until the recording completes. */
 static qbool SV_DemoInfoTxtPath(const char *demonum, qbool active, char *path, size_t size)
 {
 	char *name;
@@ -893,7 +883,7 @@ static qbool SV_DemoInfoTxtPath(const char *demonum, qbool active, char *path, s
 
 void SV_MVDInfoAdd_f (void)
 {
-	char *args, path[MAX_OSPATH], source[MAX_OSPATH];
+	char *args, path[MAX_OSPATH * 7], source[MAX_OSPATH];
 	FILE *f;
 
 	if (Cmd_Argc() < 3)
@@ -1041,7 +1031,7 @@ void SV_MVDEmbedInfo_f(void)
 
 void SV_MVDInfoRemove_f (void)
 {
-	char path[MAX_OSPATH];
+	char path[MAX_OSPATH * 7];
 
 	if (Cmd_Argc() < 2)
 	{
@@ -1065,7 +1055,7 @@ void SV_MVDInfo_f (void)
 {
 	unsigned char buf[512];
 	FILE *f = NULL;
-	char path[MAX_OSPATH];
+	char path[MAX_OSPATH * 7];
 
 	if (Cmd_Argc() < 2)
 	{
