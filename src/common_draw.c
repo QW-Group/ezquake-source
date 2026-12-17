@@ -885,33 +885,41 @@ qbool Draw_BigFontAvailable(void)
 	return Draw_CachePicSafe(MCHARSET_PATH, false, true) != NULL;
 }
 
-void SCR_DrawWadString(int x, int y, float scale, const char *t)
+static int SCR_WadString(int x, int y, float scale, const char *t, qbool draw)
 {
     extern  mpic_t	*sb_nums[2][11];
     extern  mpic_t	*sb_colon, *sb_slash;
 	qbool			red = false;
 
-	while (*t)
+	while (*t && (draw || *t != '\r'))
     {
         if (*t >= '0'  &&  *t <= '9')
         {
-			Draw_STransPic(x, y, sb_nums[red ? 1 : 0][*t-'0'], scale);
+			if (draw) {
+				Draw_STransPic(x, y, sb_nums[red ? 1 : 0][*t-'0'], scale);
+			}
             x += 24*scale;
         }
         else if (*t == ':')
         {
-			Draw_STransPic (x, y, sb_colon, scale);
+			if (draw) {
+				Draw_STransPic(x, y, sb_colon, scale);
+			}
 			x += 16*scale;
         }
 		else if (*t == '/')
 		{
-			Draw_STransPic(x, y, sb_slash, scale);
+			if (draw) {
+				Draw_STransPic(x, y, sb_slash, scale);
+			}
             x += 16*scale;
 		}
 		else if (*t == '-')
 		{
 			x -= 12*scale;
-			Draw_STransPic (x, y, sb_nums[red ? 1 : 0][10], scale);
+			if (draw) {
+				Draw_STransPic(x, y, sb_nums[red ? 1 : 0][10], scale);
+			}
 			x += 28*scale;
 		}
 		else if (*t == ' ')
@@ -928,6 +936,20 @@ void SCR_DrawWadString(int x, int y, float scale, const char *t)
 		}
         t++;
     }
+	return x;
+}
+
+int SCR_WadStringWidth(const char *t, float scale)
+{
+	// Leave room for a leading minus so its fractional offset rounds as it does on screen.
+	int x = (int)ceil(12 * scale);
+
+	return SCR_WadString(x, 0, scale, t, false) - x;
+}
+
+void SCR_DrawWadString(int x, int y, float scale, const char *t)
+{
+	SCR_WadString(x, y, scale, t, true);
 }
 
 // little shortcut for SCR_HUD_DrawBar* functions
