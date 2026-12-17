@@ -1094,7 +1094,6 @@ void SV_MVD_RunPendingConnections (void)
 	int len;
 	mvdpendingdest_t *p;
 	mvdpendingdest_t *np;
-	char userinfo[1024] = {0};
 
 	if (!demo.pendingdest)
 		return;
@@ -1245,6 +1244,7 @@ void SV_MVD_RunPendingConnections (void)
 					int versiontouse = 0;
 					int raw = 0;
 					char password[256] = "";
+					char userinfo[1024] = "";
 					typedef enum {
 						QTVAM_NONE,
 						QTVAM_PLAIN,
