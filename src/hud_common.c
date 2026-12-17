@@ -274,10 +274,12 @@ void SCR_HUD_DrawNum2(
 				len = strlen(buf);
 				if (len > digits) {
 					char *p = buf;
-					if (num < 0) {
+					// only styles 2 and 3 print the sign, and the loop below draws it only in style 2
+					qbool has_sign = (buf[0] == '-');
+					if (has_sign) {
 						*p++ = '-';
 					}
-					for (i = (num < 0) ? 1 : 0; i < digits; i++) {
+					for (i = has_sign ? 1 : 0; i < digits; i++) {
 						*p++ = '9';
 					}
 					*p = 0;
