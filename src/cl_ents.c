@@ -2747,15 +2747,68 @@ static void CL_InterpRemotePlayer(int playernum, player_state_t *state, vec3_t o
 	VectorInterpolate(p->interp_from, f, p->interp_to, origin);
 }
 
+// A remote player's drawn origin: the glide, the prediction or the received origin.
+// Calling it again in the same frame gives the same origin.
+static void CL_PlayerOrigin(int j, player_state_t *state, double playertime, vec3_t origin)
+{
+	player_state_t exact;
+	int msec, oldphysent;
+
+	if (cl_predict_interp.integer && cl_predict_players.value && !cls.mvdplayback && !cl.paused) {
+		CL_InterpRemotePlayer(j, state, origin);
+		msec = 0;
+	}
+	else {
+		predicted_players[j].interp_valid = false;
+		// only predict half the move to minimize overruns
+		msec = (cl_predict_half.value ? 500 : 1000) * (cl.paused ? predicted_players[j].paused_sec : (playertime - state->state_time));
+		if (msec <= 0 || !cl_predict_players.value || cls.mvdplayback) {
+			VectorCopy(state->origin, origin);
+			msec = 0;
+		}
+		else {
+			msec = min(msec, 255);
+			state->command.msec = msec;
+			oldphysent = pmove.numphysent;
+			CL_SetSolidPlayers(j);
+			CL_PredictUsercmd(state, &exact, &state->command);
+			pmove.numphysent = oldphysent;
+			VectorCopy(exact.origin, origin);
+		}
+	}
+	VectorCopy(origin, predicted_players[j].drawn_origin);
+	predicted_players[j].msec = msec;
+}
+
+qbool CL_PlayerDrawOrigin(int pnum, vec3_t origin)
+{
+	player_state_t *state;
+
+	if (pnum < 0 || pnum >= MAX_CLIENTS) {
+		return false;
+	}
+	state = &cl.frames[cl.parsecount & UPDATE_MASK].playerstate[pnum];
+	if (state->messagenum != cl.parsecount) {
+		return false;
+	}
+	if (pnum == cl.playernum) {
+		VectorCopy(cl.simorg, origin);
+	}
+	else {
+		CL_PlayerOrigin(pnum, state, CL_PlayerTime(), origin);
+	}
+	return true;
+}
+
 // Create visible entities in the correct position for all current players
 static void CL_LinkPlayers(void)
 {
-	int j, msec, i, flicker, oldphysent;
+	int j, i, flicker;
 	float *org, distance;
 	vec3_t tmp, end, diff;
 	double playertime = CL_PlayerTime();
 	player_info_t *info;
-	player_state_t *state, exact;
+	player_state_t *state;
 	entity_t ent;
 	centity_t *cent;
 	frame_t *frame;
@@ -2928,30 +2981,7 @@ static void CL_LinkPlayers(void)
 		ent.angles[ROLL] = 0;
 		ent.angles[ROLL] = 4 * V_CalcRoll (ent.angles, state->velocity);
 
-		if (cl_predict_interp.integer && cl_predict_players.value && !cls.mvdplayback && !cl.paused) {
-			CL_InterpRemotePlayer(j, state, ent.origin);
-			msec = 0;
-		}
-		else {
-			predicted_players[j].interp_valid = false;
-			// only predict half the move to minimize overruns
-			msec = (cl_predict_half.value ? 500 : 1000) * (cl.paused ? predicted_players[j].paused_sec : (playertime - state->state_time));
-			if (msec <= 0 || !cl_predict_players.value || cls.mvdplayback) {
-				VectorCopy(state->origin, ent.origin);
-				msec = 0;
-			}
-			else {
-				msec = min(msec, 255);
-				state->command.msec = msec;
-				oldphysent = pmove.numphysent;
-				CL_SetSolidPlayers(j);
-				CL_PredictUsercmd(state, &exact, &state->command);
-				pmove.numphysent = oldphysent;
-				VectorCopy(exact.origin, ent.origin);
-			}
-		}
-		VectorCopy(ent.origin, predicted_players[j].drawn_origin);
-		predicted_players[j].msec = msec;
+		CL_PlayerOrigin(j, state, playertime, ent.origin);
 		predicted_players[j].drawn = true;
 
 		if (state->effects & (EF_FLAG1|EF_FLAG2))

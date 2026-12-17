@@ -1263,6 +1263,9 @@ void Stats_GetFlagStats(int num, int *stats);
 void CL_CalcPlayerFPS(player_info_t *info, int msec);
 
 qbool CL_DrawnPlayerPosition(int player_num, float* pos, int* msec);
+// Where the engine draws player pnum in this frame; false when the player is not in the frame.
+// A call also keeps the glide going for a player the engine's link skips.
+qbool CL_PlayerDrawOrigin(int pnum, vec3_t origin);
 
 //
 // Multiview vars
