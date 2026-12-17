@@ -4119,6 +4119,8 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 			float pret = 0;
 			if (CSQC_Client_ExecRet(func, &pret) && pret != 0) {
 				s_delta_player_owned[pnum] = 1;
+				// The link skips this player; name tags and chat icons read the lerp origin.
+				VectorCopy(st->origin, cl_entities[num].lerp_origin);
 			}
 		}
 		if (s_csqc.errored) {
