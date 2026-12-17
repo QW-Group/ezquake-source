@@ -2265,7 +2265,6 @@ void MVD_WriteStats(void)
 	}
 }
 
-void DestFlush(qbool compleate);
 void SV_MVD_RunPendingConnections(void);
 void QTV_ReadDests( void );
 

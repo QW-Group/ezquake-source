@@ -995,10 +995,19 @@ void SV_MVDEmbedInfo_f(void)
 		mvdhidden_block_header_t header;
 		byte* data = buf;
 		short block_number = 1;
+		sizebuf_t *frame = &demo.frames[demo.parsecount & UPDATE_MASK]._buf_;
 
 		while (sz > 0) {
 			int prefix_length = sizeof_mvdhidden_block_header_t_range0 + sizeof(block_number);
 			int length = (int)min(sz + prefix_length, MAX_MVD_SIZE);
+
+			// The frame holds four full messages. Leave room for this block
+			// and the messages still to come, including EndOfDemo.
+			if (sv.mvdrecording && frame->cursize >= frame->maxsize / 2) {
+				// A large stats file can also fill a cached destination between ticks.
+				DestFlush(true);
+				SV_MVD_FlushCurrentFrame();
+			}
 
 			if (MVDWrite_HiddenBlockBegin(length)) {
 				length -= prefix_length;

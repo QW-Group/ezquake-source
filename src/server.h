@@ -1211,6 +1211,7 @@ mvddest_t	*DestByName (char *name);
 qbool		DestClose (mvddest_t *d, qbool destroyfiles);
 const char *SV_GetAdvertisedGamedir(void);
 
+void DestFlush(qbool complete);
 int DemoWriteDest (void *data, int len, mvddest_t *d);
 
 extern demo_t	demo; // server demo struct
