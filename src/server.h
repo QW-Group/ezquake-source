@@ -1262,6 +1262,7 @@ void	SV_LastScores_f (void);
 void	SV_LastStats_f (void);
 void	SV_DemoList_f (void);
 void	SV_DemoListRegex_f (void);
+qbool SV_CancelRecording(const char *path);
 void	SV_MVDRemove_f (void);
 void	SV_MVDRemoveNum_f (void);
 void	SV_MVDInfoAdd_f (void);

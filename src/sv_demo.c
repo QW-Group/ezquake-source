@@ -343,6 +343,24 @@ qbool DestClose (mvddest_t *d, qbool destroyfiles)
 	return success;
 }
 
+// Cancel only the named file, keeping other recordings and QTV streams alive.
+qbool SV_CancelRecording(const char *path)
+{
+	mvddest_t **link;
+
+	for (link = &demo.dest; *link; link = &(*link)->nextdest) {
+		mvddest_t *d = *link;
+
+		if (!SV_DemoTargetsPath(d, path))
+			continue;
+		if (demo.dest == d && !d->nextdest)
+			return SV_MVDStop(MVD_CANCEL, true) > 0;
+		*link = d->nextdest;
+		return DestClose(d, true);
+	}
+	return false;
+}
+
 static qbool SV_RenameRecordFile(char *from, char *to)
 {
 	FS_CreatePath(to);

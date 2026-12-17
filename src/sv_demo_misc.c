@@ -693,10 +693,61 @@ static char *SV_MVDTxTNum (int num)
 }
 
 
+static void SV_RunOnDemoRemove(const char *name)
+{
+	if (*sv_ondemoremove.string)
+	{
+		extern redirect_t sv_redirected;
+		redirect_t old = sv_redirected;
+
+		sv_redirected = RD_NONE; // this script is called always from the console
+		Cmd_TokenizeString(va("script %s \"%s\" \"%s\"", sv_ondemoremove.string, sv_demoDir.string, name));
+		SV_Script_f();
+
+		sv_redirected = old;
+	}
+}
+
+typedef enum { REMOVE_BY_NAME, REMOVE_BY_NUMBER, REMOVE_WILDCARD } demo_remove_t;
+
+// Only an explicit name can cancel a staged recording. A published demo
+// of that name takes precedence. Wildcards never run the removal hook.
+static qbool SV_RemoveDemo(const char *name, demo_remove_t mode)
+{
+	char path[MAX_OSPATH * 7];
+	qbool removed, published;
+
+	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
+		Con_Printf("Invalid or too long demo path\n");
+		return false;
+	}
+	if (mode == REMOVE_BY_NAME && SV_DemoIsHiddenName(name)) {
+		Con_Printf("%s is not a finished demo\n", name);
+		return false;
+	}
+
+	published = Sys_remove(path) == 0;
+	removed = published;
+	if (published) {
+		char *txt = SV_MVDName2Txt(path);
+		if (txt)
+			Sys_remove(txt);
+	}
+	else if (mode == REMOVE_BY_NAME && errno == ENOENT) {
+		removed = SV_CancelRecording(path);
+	}
+	if (mode != REMOVE_WILDCARD) {
+		Con_Printf(removed ? "demo %s successfully removed\n" : "unable to remove demo %s\n", name);
+		if (published)
+			SV_RunOnDemoRemove(name);
+		FS_FlushFSHash();
+	}
+	return removed;
+}
+
 void SV_MVDRemove_f (void)
 {
-	char name[MAX_DEMO_NAME], *ptr;
-	char path[MAX_OSPATH];
+	char name[MAX_OSPATH * 2], *ptr;
 	int i;
 
 	if (Cmd_Argc() != 2)
@@ -711,24 +762,17 @@ void SV_MVDRemove_f (void)
 		dir_t dir;
 		file_t *list;
 
-		// remove all demos with specified token
-		ptr++;
+		// Keep the token independent of the command parser.
+		strlcpy(name, ptr + 1, sizeof(name));
 
 		dir = Sys_listdir(SV_DemoDirPath(), sv_demoRegexp.string, SORT_BY_DATE);
 		list = dir.files;
 		for (i = 0;list->name[0]; list++)
 		{
-			if (strstr(list->name, ptr))
+			if (strstr(list->name, name) && SV_RemoveDemo(list->name, REMOVE_WILDCARD))
 			{
-				if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, list->name))
-					continue;
-				if (!Sys_remove(path))
-				{
-					Con_Printf("removing %s...\n", list->name);
-					i++;
-				}
-
-				Sys_remove(SV_MVDName2Txt(path));
+				Con_Printf("removing %s...\n", list->name);
+				i++;
 			}
 		}
 
@@ -747,48 +791,15 @@ void SV_MVDRemove_f (void)
 		return;
 	}
 
-	strlcpy(name, Cmd_Argv(1), MAX_DEMO_NAME);
+	strlcpy(name, Cmd_Argv(1), sizeof(name));
 	COM_DefaultExtension(name, ".mvd", sizeof(name));
-	if (SV_DemoIsHiddenName(name)) {
-		Con_Printf("%s is not a finished demo\n", name);
-		return;
-	}
-
-	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
-		Con_Printf("Invalid or too long demo path\n");
-		return;
-	}
-
-	if (!Sys_remove(path))
-	{
-		Con_Printf("demo %s successfully removed\n", name);
-
-		if (*sv_ondemoremove.string)
-		{
-			extern redirect_t sv_redirected;
-			redirect_t old = sv_redirected;
-
-			sv_redirected = RD_NONE; // this script is called always from the console
-			Cmd_TokenizeString(va("script %s \"%s\" \"%s\"", sv_ondemoremove.string, sv_demoDir.string, name));
-			SV_Script_f();
-
-			sv_redirected = old;
-		}
-	}
-	else
-		Con_Printf("unable to remove demo %s\n", name);
-
-	Sys_remove(SV_MVDName2Txt(path));
-
-	// force cache rebuild.
-	FS_FlushFSHash();
+	SV_RemoveDemo(name, REMOVE_BY_NAME);
 }
 
 void SV_MVDRemoveNum_f (void)
 {
 	int		num;
 	char	*val, *name;
-	char path[MAX_OSPATH];
 
 	if (Cmd_Argc() != 2)
 	{
@@ -806,34 +817,7 @@ void SV_MVDRemoveNum_f (void)
 	name = SV_MVDNum(num);
 
 	if (name != NULL)
-	{
-		if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
-			Con_Printf("Invalid or too long demo path\n");
-			return;
-		}
-		if (!Sys_remove(path))
-		{
-			Con_Printf("demo %s successfully removed\n", name);
-			if (*sv_ondemoremove.string)
-			{
-				extern redirect_t sv_redirected;
-				redirect_t old = sv_redirected;
-
-				sv_redirected = RD_NONE; // this script is called always from the console
-				Cmd_TokenizeString(va("script %s \"%s\" \"%s\"", sv_ondemoremove.string, sv_demoDir.string, name));
-				SV_Script_f();
-
-				sv_redirected = old;
-			}
-		}
-		else
-			Con_Printf("unable to remove demo %s\n", name);
-
-		Sys_remove(SV_MVDName2Txt(path));
-
-		// force cache rebuild.
-		FS_FlushFSHash();
-	}
+		SV_RemoveDemo(name, REMOVE_BY_NUMBER);
 	else
 		Con_Printf("invalid demo num\n");
 }
