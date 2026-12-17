@@ -234,6 +234,10 @@ void SV_LoadGame_f(void)
 	CL_BeginLocalConnection ();
 #endif
 
+	// a recording ends with its map, as with the map command
+	if (sv.mvdrecording)
+		SV_MVDStop_f();
+
 	SV_SpawnServer(mapname, false, NULL, true);
 
 	if (sv.state != ss_active) {

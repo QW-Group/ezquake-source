@@ -1772,9 +1772,14 @@ static void Cmd_Download_f(void)
 	sv_client->downloadcount = 0;
 
 	if (!strncmp(name, "demos/", 6)) {
-		sv_client->download = SV_OpenDemoDownload(sv_demoDir.string, name + 6);
-		if (!sv_client->download && sv_demoDirAlt.string[0]) {
-			sv_client->download = SV_OpenDemoDownload(sv_demoDirAlt.string, name + 6);
+		// a demo still being recorded, or never finished, is not offered
+		if (SV_DemoIsHiddenName(name + 6)) {
+			sv_client->download = NULL;
+		} else {
+			sv_client->download = SV_OpenDemoDownload(sv_demoDir.string, name + 6);
+			if (!sv_client->download && sv_demoDirAlt.string[0]) {
+				sv_client->download = SV_OpenDemoDownload(sv_demoDirAlt.string, name + 6);
+			}
 		}
 	} else {
 		sv_client->download = FS_OpenVFS(name, "rb", FS_GAME);

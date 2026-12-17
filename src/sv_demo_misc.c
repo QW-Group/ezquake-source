@@ -242,9 +242,9 @@ static char *SV_AppendRecordArg(char *out, const char *value)
 	return out;
 }
 
-void SV_RunOnRecordFinish(char *relpath, qbool destroyfiles)
+void SV_RunOnRecordFinish(char *relpath)
 {
-	if (sv_onrecordfinish.string[0] && !destroyfiles)
+	if (sv_onrecordfinish.string[0])
 	{
 		extern redirect_t sv_redirected;
 		redirect_t old = sv_redirected;
@@ -467,17 +467,13 @@ void SV_DemoList (qbool use_regex)
 	{
 		i = files[j];
 
-		if ((d = DestByName(list[i - 1].name)))
-			Con_Printf("*%4d: %s (%dk)\n", i, list[i - 1].name, d->totalsize / 1024);
-		else
-			Con_Printf("%4d: %s (%dk)\n", i, list[i - 1].name, list[i - 1].size / 1024);
+		Con_Printf("%4d: %s (%dk)\n", i, list[i - 1].name, list[i - 1].size / 1024);
 	}
 
 	for (d = demo.dest; d; d = d->nextdest)
 	{
-		if (d->desttype == DEST_STREAM)
-			continue; // streams are not saved on to HDD, so inogre it...
-		dir.size += d->totalsize;
+		if (d->record_path)
+			Con_Printf("*rec: %s (%dk)\n", d->name, d->totalsize / 1024);
 	}
 
 	Con_Printf("\ndirectory size: %.1fMB\n", (float)dir.size / (1024 * 1024));
@@ -697,10 +693,61 @@ static char *SV_MVDTxTNum (int num)
 }
 
 
+static void SV_RunOnDemoRemove(const char *name)
+{
+	if (*sv_ondemoremove.string)
+	{
+		extern redirect_t sv_redirected;
+		redirect_t old = sv_redirected;
+
+		sv_redirected = RD_NONE; // this script is called always from the console
+		Cmd_TokenizeString(va("script %s \"%s\" \"%s\"", sv_ondemoremove.string, sv_demoDir.string, name));
+		SV_Script_f();
+
+		sv_redirected = old;
+	}
+}
+
+typedef enum { REMOVE_BY_NAME, REMOVE_BY_NUMBER, REMOVE_WILDCARD } demo_remove_t;
+
+// Only an explicit name can cancel a staged recording. A published demo
+// of that name takes precedence. Wildcards never run the removal hook.
+static qbool SV_RemoveDemo(const char *name, demo_remove_t mode)
+{
+	char path[MAX_OSPATH * 7];
+	qbool removed, published;
+
+	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
+		Con_Printf("Invalid or too long demo path\n");
+		return false;
+	}
+	if (mode == REMOVE_BY_NAME && SV_DemoIsHiddenName(name)) {
+		Con_Printf("%s is not a finished demo\n", name);
+		return false;
+	}
+
+	published = Sys_remove(path) == 0;
+	removed = published;
+	if (published) {
+		char *txt = SV_MVDName2Txt(path);
+		if (txt)
+			Sys_remove(txt);
+	}
+	else if (mode == REMOVE_BY_NAME && errno == ENOENT) {
+		removed = SV_CancelRecording(path);
+	}
+	if (mode != REMOVE_WILDCARD) {
+		Con_Printf(removed ? "demo %s successfully removed\n" : "unable to remove demo %s\n", name);
+		if (published)
+			SV_RunOnDemoRemove(name);
+		FS_FlushFSHash();
+	}
+	return removed;
+}
+
 void SV_MVDRemove_f (void)
 {
-	char name[MAX_DEMO_NAME], *ptr;
-	char path[MAX_OSPATH];
+	char name[MAX_OSPATH * 2], *ptr;
 	int i;
 
 	if (Cmd_Argc() != 2)
@@ -715,28 +762,17 @@ void SV_MVDRemove_f (void)
 		dir_t dir;
 		file_t *list;
 
-		// remove all demos with specified token
-		ptr++;
+		// Keep the token independent of the command parser.
+		strlcpy(name, ptr + 1, sizeof(name));
 
 		dir = Sys_listdir(SV_DemoDirPath(), sv_demoRegexp.string, SORT_BY_DATE);
 		list = dir.files;
 		for (i = 0;list->name[0]; list++)
 		{
-			if (strstr(list->name, ptr))
+			if (strstr(list->name, name) && SV_RemoveDemo(list->name, REMOVE_WILDCARD))
 			{
-				if (sv.mvdrecording && DestByName(list->name)/*!strcmp(list->name, demo.name)*/)
-					SV_MVDStop_f(); // FIXME: probably we must stop not all demos, but only partial dest
-
-				// stop recording first;
-				if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, list->name))
-					continue;
-				if (!Sys_remove(path))
-				{
-					Con_Printf("removing %s...\n", list->name);
-					i++;
-				}
-
-				Sys_remove(SV_MVDName2Txt(path));
+				Con_Printf("removing %s...\n", list->name);
+				i++;
 			}
 		}
 
@@ -755,47 +791,15 @@ void SV_MVDRemove_f (void)
 		return;
 	}
 
-	strlcpy(name, Cmd_Argv(1), MAX_DEMO_NAME);
+	strlcpy(name, Cmd_Argv(1), sizeof(name));
 	COM_DefaultExtension(name, ".mvd", sizeof(name));
-
-	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
-		Con_Printf("Invalid or too long demo path\n");
-		return;
-	}
-
-	if (sv.mvdrecording && DestByName(name) /*!strcmp(name, demo.name)*/)
-		SV_MVDStop_f(); // FIXME: probably we must stop not all demos, but only partial dest
-
-	if (!Sys_remove(path))
-	{
-		Con_Printf("demo %s successfully removed\n", name);
-
-		if (*sv_ondemoremove.string)
-		{
-			extern redirect_t sv_redirected;
-			redirect_t old = sv_redirected;
-
-			sv_redirected = RD_NONE; // this script is called always from the console
-			Cmd_TokenizeString(va("script %s \"%s\" \"%s\"", sv_ondemoremove.string, sv_demoDir.string, name));
-			SV_Script_f();
-
-			sv_redirected = old;
-		}
-	}
-	else
-		Con_Printf("unable to remove demo %s\n", name);
-
-	Sys_remove(SV_MVDName2Txt(path));
-
-	// force cache rebuild.
-	FS_FlushFSHash();
+	SV_RemoveDemo(name, REMOVE_BY_NAME);
 }
 
 void SV_MVDRemoveNum_f (void)
 {
 	int		num;
 	char	*val, *name;
-	char path[MAX_OSPATH];
 
 	if (Cmd_Argc() != 2)
 	{
@@ -813,37 +817,7 @@ void SV_MVDRemoveNum_f (void)
 	name = SV_MVDNum(num);
 
 	if (name != NULL)
-	{
-		if (sv.mvdrecording && DestByName(name)/*!strcmp(name, demo.name)*/)
-			SV_MVDStop_f(); // FIXME: probably we must stop not all demos, but only partial dest
-
-		if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
-			Con_Printf("Invalid or too long demo path\n");
-			return;
-		}
-		if (!Sys_remove(path))
-		{
-			Con_Printf("demo %s successfully removed\n", name);
-			if (*sv_ondemoremove.string)
-			{
-				extern redirect_t sv_redirected;
-				redirect_t old = sv_redirected;
-
-				sv_redirected = RD_NONE; // this script is called always from the console
-				Cmd_TokenizeString(va("script %s \"%s\" \"%s\"", sv_ondemoremove.string, sv_demoDir.string, name));
-				SV_Script_f();
-
-				sv_redirected = old;
-			}
-		}
-		else
-			Con_Printf("unable to remove demo %s\n", name);
-
-		Sys_remove(SV_MVDName2Txt(path));
-
-		// force cache rebuild.
-		FS_FlushFSHash();
-	}
+		SV_RemoveDemo(name, REMOVE_BY_NUMBER);
 	else
 		Con_Printf("invalid demo num\n");
 }
@@ -862,9 +836,38 @@ static qbool SV_MVDSourcePath(char *path, size_t size, const char *name)
 	return FS_FormatOSPath(path, size, "%s/%s", fs_gamedir, name);
 }
 
+/* Resolve <demonum> of the demoinfo commands. The demo being recorded keeps
+ * its .txt next to it until the recording completes. */
+static qbool SV_DemoInfoTxtPath(const char *demonum, qbool active, char *path, size_t size)
+{
+	char *name;
+
+	if (active) {
+		if (!sv.mvdrecording || !SV_MVDDemoName()) {
+			Con_Printf("Not recording demo!\n");
+			return false;
+		}
+		if (!SV_FormatRecordingTxtPath(path, size)) {
+			Con_Printf("Invalid or too long demo path\n");
+			return false;
+		}
+		return true;
+	}
+
+	if (!(name = SV_MVDTxTNum(Q_atoi(demonum)))) {
+		Con_Printf("invalid demo num\n");
+		return false;
+	}
+	if (!SV_FormatDemoPath(path, size, sv_demoDir.string, name)) {
+		Con_Printf("Invalid or too long demo path\n");
+		return false;
+	}
+	return true;
+}
+
 void SV_MVDInfoAdd_f (void)
 {
-	char *name, *args, path[MAX_OSPATH], source[MAX_OSPATH];
+	char *args, path[MAX_OSPATH * 7], source[MAX_OSPATH];
 	FILE *f;
 
 	if (Cmd_Argc() < 3)
@@ -878,27 +881,8 @@ void SV_MVDInfoAdd_f (void)
 		return;
 	}
 
-	if (!strcmp(Cmd_Argv(1), "*") || !strcmp(Cmd_Argv(1), "**")) {
-		const char* demoname = SV_MVDDemoName();
-
-		if (!sv.mvdrecording || !demoname) {
-			Con_Printf("Not recording demo!\n");
-			return;
-		}
-
-		name = SV_MVDName2Txt(demoname);
-	}
-	else {
-		name = SV_MVDTxTNum(Q_atoi(Cmd_Argv(1)));
-
-		if (!name) {
-			Con_Printf("invalid demo num\n");
-			return;
-		}
-	}
-
-	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
-		Con_Printf("Invalid or too long demo path\n");
+	if (!SV_DemoInfoTxtPath(Cmd_Argv(1), !strcmp(Cmd_Argv(1), "*") || !strcmp(Cmd_Argv(1), "**"),
+		path, sizeof(path))) {
 		return;
 	}
 
@@ -1040,7 +1024,7 @@ void SV_MVDEmbedInfo_f(void)
 
 void SV_MVDInfoRemove_f (void)
 {
-	char *name, path[MAX_OSPATH];
+	char path[MAX_OSPATH * 7];
 
 	if (Cmd_Argc() < 2)
 	{
@@ -1048,32 +1032,8 @@ void SV_MVDInfoRemove_f (void)
 		return;
 	}
 
-	if (!strcmp(Cmd_Argv(1), "*"))
-	{
-		if (!sv.mvdrecording || !demo.dest || !demo.dest->name)
-		{
-			Con_Printf("Not recording demo!\n");
-			return;
-		}
-
-		// FIXME: Use the original record_path for the active destination.
-		name = SV_MVDName2Txt(demo.dest->name);
-	}
-	else
-	{
-		name = SV_MVDTxTNum(Q_atoi(Cmd_Argv(1)));
-
-		if (!name)
-		{
-			Con_Printf("invalid demo num\n");
-			return;
-		}
-	}
-
-	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
-		Con_Printf("Invalid or too long demo path\n");
+	if (!SV_DemoInfoTxtPath(Cmd_Argv(1), !strcmp(Cmd_Argv(1), "*"), path, sizeof(path)))
 		return;
-	}
 
 	if (Sys_remove(path))
 		Con_Printf("failed to remove the file %s\n", path);
@@ -1088,7 +1048,7 @@ void SV_MVDInfo_f (void)
 {
 	unsigned char buf[512];
 	FILE *f = NULL;
-	char *name, path[MAX_OSPATH];
+	char path[MAX_OSPATH * 7];
 
 	if (Cmd_Argc() < 2)
 	{
@@ -1096,32 +1056,8 @@ void SV_MVDInfo_f (void)
 		return;
 	}
 
-	if (!strcmp(Cmd_Argv(1), "*"))
-	{
-		if (!sv.mvdrecording || !demo.dest || !demo.dest->name)
-		{
-			Con_Printf("Not recording demo!\n");
-			return;
-		}
-
-		// FIXME: Use the original record_path for the active destination.
-		name = SV_MVDName2Txt(demo.dest->name);
-	}
-	else
-	{
-		name = SV_MVDTxTNum(Q_atoi(Cmd_Argv(1)));
-
-		if (!name)
-		{
-			Con_Printf("invalid demo num\n");
-			return;
-		}
-	}
-
-	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
-		Con_Printf("Invalid or too long demo path\n");
+	if (!SV_DemoInfoTxtPath(Cmd_Argv(1), !strcmp(Cmd_Argv(1), "*"), path, sizeof(path)))
 		return;
-	}
 
 	if ((f = fopen(path, "rt")) == NULL)
 	{
