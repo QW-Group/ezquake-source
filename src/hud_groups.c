@@ -159,7 +159,8 @@ static void SCR_HUD_OnChangePic_GroupX(cvar_t *var, char *newpic, qbool *cancel)
 	}
 	else {
 		idx--; /* group1 is on index 0 etc */
-		*cancel = Ruleset_BlockHudPicChange() || !SCR_HUD_LoadGroupPic(var, idx, newpic);
+		// a group not drawn since the pictures were last reset loads its picture in its next draw
+		*cancel = Ruleset_BlockHudPicChange() || (hud_group_pics_is_loaded[idx] && !SCR_HUD_LoadGroupPic(var, idx, newpic));
 	}
 }
 
@@ -188,8 +189,6 @@ static void SCR_HUD_Groups_Draw(hud_t *hud)
 		picture[idx] = HUD_FindVar(hud, "picture");
 		pic_alpha[idx] = HUD_FindVar(hud, "pic_alpha");
 		pic_scalemode[idx] = HUD_FindVar(hud, "pic_scalemode");
-
-		picture[idx]->OnChange = SCR_HUD_OnChangePic_GroupX;
 	}
 
 	if (!hud_group_pics_is_loaded[idx]) {
@@ -202,6 +201,8 @@ static void SCR_HUD_Groups_Draw(hud_t *hud)
 
 void Groups_HudInit(void)
 {
+	int i;
+
 	// groups
 	HUD_Register(
 		"group1", NULL, "Group element.",
@@ -311,4 +312,13 @@ void Groups_HudInit(void)
 		"pic_scalemode", "0",
 		NULL
 	);
+
+	// attached here and not in the first draw: a ruleset's lock on the
+	// pictures has to hold for a group that has not been drawn yet
+	for (i = 1; i <= HUD_NUM_GROUPS; i++) {
+		cvar_t *picture = Cvar_Find(va("hud_group%d_picture", i));
+		if (picture) {
+			picture->OnChange = SCR_HUD_OnChangePic_GroupX;
+		}
+	}
 }
