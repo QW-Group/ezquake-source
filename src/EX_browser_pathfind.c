@@ -143,22 +143,22 @@ static nodeid_t ping_neighbours_count = 0;
 
 static nodeid_t startnode_id = 0;
 
-static SDL_atomic_t building_pingtree;
-static SDL_atomic_t pingtree_built;
-static SDL_atomic_t pingtree_stopping;
+static SDL_AtomicInt building_pingtree;
+static SDL_AtomicInt pingtree_built;
+static SDL_AtomicInt pingtree_stopping;
 // The refresh worker requests a build. Only the main thread starts it.
-static SDL_atomic_t pingtree_build_requested;
-static SDL_mutex *pingtree_read_lock;
+static SDL_AtomicInt pingtree_build_requested;
+static SDL_Mutex *pingtree_read_lock;
 static SDL_Thread *pingtree_thread;
 static SDL_Thread *proxy_list_thread;
-static SDL_atomic_t proxy_list_done;
+static SDL_AtomicInt proxy_list_done;
 static proxy_list_query_t proxy_list_query;
 
 static void SB_JoinThread(SDL_Thread **thread)
 {
 	if (*thread) {
 		// A fatal error can enter shutdown from the worker itself.
-		if (SDL_GetThreadID(*thread) != SDL_ThreadID()) {
+		if (SDL_GetThreadID(*thread) != SDL_GetCurrentThreadID()) {
 			SDL_WaitThread(*thread, NULL);
 		}
 		*thread = NULL;
@@ -172,10 +172,10 @@ static qbool SB_PingTree_Begin(void)
 	qbool can_build;
 
 	SDL_LockMutex(pingtree_read_lock);
-	can_build = !SDL_AtomicGet(&building_pingtree);
+	can_build = !SDL_GetAtomicInt(&building_pingtree);
 	if (can_build) {
-		SDL_AtomicSet(&building_pingtree, 1);
-		SDL_AtomicSet(&pingtree_built, 0);
+		SDL_SetAtomicInt(&building_pingtree, 1);
+		SDL_SetAtomicInt(&pingtree_built, 0);
 	}
 	SDL_UnlockMutex(pingtree_read_lock);
 	return can_build;
@@ -184,7 +184,7 @@ static qbool SB_PingTree_Begin(void)
 static qbool SB_PingTree_BeginRead(void)
 {
 	SDL_LockMutex(pingtree_read_lock);
-	if (SDL_AtomicGet(&building_pingtree) || !SDL_AtomicGet(&pingtree_built)) {
+	if (SDL_GetAtomicInt(&building_pingtree) || !SDL_GetAtomicInt(&pingtree_built)) {
 		SDL_UnlockMutex(pingtree_read_lock);
 		return false;
 	}
@@ -719,7 +719,7 @@ static qbool SB_Proxy_RunQueries(proxy_query_request_t *items, size_t count, FIL
 		Sys_TimerResolution_InitSession(&timersession);
 		Sys_TimerResolution_RequestMinimum(&timersession);
 	}
-	while (!SDL_AtomicGet(&pingtree_stopping)) {
+	while (!SDL_GetAtomicInt(&pingtree_stopping)) {
 		const double now = Sys_DoubleTime();
 		// Check for shutdown even when all remaining endpoints are silent.
 		double wake_at = now + 0.1;
@@ -882,13 +882,13 @@ static int SB_Proxy_QueryListWorker(void *arg)
 	if (query->resolved) {
 		SB_Proxy_RunQueries(&item, 1, NULL, query->settings);
 	}
-	SDL_AtomicSet(&proxy_list_done, 1);
+	SDL_SetAtomicInt(&proxy_list_done, 1);
 	return 0;
 }
 
 void SB_Proxy_QueryForPingList(const char *address)
 {
-	if (SDL_AtomicGet(&pingtree_stopping)) {
+	if (SDL_GetAtomicInt(&pingtree_stopping)) {
 		return;
 	}
 	if (proxy_list_thread) {
@@ -899,7 +899,7 @@ void SB_Proxy_QueryForPingList(const char *address)
 	proxy_list_query = (proxy_list_query_t) {
 		.address = Q_strdup(address), .settings = SB_Proxy_QuerySettings(),
 	};
-	SDL_AtomicSet(&proxy_list_done, 0);
+	SDL_SetAtomicInt(&proxy_list_done, 0);
 	proxy_list_thread = SDL_CreateThread(SB_Proxy_QueryListWorker, "proxy pingstatus", &proxy_list_query);
 	if (!proxy_list_thread) {
 		Q_free(proxy_list_query.address);
@@ -911,7 +911,7 @@ void SB_Proxy_PollPingList(proxy_ping_report_callback callback)
 {
 	proxy_list_query_t completed;
 
-	if (!proxy_list_thread || !SDL_AtomicGet(&proxy_list_done)) {
+	if (!proxy_list_thread || !SDL_GetAtomicInt(&proxy_list_done)) {
 		return;
 	}
 
@@ -1035,13 +1035,13 @@ static void SB_PingTree_Dijkstra(void)
 static qbool SB_PingTree_Phase1(const char *ignored_proxies, pingtree_server_list_t *list)
 {
 	SB_ServerList_Lock();
-	if (SDL_AtomicGet(&pingtree_stopping)) {
+	if (SDL_GetAtomicInt(&pingtree_stopping)) {
 		SB_ServerList_Unlock();
 		return false;
 	}
 	list->generation = SB_ServerList_Generation();
 	// A pending rebuild belongs to the UI. Collect a private list for the graph.
-	if (SDL_AtomicGet(&rebuild_servers_list)) {
+	if (SDL_GetAtomicInt(&rebuild_servers_list)) {
 		list->count = SB_ServerList_Collect(list->servers);
 	}
 	else {
@@ -1060,7 +1060,7 @@ static qbool SB_PingTree_Publish(const pingtree_server_list_t *list, proxy_cache
 
 	SB_ServerList_Lock();
 	// Source changes can also free entries held in the local list.
-	if (SDL_AtomicGet(&pingtree_stopping) || SB_ServerList_Generation() != list->generation) {
+	if (SDL_GetAtomicInt(&pingtree_stopping) || SB_ServerList_Generation() != list->generation) {
 		SB_ServerList_Unlock();
 		return false;
 	}
@@ -1083,7 +1083,7 @@ static qbool SB_PingTree_Publish(const pingtree_server_list_t *list, proxy_cache
 #endif
 			pending->temporary[0] = 0;
 	}
-	SDL_AtomicSet(&pingtree_built, 1);
+	SDL_SetAtomicInt(&pingtree_built, 1);
 	SB_ServerList_Unlock();
 	return true;
 }
@@ -1099,7 +1099,7 @@ int SB_PingTree_Phase2(void *arg)
 	Q_free(ignored_proxies);
 	if (prepared) {
 		SB_PingTree_ScanProxies(&pending);
-		if (!SDL_AtomicGet(&pingtree_stopping)) {
+		if (!SDL_GetAtomicInt(&pingtree_stopping)) {
 			SB_PingTree_Dijkstra();
 			published = SB_PingTree_Publish(&list, &pending);
 		}
@@ -1111,7 +1111,7 @@ int SB_PingTree_Phase2(void *arg)
 		SB_PingTree_RequestBuild();
 	}
 	SDL_LockMutex(pingtree_read_lock);
-	SDL_AtomicSet(&building_pingtree, 0);
+	SDL_SetAtomicInt(&building_pingtree, 0);
 	SDL_UnlockMutex(pingtree_read_lock);
 	if (published) {
 		SB_QueueTrigger(SB_TRIGGER_NOTIFY_PINGTREE);
@@ -1122,21 +1122,21 @@ int SB_PingTree_Phase2(void *arg)
 /// Has the Ping Tree been already built?
 qbool SB_PingTree_Built(void)
 {
-	return SDL_AtomicGet(&pingtree_built);
+	return SDL_GetAtomicInt(&pingtree_built);
 }
 
 void SB_PingTree_RequestBuild(void)
 {
-	if (!SDL_AtomicGet(&pingtree_stopping)) {
-		SDL_AtomicSet(&pingtree_build_requested, 1);
+	if (!SDL_GetAtomicInt(&pingtree_stopping)) {
+		SDL_SetAtomicInt(&pingtree_build_requested, 1);
 	}
 }
 
 void SB_PingTree_ProcessBuildRequest(void)
 {
-	if (!SDL_AtomicGet(&pingtree_stopping) && SDL_AtomicGet(&pingtree_build_requested) &&
-		!SDL_AtomicGet(&building_pingtree) && !SB_ServerInfo_IsRefreshing() &&
-		SDL_AtomicCAS(&pingtree_build_requested, 1, 0)) {
+	if (!SDL_GetAtomicInt(&pingtree_stopping) && SDL_GetAtomicInt(&pingtree_build_requested) &&
+		!SDL_GetAtomicInt(&building_pingtree) && !SB_ServerInfo_IsRefreshing() &&
+		SDL_CompareAndSwapAtomicInt(&pingtree_build_requested, 1, 0)) {
 		SB_PingTree_Build();
 	}
 }
@@ -1148,7 +1148,7 @@ void SB_PingTree_Build(void)
 {
 	char *ignored_proxies;
 
-	if (SDL_AtomicGet(&pingtree_stopping)) {
+	if (SDL_GetAtomicInt(&pingtree_stopping)) {
 		return;
 	}
 	if (SB_ServerInfo_IsRefreshing()) {
@@ -1168,7 +1168,7 @@ void SB_PingTree_Build(void)
 	if (!pingtree_thread) {
 		Q_free(ignored_proxies);
 		Com_Printf("Failed to create SB_PingTree_Phase2 thread\n");
-		SDL_AtomicSet(&building_pingtree, 0);
+		SDL_SetAtomicInt(&building_pingtree, 0);
 	}
 }
 
@@ -1432,12 +1432,12 @@ void SB_Proxylist_Unserialize_f(void)
 		fclose(f);
 		return;
 	}
-	if (SDL_AtomicGet(&rebuild_servers_list)) {
+	if (SDL_GetAtomicInt(&rebuild_servers_list)) {
 		Rebuild_Servers_List();
 	}
 	if (!SB_PingTree_Phase1(sb_ignore_proxy.string, &list)) {
 		SB_PingTree_RequestBuild();
-		SDL_AtomicSet(&building_pingtree, 0);
+		SDL_SetAtomicInt(&building_pingtree, 0);
 		fclose(f);
 		return;
 	}
@@ -1460,19 +1460,19 @@ void SB_Proxylist_Unserialize_f(void)
 			SB_PingTree_RequestBuild();
 		}
 	}
-	SDL_AtomicSet(&building_pingtree, 0);
+	SDL_SetAtomicInt(&building_pingtree, 0);
 
 	fclose(f);
 }
 
 qbool SB_PingTree_IsBuilding(void)
 {
-	return SDL_AtomicGet(&pingtree_build_requested) || SDL_AtomicGet(&building_pingtree);
+	return SDL_GetAtomicInt(&pingtree_build_requested) || SDL_GetAtomicInt(&building_pingtree);
 }
 
 void SB_PingTree_Init(void)
 {
-	SDL_AtomicSet(&pingtree_stopping, 0);
+	SDL_SetAtomicInt(&pingtree_stopping, 0);
 	pingtree_read_lock = SDL_CreateMutex();
 	if (!pingtree_read_lock) {
 		Sys_Error("Couldn't create ping tree mutex: %s", SDL_GetError());
@@ -1481,7 +1481,7 @@ void SB_PingTree_Init(void)
 
 void SB_PingTree_Shutdown(void)
 {
-	SDL_AtomicSet(&pingtree_stopping, 1);
+	SDL_SetAtomicInt(&pingtree_stopping, 1);
 	SB_JoinThread(&pingtree_thread);
 	SB_JoinThread(&proxy_list_thread);
 	Q_free(proxy_list_query.reply.data);

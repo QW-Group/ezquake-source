@@ -155,7 +155,7 @@ double ping_pos;
 int abort_ping;
 
 // allow background threads to fire triggers
-static SDL_atomic_t sb_queuedtriggers;
+static SDL_AtomicInt sb_queuedtriggers;
 
 // mouse and server list columns
 static qbool mouse_in_header_row = false;
@@ -164,8 +164,8 @@ static unsigned int mouse_hovered_column;
 
 extern cvar_t cl_proxyaddr;
 
-static SDL_mutex* serverlist_mutex = NULL;
-SDL_sem *serverinfo_semaphore;
+static SDL_Mutex* serverlist_mutex = NULL;
+SDL_Semaphore *serverinfo_semaphore;
 
 typedef struct sb_column_t {
 	const char *name;
@@ -580,7 +580,7 @@ void Sort_Sources (void)
 
 	SB_ServerList_Lock();
 	qsort (sources+1, sourcesn-1, sizeof(sources[0]), Sources_Compare_Func);
-	if (SDL_AtomicGet(&rebuild_servers_list))
+	if (SDL_GetAtomicInt(&rebuild_servers_list))
 		SB_ServerList_Invalidate();
 
 	sourcesn_updated = 1;
@@ -992,7 +992,7 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 		return;
 	}
 
-	if (SDL_AtomicGet(&rebuild_servers_list))
+	if (SDL_GetAtomicInt(&rebuild_servers_list))
 		Rebuild_Servers_List();
 
 	if (searchtype != search_server  ||  searchtime + SEARCH_TIME < cls.realtime)
@@ -1010,12 +1010,12 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 
 		// Live server info takes the semaphore before updating the server list.
 		if (lock_serverinfo)
-			SDL_SemWait(serverinfo_semaphore);
+			SDL_WaitSemaphore(serverinfo_semaphore);
 		SB_ServerList_Lock();
-		if (updating_sources || SDL_AtomicGet(&rebuild_servers_list) || !serversn_passed) {
+		if (updating_sources || SDL_GetAtomicInt(&rebuild_servers_list) || !serversn_passed) {
 			SB_ServerList_Unlock();
 			if (lock_serverinfo)
-				SDL_SemPost(serverinfo_semaphore);
+				SDL_SignalSemaphore(serverinfo_semaphore);
 			return;
 		}
 
@@ -1113,7 +1113,7 @@ void SB_Servers_Draw (int x, int y, int w, int h)
 			Draw_Server_Statusbar(x, y, w, h, servers[Servers_pos], Servers_pos, serversn_passed);
 		SB_ServerList_Unlock();
 		if (lock_serverinfo)
-			SDL_SemPost(serverinfo_semaphore);
+			SDL_SignalSemaphore(serverinfo_semaphore);
 	} else if (!adding_server) {
 		UI_Print_Center(x, y+8, w, "No servers filtered", false);
 		UI_Print_Center(x, y+24, w, "Press [space] to refresh the list", true);
@@ -1248,7 +1248,7 @@ void Serverinfo_Draw (void)
 	w+=8;
 	h+=8;
 
-	SDL_SemWait(serverinfo_semaphore);
+	SDL_WaitSemaphore(serverinfo_semaphore);
 	strlcpy(buf, show_serverinfo->display.name, sizeof(buf));
 	buf[w/8] = 0;
 	UI_Print_Center(x, y, w, buf, false);
@@ -1286,7 +1286,7 @@ void Serverinfo_Draw (void)
 		default:
 			;
 	}
-	SDL_SemPost(serverinfo_semaphore);
+	SDL_SignalSemaphore(serverinfo_semaphore);
 
 	Serverinfo_Help_Draw(x - 16, y + h + LETTERWIDTH, w);
 
@@ -1702,7 +1702,7 @@ void SB_Players_Draw (int x, int y, int w, int h)
 	if (searchtype != search_player  ||  searchtime + SEARCH_TIME < cls.realtime)
 		searchtype = search_none;
 
-	if (SDL_AtomicGet(&rebuild_servers_list))
+	if (SDL_GetAtomicInt(&rebuild_servers_list))
 		Rebuild_Servers_List();
 
 	if (rebuild_all_players  &&  show_serverinfo == NULL)
@@ -3126,7 +3126,7 @@ int SB_Serverlist_Unserialize(FILE *f)
 		}
 	}
 
-	SDL_AtomicSet(&rebuild_servers_list, 0);
+	SDL_SetAtomicInt(&rebuild_servers_list, 0);
 
 	return serversn;
 }
@@ -3308,13 +3308,13 @@ void SB_QueueTrigger(int trigger)
 	int queued;
 
 	do {
-		queued = SDL_AtomicGet(&sb_queuedtriggers);
-	} while (!SDL_AtomicCAS(&sb_queuedtriggers, queued, queued | trigger));
+		queued = SDL_GetAtomicInt(&sb_queuedtriggers);
+	} while (!SDL_CompareAndSwapAtomicInt(&sb_queuedtriggers, queued, queued | trigger));
 }
 
 void SB_ExecuteQueuedTriggers(void)
 {
-	int queued = SDL_AtomicSet(&sb_queuedtriggers, 0);
+	int queued = SDL_SetAtomicInt(&sb_queuedtriggers, 0);
 
 	if (queued & SB_TRIGGER_REFRESHDONE) {
 		TP_ExecTrigger("f_sbrefreshdone");
