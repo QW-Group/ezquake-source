@@ -957,6 +957,11 @@ qbool HUD_PrepareDrawByName(char *name, int width, int height,	// In.
 qbool HUD_PrepareDraw(hud_t *hud, int width, int height, // In.
 					  int *ret_x, int *ret_y)			 // Out (Position).
 {
+	return HUD_PrepareDrawWithOffset(hud, width, height, 0, ret_x, ret_y);
+}
+
+qbool HUD_PrepareDrawWithOffset(hud_t *hud, int width, int height, int offset_x, int *ret_x, int *ret_y)
+{
 	extern vrect_t scr_vrect;
 	int x, y;
 	int frame_left, frame_right, frame_top, frame_bottom;	// Frame left, right, top and bottom.
@@ -1086,6 +1091,7 @@ qbool HUD_PrepareDraw(hud_t *hud, int width, int height, // In.
 	}
 
 	x += hud->pos_x->value;
+	x += offset_x;
 
 	//
 	// Vertical pos.

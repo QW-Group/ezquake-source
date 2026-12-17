@@ -168,6 +168,8 @@ qbool HUD_PrepareDraw(
 			hud_t *hud, int width, int height,		// In.
 			int *ret_x, int *ret_y);				// Out.
 
+qbool HUD_PrepareDrawWithOffset(hud_t *hud, int width, int height, int offset_x, int *ret_x, int *ret_y);
+
 qbool HUD_PrepareDrawByName(
 			char *element, int width, int height,	// In.
 			int *ret_x, int *ret_y);				// Out.
