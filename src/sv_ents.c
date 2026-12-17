@@ -1638,7 +1638,7 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 		if (client != cl && hide_players)
 			continue;
 
-		if (trackent && cl == client && !client->spectator)
+		if (trackent && cl == client && !spec_track_override)
 		{
 			cl = &svs.clients[trackent - 1]; // fakenicking.
 
