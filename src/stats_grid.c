@@ -941,27 +941,13 @@ void TeamHold_DrawPercentageBar(
 	int _width, _height;
 
 	if (vertical) {
-		//
-		// Draw vertical.
-		//
+		int team1_height = Q_rint(height * team1_percent);
 
-		// Team 1.
-		_x = x;
-		_y = y;
+		// Round the split once so the two fills cover exactly the bar.
+		clamp(team1_height, 0, height);
 		_width = max(0, width);
-		_height = Q_rint(height * team1_percent);
-		_height = max(0, height);
-
-		Draw_AlphaFill(_x, _y, _width, _height, team1_color, opacity);
-
-		// Team 2.
-		_x = x;
-		_y = Q_rint(y + (height * team1_percent));
-		_width = max(0, width);
-		_height = Q_rint(height * team2_percent);
-		_height = max(0, _height);
-
-		Draw_AlphaFill(_x, _y, _width, _height, team2_color, opacity);
+		Draw_AlphaFill(x, y, _width, team1_height, team1_color, opacity);
+		Draw_AlphaFill(x, y + team1_height, _width, height - team1_height, team2_color, opacity);
 
 		// Show the percentages in numbers also.
 		if (show_text) {
