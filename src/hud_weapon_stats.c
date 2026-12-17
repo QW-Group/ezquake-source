@@ -126,6 +126,7 @@ static void SCR_CreateWeaponStatsPlayerText(ws_player_t *ws_cl, char* input_stri
 
 	for (s = tmp2; *s && new_length < max_length - 1; ++s) {
 		int wp;
+		int space, written;
 		qbool percentage = (*s == '%');
 
 		if (*s != '%' && *s != '#') {
@@ -140,19 +141,25 @@ static void SCR_CreateWeaponStatsPlayerText(ws_player_t *ws_cl, char* input_stri
 		}
 
 		++s;
+		if (!*s) {
+			break; // the format ends in a lone % or #
+		}
 		wp = (int)s[0] - '0'; 
 		if (wp <= wpNONE || wp >= wpMAX) {
 			continue; // unsupported weapon
 		}
 
+		space = max_length - new_length;
 		if (percentage) {
 			float accuracy = (ws_cl->wpn[wp].attacks ? 100.0f * ws_cl->wpn[wp].hits / ws_cl->wpn[wp].attacks : 0);
 
-			new_length += snprintf(output_string + new_length, max_length - new_length - 1, "%.1f", accuracy);
+			written = snprintf(output_string + new_length, space, "%.1f", accuracy);
 		}
 		else {
-			new_length += snprintf(output_string + new_length, max_length - new_length - 1, "%d", ws_cl->wpn[wp].hits);
+			written = snprintf(output_string + new_length, space, "%d", ws_cl->wpn[wp].hits);
 		}
+		// snprintf returns the length the number needed, which may be more than was left
+		new_length += bound(0, written, space - 1);
 	}
 	output_string[new_length] = '\0';
 }
