@@ -105,55 +105,81 @@ void CL_CategorizePosition (void) {
 	cl.onground = pmove.onground;
 }
 
+void CL_StepCrouch(cl_crouch_t *state, vec3_t origin, qbool onground, qbool teleported)
+{
+	teleported = teleported || !VectorL2Compare(origin, state->oldorigin, 48);
+	VectorCopy(origin, state->oldorigin);
+
+	if (teleported) {
+		// possibly teleported or respawned
+		state->oldz = origin[2];
+		state->extracrouch = 0;
+		state->crouchspeed = 100;
+		state->crouch = 0;
+		return;
+	}
+
+	if (onground && origin[2] - state->oldz > 0) {
+		if (origin[2] - state->oldz > 20) {
+			// if on steep stairs, increase speed
+			if (state->crouchspeed < 160) {
+				state->extracrouch = origin[2] - state->oldz - cls.frametime * 200 - 15;
+				state->extracrouch = min(state->extracrouch, 5);
+			}
+			state->crouchspeed = 160;
+		}
+
+		state->oldz += cls.frametime * state->crouchspeed;
+		if (state->oldz > origin[2]) {
+			state->oldz = origin[2];
+		}
+
+		if (origin[2] - state->oldz > 15 + state->extracrouch) {
+			state->oldz = origin[2] - 15 - state->extracrouch;
+		}
+		state->extracrouch -= cls.frametime * 200;
+		state->extracrouch = max(state->extracrouch, 0);
+
+		state->crouch = state->oldz - origin[2];
+	}
+	else {
+		// in air or moving down
+		state->oldz = origin[2];
+		state->crouch += cls.frametime * 150;
+		if (state->crouch > 0) {
+			state->crouch = 0;
+		}
+		state->crouchspeed = 100;
+		state->extracrouch = 0;
+	}
+}
+
+static cl_crouch_t crouch_state = { { 0, 0, 0 }, 0, 0, 100, 0 };
+// crouch_state as it was before the step of frame crouch_start_frame
+static cl_crouch_t crouch_start;
+static int crouch_start_frame;
+static qbool crouch_start_valid;
+
 //Smooth out stair step ups.
 //Called before CL_EmitEntities so that the player's lightning model origin is updated properly
 void CL_CalcCrouch (void)
 {
-	qbool teleported;
-	static vec3_t oldorigin = {0, 0, 0};
-	static float oldz = 0, extracrouch = 0, crouchspeed = 100;
+	crouch_state.crouch = cl.crouch;
+	crouch_start = crouch_state;
+	crouch_start_frame = cls.framecount;
+	crouch_start_valid = true;
+	CL_StepCrouch(&crouch_state, cl.simorg, cl.onground, nolerp[0]);
+	cl.crouch = crouch_state.crouch;
+}
 
-	teleported = nolerp[0] || !VectorL2Compare(cl.simorg, oldorigin, 48);
-	VectorCopy(cl.simorg, oldorigin);
-
-	if (teleported) {
-		// possibly teleported or respawned
-		oldz = cl.simorg[2];
-		extracrouch = 0;
-		crouchspeed = 100;
-		cl.crouch = 0;
-		return;
-	}
-
-	if (cl.onground && cl.simorg[2] - oldz > 0) {
-		if (cl.simorg[2] - oldz > 20) {
-			// if on steep stairs, increase speed
-			if (crouchspeed < 160) {
-				extracrouch = cl.simorg[2] - oldz - cls.frametime * 200 - 15;
-				extracrouch = min(extracrouch, 5);
-			}
-			crouchspeed = 160;
-		}
-
-		oldz += cls.frametime * crouchspeed;
-		if (oldz > cl.simorg[2])
-			oldz = cl.simorg[2];
-
-		if (cl.simorg[2] - oldz > 15 + extracrouch)
-			oldz = cl.simorg[2] - 15 - extracrouch;
-		extracrouch -= cls.frametime * 200;
-		extracrouch = max(extracrouch, 0);
-
-		cl.crouch = oldz - cl.simorg[2];
+void CL_CrouchAtFrameStart(cl_crouch_t *state)
+{
+	if (crouch_start_valid && crouch_start_frame == cls.framecount) {
+		*state = crouch_start;
 	}
 	else {
-		// in air or moving down
-		oldz = cl.simorg[2];
-		cl.crouch += cls.frametime * 150;
-		if (cl.crouch > 0)
-			cl.crouch = 0;
-		crouchspeed = 100;
-		extracrouch = 0;
+		*state = crouch_state;
+		state->crouch = cl.crouch;
 	}
 }
 

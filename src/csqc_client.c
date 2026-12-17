@@ -116,6 +116,7 @@ typedef struct csqc_client_state_s {
 	int f_movetype, f_flags, f_gravity, f_pmove_flags;
 	int f_modelindex, f_skin; // #371 player/delta bridge (raw state fields)
 	int f_frame, f_effects, f_colormap, f_drawmask; // #371 bridge (raw state fields)
+	int f_frame1time, f_frame2time; // #371 bridge frame blend (or -1)
 	int f_think, f_nextthink; // think-loop: .think/.nextthink fields (or -1)
 	// No player entities are fabricated for the module; only player_localentnum
 	// is published.
@@ -366,6 +367,9 @@ static csqc_cursormode_t s_cursormode;
 // remove() of an owned slot drops its mapping; a remove() of an engine-owned
 // network slot frees it but keeps the mapping (see CSQC_Client_EntFree).
 static qbool s_used[CSQC_MAX_EDICTS];
+// One past the highest slot handed out since the arena was made, so a pass over the
+// used slots does not walk the never-used end of the pool.
+static int s_slothigh;
 static qbool s_own[CSQC_MAX_EDICTS];
 static int s_numslot[CSQC_MAX_NUM];
 // Reverse map slot->number. Invariant: s_numslot[N] must not outlive the slot's
@@ -2434,6 +2438,29 @@ struct model_s *CSQC_Client_ModelForIndex(int idx)
 	return NULL;
 }
 
+// Clip model of an inline ("*N") model in the sign-split index space, else NULL.
+cmodel_t *CSQC_Client_ClipModelForIndex(int idx)
+{
+	const char *name;
+	int num;
+
+	if (!cl.clipmodels[1] || idx == 1) {
+		return NULL;
+	}
+	if (idx > 1 && idx < MAX_MODELS) {
+		return cl.clipmodels[idx];
+	}
+	name = CSQC_Client_ModelNameForIndex(idx);
+	if (!name || name[0] != '*') {
+		return NULL;
+	}
+	num = atoi(name + 1);
+	if (num < 1 || num >= CM_NumInlineModels()) {
+		return NULL;
+	}
+	return CM_InlineModel((char *)name);
+}
+
 /* #334 modelnameforindex: reverse lookup across both index spaces. */
 const char *CSQC_Client_ModelNameForIndex(int idx)
 {
@@ -2983,6 +3010,7 @@ static void CSQC_Client_AllocArena(pr1vm_t *vm)
 	}
 
 	memset(s_used, 0, sizeof(s_used));
+	s_slothigh = 0;
 	memset(s_own, 0, sizeof(s_own));
 	memset(s_numslot, 0, sizeof(s_numslot));
 	memset(s_slotnum, 0, sizeof(s_slotnum));
@@ -3431,6 +3459,7 @@ static int CSQC_Client_AllocSlot(pr1vm_t *vm)
 				CSQC_Client_ClearSlotBridges(i);
 			}
 			s_used[i] = true;
+			s_slothigh = max(s_slothigh, i + 1);
 			s_own[i] = false;
 			s_allocseq[i]++;
 			CSQC_Client_DropTrail(i);
@@ -3763,10 +3792,13 @@ int CSQC_Client_MapNumber(int number, int slot)
 
 /*
 =================
-#371 deltalisten: engine bridge player_state -> arena edict. The bridge gives
-the module the authoritative (no-lerp) player state: `self`/`.entnum` = pnum+1, fields
-origin/velocity/angles (+modelindex/skin). The module callback is invoked as
-CSQC_Ent_Update (PARM0 = isnew) once per new acked frame (cl.parsecount).
+#371 deltalisten: engine bridge player_state -> arena edict. The bridge
+gives the module the player state of the newest frame (cl.parsecount), which in an
+MVD the engine has interpolated: `self`/`.entnum` = pnum+1; origin, velocity, angles,
+modelindex, skin, frame with its blend fields (frame2, lerpfrac, frame1time,
+frame2time), effects, colormap, scale, alpha, and drawmask when new. The module
+callback is invoked as CSQC_Ent_Update (PARM0 = isnew). Runs in the engine's link,
+also in QW demos. With replacement deltas the entity bridge hands out players instead.
 =================
 */
 static int s_delta_func[MAX_MODELS];
@@ -3783,6 +3815,13 @@ static byte s_delta_ent_owned[CSQC_MAX_NUM];
 // Whether at least one deltalisten is registered (func>0). If not, the Delta* paths
 // do not memset the 4096 arrays and do not scan packet entities each frame.
 static qbool s_delta_any;
+// Frame times of a bridged slot, which the centity does not hold: the frame last seen,
+// the cl.time it was first seen and the start of the frame before it.
+typedef struct {
+	int frame;
+	double start, oldstart;
+} csqc_deltaframe_t;
+static csqc_deltaframe_t s_delta_frame[CSQC_MAX_EDICTS];
 
 static void CSQC_Client_DeltaReset(void)
 {
@@ -3816,14 +3855,42 @@ static void CSQC_Client_ClearSlotBridges(int slot)
 	}
 }
 
+// After a module error the bridges stop and their flags go stale; the engine draws again.
 qbool CSQC_Client_DeltaPlayerOwned(int pnum)
 {
-	return pnum >= 0 && pnum < MAX_CLIENTS && s_delta_player_owned[pnum];
+	// With replacement deltas a player is taken over through the entity bridge.
+	return s_csqc.loaded && !s_csqc.errored && pnum >= 0 && pnum < MAX_CLIENTS &&
+		(s_delta_player_owned[pnum] || (CL_RD_Valid() && s_delta_ent_owned[pnum + 1]));
 }
 
 qbool CSQC_Client_DeltaEntityOwned(int number)
 {
-	return number > 0 && number < CSQC_MAX_NUM && s_delta_ent_owned[number];
+	return s_csqc.loaded && !s_csqc.errored && number > 0 && number < CSQC_MAX_NUM && s_delta_ent_owned[number];
+}
+
+qbool CSQC_Client_DeltaEntitySlot(int slot)
+{
+	int num;
+
+	if (slot <= 0 || slot >= CSQC_MAX_EDICTS) {
+		return false;
+	}
+	num = s_slotnum[slot];
+	return num > 0 && num < CSQC_MAX_NUM && s_delta_slot[num] == slot;
+}
+
+qbool CSQC_Client_DeltaSlot(int slot)
+{
+	int num;
+
+	if (CSQC_Client_DeltaEntitySlot(slot)) {
+		return true;
+	}
+	if (slot <= 0 || slot >= CSQC_MAX_EDICTS) {
+		return false;
+	}
+	num = s_slotnum[slot];
+	return num > 0 && num <= MAX_CLIENTS && s_player_slot[num - 1] == slot;
 }
 
 void CSQC_Client_DeltaListen(const char *model, int func, int flags)
@@ -3857,6 +3924,87 @@ void CSQC_Client_DeltaListen(const char *model, int func, int flags)
 	}
 }
 
+// Writes .frame2/.lerpfrac from the link's frame blend of cent (the old frame fades out
+// over 0.1 s), and .frame1time/.frame2time from that blend and the slot's history.
+static void CSQC_Client_DeltaFrameBlend(int slot, float *base, const centity_t *cent, int frame, qbool isnew)
+{
+	csqc_deltaframe_t *h = &s_delta_frame[slot];
+	double now = cl.time;
+	qbool blend = cent->frametime >= 0 && cent->frametime <= now;
+	int frame2 = blend ? cent->oldframe : frame;
+	float time1, time2;
+	int ofs;
+
+	// A new slot, or cl.time ran back (a demo rewind): both times start now.
+	if (isnew || now < h->start) {
+		h->frame = frame;
+		h->start = h->oldstart = now;
+	}
+	else if (frame != h->frame) {
+		h->frame = frame;
+		h->oldstart = h->start;
+		h->start = now;
+	}
+	if (blend) {
+		time1 = (float)(now - cent->frametime);
+		time2 = (float)max(now - h->oldstart, (double)time1);
+	}
+	else {
+		time1 = time2 = (float)(now - h->start);
+	}
+	if ((ofs = s_fieldcache[CSQC_FLD_FRAME2]) >= 0) {
+		base[ofs] = (float)frame2;
+	}
+	if ((ofs = s_fieldcache[CSQC_FLD_LERPFRAC]) >= 0) {
+		base[ofs] = (blend && frame2 != frame) ? bound(0.0f, 1.0f - time1 * 10.0f, 1.0f) : 0.0f;
+	}
+	if (s_csqc.f_frame1time >= 0) {
+		base[s_csqc.f_frame1time] = time1;
+	}
+	if (s_csqc.f_frame2time >= 0) {
+		base[s_csqc.f_frame2time] = time2;
+	}
+}
+
+// Writes .solid, and .mins/.maxs when there is a box: from the replacement-delta solid
+// size, else SOLID_BSP with the model's bounds for an inline map model.
+static void CSQC_Client_DeltaSolid(float *base, const entity_state_t *es, const rd_client_entity_t *rd, const model_t *model)
+{
+	int solid = CSQC_SOLID_NOT;
+	qbool box = false;
+	vec3_t mins, maxs;
+	int ofs;
+
+	if (rd) {
+		if (rd->state.solidsize == ES_SOLID_BSP) {
+			solid = CSQC_SOLID_BSP;
+		}
+		else if (rd->state.solidsize) {
+			solid = CSQC_SOLID_BBOX;
+			CL_RD_DecodeSolidSize(rd->state.solidsize, mins, maxs);
+			box = true;
+		}
+	}
+	else if (es->modelindex > 0 && cl.clipmodels[es->modelindex]) {
+		solid = CSQC_SOLID_BSP;
+	}
+	if (solid == CSQC_SOLID_BSP && model) {
+		VectorCopy(model->mins, mins);
+		VectorCopy(model->maxs, maxs);
+		box = true;
+	}
+
+	if ((ofs = s_fieldcache[CSQC_FLD_SOLID]) >= 0) {
+		base[ofs] = (float)solid;
+	}
+	if (box && s_csqc.f_mins >= 0) {
+		VectorCopy(mins, base + s_csqc.f_mins);
+	}
+	if (box && s_csqc.f_maxs >= 0) {
+		VectorCopy(maxs, base + s_csqc.f_maxs);
+	}
+}
+
 static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 {
 	int pnum;
@@ -3867,9 +4015,6 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 	if (!s_delta_any) {
 		return;
 	}
-	if (cls.demoplayback || cls.mvdplayback) {
-		return;  // live game only
-	}
 	memset(s_delta_player_owned, 0, sizeof(s_delta_player_owned));
 	for (pnum = 0; pnum < MAX_CLIENTS; pnum++) {
 		player_state_t *st = &cl.frames[cl.parsecount & UPDATE_MASK].playerstate[pnum];
@@ -3877,7 +4022,10 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 		int slot = s_player_slot[pnum];
 		int func = 0, isnew = 0;
 
-		if (st->messagenum == cl.parsecount && st->modelindex > 0 && st->modelindex < MAX_MODELS) {
+		// In an MVD cl.playernum is the viewer's camera slot, not a recorded player.
+		// With replacement deltas the entity bridge hands out players.
+		if (!CL_RD_Valid() && st->messagenum == cl.parsecount && st->modelindex > 0 && st->modelindex < MAX_MODELS &&
+				!(cls.mvdplayback && pnum == cl.playernum)) {
 			func = s_delta_func[st->modelindex];
 		}
 
@@ -3911,6 +4059,8 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 		// player_state fields (no-lerp: raw values).
 		{
 			float *base = (float *)((byte *)vm->game_edicts + (size_t)slot * vm->edict_size);
+			int ofs;
+
 			if (s_csqc.f_origin >= 0) {
 				VectorCopy(st->origin, base + s_csqc.f_origin);
 			}
@@ -3918,8 +4068,8 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 				VectorCopy(st->velocity, base + s_csqc.f_velocity);
 			}
 			if (s_csqc.f_angles >= 0) {
-				// The server sends viewangles only in demos; for the local player use
-				// fresh cl.viewangles (updated from usercmd).
+				// A client is not sent its own angles but has them in cl.viewangles,
+				// in a QWD from the demo.
 				const float *ang = (pnum == cl.playernum) ? cl.viewangles : st->viewangles;
 				VectorCopy(ang, base + s_csqc.f_angles);
 				// .angles carries model-space pitch: -pitch/3 (QW player models).
@@ -3935,13 +4085,30 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 			if (s_csqc.f_frame >= 0) {
 				base[s_csqc.f_frame] = (float)st->frame;
 			}
+			CSQC_Client_DeltaFrameBlend(slot, base, &cl_entities[num], st->frame, isnew);
 			if (s_csqc.f_effects >= 0) {
 				base[s_csqc.f_effects] = (float)st->effects;
 			}
 			if (s_csqc.f_colormap >= 0) {
 				base[s_csqc.f_colormap] = (float)(pnum + 1); // player index
 			}
-			if (s_csqc.f_drawmask >= 0) {
+			if ((ofs = s_fieldcache[CSQC_FLD_SCALE]) >= 0) {
+				float scale = 0;
+#ifdef FTE_PEXT_SCALE
+				// 1/16 units with replacement deltas, else 1/50; 0 is unscaled.
+				scale = st->scale / ((cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) ? 16.0f : 50.0f);
+#endif
+				base[ofs] = scale ? scale : 1;
+			}
+			if ((ofs = s_fieldcache[CSQC_FLD_ALPHA]) >= 0) {
+#ifdef FTE_PEXT_TRANS
+				// 0 and 255 are opaque, written as 0.
+				base[ofs] = st->alpha == 255 ? 0 : st->alpha / 254.0f;
+#else
+				base[ofs] = 0;
+#endif
+			}
+			if (isnew && s_csqc.f_drawmask >= 0) {
 				base[s_csqc.f_drawmask] = 1; // MASK_DELTA
 			}
 		}
@@ -3952,6 +4119,8 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 			float pret = 0;
 			if (CSQC_Client_ExecRet(func, &pret) && pret != 0) {
 				s_delta_player_owned[pnum] = 1;
+				// The link skips this player; name tags and chat icons read the lerp origin.
+				VectorCopy(st->origin, cl_entities[num].lerp_origin);
 			}
 		}
 		if (s_csqc.errored) {
@@ -3960,13 +4129,32 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 	}
 }
 
+// #371 deltalisten flags read by the entity bridge.
+#define CSQC_RSES_NOLERP	1
+#define CSQC_RSES_NOROTATE	2
+#define CSQC_RSES_NOTRAILS	4
+
+static void CSQC_Client_EntityLerp(const centity_t *cent, vec3_t org, vec3_t ang);
+
 /*
 =================
-#371 delta-entity bridge: packet entities of the frame (entity_state_t) with a
-model-registered callback are handed to the module as
-CSQC_Ent_Update (self/.entnum, PARM0 = isnew). Ones missing from the frame go through
-the remove path. RSES_NOLERP/NOROTATE: raw state (no interpolation); NOTRAILS/NOLIGHTS
-are invalid (ezq CSQC has no trails/dynamic light).
+#371 delta-entity bridge: packet entities of the frame (entity_state_t, projected
+from the replacement-delta slots on that protocol) with a model-registered callback
+are handed to the module as CSQC_Ent_Update (self/.entnum, PARM0 = isnew); a "*"
+listener also gets model index 0. Ones missing from the frame go through the remove
+path. Runs in the engine's link, also in QW demos. Fields: origin, angles, modelindex,
+frame with its blend fields, skin, effects, colormap, scale, alpha, solid/mins/maxs
+(then absmin/absmax), drawmask when new, and velocity and movetype for a player or
+a replacement-delta state with prediction info. Solid comes from the replacement-delta
+solid size; on the plain protocol an inline map model is SOLID_BSP with the model's
+bounds and anything else SOLID_NOT. Replacement-delta players come through here too,
+except an MVD's camera slot.
+Flags: .origin/.angles are the engine's interpolated values (for a player the origin
+the engine draws it at and the view angles with model-space pitch), the newest state's
+with RSES_NOLERP. A rotating model's yaw turns 100 degrees a second unless RSES_NOROTATE. An
+entity the callback takes over (returns non-zero) keeps the model's trail, without
+lights, unless RSES_NOTRAILS; a player gets none. RSES_NOLIGHTS has no effect: a
+taken-over entity gets no engine lights anyway.
 =================
 */
 static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
@@ -3980,27 +4168,40 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 	if (!s_delta_any) {
 		return;
 	}
-	if (cls.demoplayback || cls.mvdplayback) {
-		return;
-	}
-	if (!cl.validsequence) {
-		return;
-	}
 
 	memset(s_delta_seen, 0, sizeof(s_delta_seen));
 	memset(s_delta_ent_owned, 0, sizeof(s_delta_ent_owned));
 	pack = &cl.frames[cl.validsequence & UPDATE_MASK].packet_entities;
 
-	for (i = 0; i < pack->num_entities; i++) {
-		entity_state_t *es = &pack->entities[i];
-		int slot, func, isnew = 0;
+	for (i = 0; i < (CL_RD_Valid() ? CL_RD_SlotLimit() : pack->num_entities); i++) {
+		entity_state_t projected, *es;
+		const rd_client_entity_t *rd = NULL;
+		int slot, func, flags, ofs, isnew = 0;
+		qbool is_player;
 		float *base;
+		model_t *model;
+		vec3_t org, ang;
+
+		if (CL_RD_Valid()) {
+			rd = CL_RD_Entity(i, false);
+			// In an MVD cl.playernum is the viewer's camera slot, not a recorded player.
+			if (!rd || (cls.mvdplayback && i == cl.playernum + 1)) {
+				continue;
+			}
+			CL_RD_ToLegacy(&rd->state, &projected);
+			es = &projected;
+		}
+		else {
+			es = &pack->entities[i];
+		}
 
 		num = es->number;
 		if (num <= 0 || num >= CSQC_MAX_NUM) {
 			continue;
 		}
-		if (es->modelindex <= 0 || es->modelindex >= MAX_MODELS) {
+		is_player = rd && num <= MAX_CLIENTS;
+		// Model index 0 reaches only a "*" listener.
+		if (es->modelindex < 0 || es->modelindex >= MAX_MODELS) {
 			continue;
 		}
 		func = s_delta_func[es->modelindex];
@@ -4024,13 +4225,36 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 			isnew = 1;
 		}
 
+		flags = s_delta_flags[es->modelindex];
+		if (flags & CSQC_RSES_NOLERP) {
+			VectorCopy(es->origin, org);
+			VectorCopy(es->angles, ang);
+		}
+		else {
+			CSQC_Client_EntityLerp(&cl_entities[num], org, ang);
+			// A player's lerp holds its view angles, the local player's are the client's own;
+			// both get the model-space pitch the player is drawn with.
+			if (is_player) {
+				if (num - 1 == cl.playernum) {
+					VectorCopy(cl.viewangles, ang);
+				}
+				ang[0] = -ang[0] / 3;
+				// Where the engine draws the player; also keeps the glide going for a taken-over one.
+				CL_PlayerDrawOrigin(num - 1, org);
+			}
+		}
+		model = cl.model_precache[es->modelindex];
+		if (model && (model->flags & EF_ROTATE) && !(flags & CSQC_RSES_NOROTATE)) {
+			VectorSet(ang, 0, anglemod(100 * cl.time), 0);
+		}
+
 		CSQC_Client_SetContextSlot(vm, (unsigned)slot, (unsigned)num);
 		base = (float *)((byte *)vm->game_edicts + (size_t)slot * vm->edict_size);
 		if (s_csqc.f_origin >= 0) {
-			VectorCopy(es->origin, base + s_csqc.f_origin);
+			VectorCopy(org, base + s_csqc.f_origin);
 		}
 		if (s_csqc.f_angles >= 0) {
-			VectorCopy(es->angles, base + s_csqc.f_angles);
+			VectorCopy(ang, base + s_csqc.f_angles);
 		}
 		if (s_csqc.f_modelindex >= 0) {
 			base[s_csqc.f_modelindex] = (float)es->modelindex;
@@ -4038,15 +4262,50 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 		if (s_csqc.f_frame >= 0) {
 			base[s_csqc.f_frame] = (float)es->frame;
 		}
+		CSQC_Client_DeltaFrameBlend(slot, base, &cl_entities[num], es->frame, isnew);
 		if (s_csqc.f_skin >= 0) {
 			base[s_csqc.f_skin] = (float)es->skinnum;
 		}
 		if (s_csqc.f_effects >= 0) {
 			base[s_csqc.f_effects] = (float)es->effects;
 		}
-		if (s_csqc.f_drawmask >= 0) {
+		if (s_csqc.f_colormap >= 0) {
+			base[s_csqc.f_colormap] = (float)es->colormap;
+		}
+		if ((ofs = s_fieldcache[CSQC_FLD_SCALE]) >= 0) {
+			// 1/16 units; 0 is unscaled.
+			float scale = 0;
+			if (rd) {
+				scale = rd->state.scale / 16.0f;
+			}
+#ifdef FTE_PEXT_SCALE
+			else {
+				scale = es->scale / 16.0f;
+			}
+#endif
+			base[ofs] = scale ? scale : 1;
+		}
+		if ((ofs = s_fieldcache[CSQC_FLD_ALPHA]) >= 0) {
+#ifdef FTE_PEXT_TRANS
+			// 0 and 255 are opaque, written as 0.
+			base[ofs] = es->trans == 255 ? 0 : es->trans / 254.0f;
+#else
+			base[ofs] = 0;
+#endif
+		}
+		CSQC_Client_DeltaSolid(base, es, rd, model);
+		// Known for a replacement-delta player, else only with prediction info (non-zero pmovetype).
+		if ((is_player || (rd && rd->state.pmovetype)) && s_csqc.f_velocity >= 0) {
+			VectorScale(rd->state.velocity, 1.0f / 8.0f, base + s_csqc.f_velocity);
+		}
+		// Includes a player's jump-held (64) and onground (128) bits.
+		if ((is_player || (rd && rd->state.pmovetype)) && s_csqc.f_movetype >= 0) {
+			base[s_csqc.f_movetype] = (float)rd->state.pmovetype;
+		}
+		if (isnew && s_csqc.f_drawmask >= 0) {
 			base[s_csqc.f_drawmask] = 1; // MASK_DELTA
 		}
+		CSQC_Client_LinkBounds(vm, slot);
 
 		vm->globals[OFS_PARM0] = isnew;
 		{
@@ -4054,6 +4313,7 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 			float pret = 0;
 			if (CSQC_Client_ExecRet(func, &pret) && pret != 0) {
 				s_delta_ent_owned[num] = 1;
+				CL_UpdateUnlinkedEntity(es, org, ang, !is_player && !(flags & CSQC_RSES_NOTRAILS));
 			}
 		}
 		if (s_csqc.errored) {
@@ -4069,6 +4329,32 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 			s_delta_slot[num] = 0;
 			CSQC_Client_NetRemove(vm, slot, num, true);
 		}
+	}
+}
+
+void CSQC_Client_DeltaLink(void)
+{
+	pr1vm_t *vm = &s_csqc.vm;
+	int oldself = 0;
+
+	if (!s_csqc.loaded || !s_csqc.inited || s_csqc.errored) {
+		return;
+	}
+	// A module with CSQC_UpdateView gets the callbacks only from its #301 addentities.
+	if (s_csqc.func_update > 0 && !s_csqc.inupdateview) {
+		return;
+	}
+
+	// The link can run inside CSQC_UpdateView, whose self the callbacks must not change.
+	if (s_csqc.global_self >= 0) {
+		oldself = *(int *)&vm->globals[s_csqc.global_self];
+	}
+	CSQC_Client_DeltaPlayers(vm);
+	if (!s_csqc.errored) {
+		CSQC_Client_DeltaEntities(vm);
+	}
+	if (s_csqc.global_self >= 0) {
+		*(int *)&vm->globals[s_csqc.global_self] = oldself;
 	}
 }
 
@@ -4101,6 +4387,7 @@ view/listener/view_angles + project/unproject.
   S_Update while the module is active (otherwise as usual).
 - `#303 setproperty` (VF_* subset) - the module's view-origin/angles/vrect/fov;
   applied to r_refdef after V_CalcRefdef (cl_view.c) when CSQC is active.
+  VF_CL_VIEWANGLES instead writes cl.viewangles at once, for the next moves.
   Update timing differs by mode: takeover modules run CSQC_UpdateView before 3D
   rendering, non-takeover modules in the HUD phase (one frame after the scene).
 - `#310/#311 project/unproject` - screen<->world via the engine matrices
@@ -4125,6 +4412,10 @@ view/listener/view_angles + project/unproject.
 #define CSQC_VFP_ANGLES_X	16
 #define CSQC_VFP_ANGLES_Y	17
 #define CSQC_VFP_ANGLES_Z	18
+#define CSQC_VFP_CL_VIEWANGLES	33
+#define CSQC_VFP_CL_VIEWANGLES_X	34
+#define CSQC_VFP_CL_VIEWANGLES_Y	35
+#define CSQC_VFP_CL_VIEWANGLES_Z	36
 // set flags (standard VF_* numbers). VF_PERSPECTIVE is recognized (return 1) but
 // not implemented - the ezq renderer has no orthographic view.
 #define CSQC_VFP_DRAWWORLD	19
@@ -4263,6 +4554,27 @@ qbool CSQC_Client_SetViewProperty(int prop, int argc, const float *args)
 		case CSQC_VFP_ANGLES_Z:
 			s_vp_angles[2] = args[0];
 			s_vp_angles_set = true;
+			break;
+		case CSQC_VFP_CL_VIEWANGLES:
+			// The player's own view angles, which the next move commands carry.
+			if (argc >= 3) {
+				VectorCopy(args, cl.viewangles);
+			}
+			break;
+		case CSQC_VFP_CL_VIEWANGLES_X:
+			if (argc >= 1) {
+				cl.viewangles[0] = args[0];
+			}
+			break;
+		case CSQC_VFP_CL_VIEWANGLES_Y:
+			if (argc >= 1) {
+				cl.viewangles[1] = args[0];
+			}
+			break;
+		case CSQC_VFP_CL_VIEWANGLES_Z:
+			if (argc >= 1) {
+				cl.viewangles[2] = args[0];
+			}
 			break;
 		case CSQC_VFP_VIEWPORT:
 			// position vector (PARM1) + size vector (PARM2), i.e. 6 words.
@@ -5631,6 +5943,7 @@ static qbool CSQC_Client_Load(const char *path)
 	s_csqc.f_movetype = s_csqc.f_flags = s_csqc.f_gravity = s_csqc.f_pmove_flags = -1;
 	s_csqc.f_modelindex = s_csqc.f_skin = -1;
 	s_csqc.f_frame = s_csqc.f_effects = s_csqc.f_colormap = s_csqc.f_drawmask = -1;
+	s_csqc.f_frame1time = s_csqc.f_frame2time = -1;
 	s_csqc.f_think = s_csqc.f_nextthink = -1;
 	s_csqc.g_localentnum = -1;
 	s_csqc.in_timelength = s_csqc.in_angles = s_csqc.in_movevalues = -1;
@@ -5794,6 +6107,8 @@ static qbool CSQC_Client_Load(const char *path)
 	s_csqc.f_effects = CSQC_Client_FindField(vm, "effects");
 	s_csqc.f_colormap = CSQC_Client_FindField(vm, "colormap");
 	s_csqc.f_drawmask = CSQC_Client_FindField(vm, "drawmask");
+	s_csqc.f_frame1time = CSQC_Client_FindField(vm, "frame1time");
+	s_csqc.f_frame2time = CSQC_Client_FindField(vm, "frame2time");
 	s_csqc.f_think = CSQC_Client_FindField(vm, "think");
 	s_csqc.f_nextthink = CSQC_Client_FindField(vm, "nextthink");
 	s_csqc.g_localentnum = PR1VM_FindGlobal(vm, "player_localentnum");
@@ -6683,9 +6998,8 @@ void CSQC_Client_SignonFrame(void)
 =================
 CSQC_Client_Frame
 
-Once per client frame, when the entities for the frame are linked
-(CL_LinkEntities), whether or not anything is drawn: publishes the per-frame
-globals and runs the deltalisten bridges.
+Once per client frame, from CL_LinkEntities ahead of the engine's entity link,
+whether or not anything is drawn: publishes the per-frame globals.
 =================
 */
 void CSQC_Client_Frame(void)
@@ -6719,11 +7033,6 @@ void CSQC_Client_Frame(void)
 		s_csqc.vm.globals[s_csqc.global_gamespeed] = !(cl.paused & PAUSED_SERVER);
 	}
 	CSQC_Client_PublishSimGlobals();
-
-	CSQC_Client_DeltaPlayers(vm);
-	if (!s_csqc.errored) {
-		CSQC_Client_DeltaEntities(vm);
-	}
 
 	// With an active CSQC cursor, send the absolute mouse position to the module
 	// only when it changed since last frame.
@@ -8003,8 +8312,10 @@ cl_pred.c):
 - the movement command comes from the input_* globals (the module calls
   getinputstate(seq) before #347); fallback - the last recorded usercmd (if input_*
   are not declared);
-- the solid set is rebuilt inside the call (CL_SetSolidEntities + Players); entity
-  fields .mins/.maxs/.gravity/.pmove_flags/.flags; writes .origin/.velocity/.angles,
+- the solid set is rebuilt inside the call (CL_SetSolidEntities + Players + the
+  module's SOLID_BSP brush entities at their .origin, unrotated; a deltalisten
+  packet entity is in it once, as its packet entry); entity fields
+  .mins/.maxs/.gravity/.pmove_flags/.flags; writes .origin/.velocity/.angles,
   .flags (FL_ONGROUND), .pmove_flags (PMF_JUMP_HELD);
 - chunks <=50 ms (as cl_pred.c).
 
@@ -8026,6 +8337,76 @@ The entity box maps onto the global player_mins/maxs (other players' box is the 
 #define CSQC_PHYSICS_MAX_MSECS	1000	// defensive cap for #347 (module input_timelength)
 
 static playermove_t s_physics_saved_pmove; // too large for the stack
+
+// playermove_t's scalar fields lie before, between and after its two arrays; bounds taken
+// from the arrays keep fields added to the struct later inside the scalar regions.
+#define CSQC_PMOVE_PHYSENTS_END		(offsetof(playermove_t, physents) + sizeof(pmove.physents))
+#define CSQC_PMOVE_TOUCHINDEX_END	(offsetof(playermove_t, touchindex) + sizeof(pmove.touchindex))
+
+#ifdef C_ASSERT
+C_ASSERT(CSQC_PMOVE_PHYSENTS_END <= offsetof(playermove_t, touchindex));
+#endif
+
+// Copies the scalar fields and the array entries src has in use, below its numphysent and
+// numtouch: a whole-struct copy is about 123 KB and #347 runs many times a frame.
+static void CSQC_Client_CopyPmoveInUse(playermove_t *dst, const playermove_t *src)
+{
+	memcpy(dst, src, offsetof(playermove_t, physents));
+	// Entry 0 is the world and is read whatever numphysent is.
+	memcpy(dst->physents, src->physents, (size_t)max(src->numphysent, 1) * sizeof(src->physents[0]));
+	memcpy((byte *)dst + CSQC_PMOVE_PHYSENTS_END, (const byte *)src + CSQC_PMOVE_PHYSENTS_END,
+		offsetof(playermove_t, touchindex) - CSQC_PMOVE_PHYSENTS_END);
+	memcpy(dst->touchindex, src->touchindex, (size_t)src->numtouch * sizeof(src->touchindex[0]));
+	memcpy((byte *)dst + CSQC_PMOVE_TOUCHINDEX_END, (const byte *)src + CSQC_PMOVE_TOUCHINDEX_END,
+		sizeof(playermove_t) - CSQC_PMOVE_TOUCHINDEX_END);
+}
+
+// The arrays are left as they are: the solid set is rebuilt and the touch list restarted
+// before the move reads them.
+static void CSQC_Client_ClearPmoveScalars(void)
+{
+	memset(&pmove, 0, offsetof(playermove_t, physents));
+	memset((byte *)&pmove + CSQC_PMOVE_PHYSENTS_END, 0, offsetof(playermove_t, touchindex) - CSQC_PMOVE_PHYSENTS_END);
+	memset((byte *)&pmove + CSQC_PMOVE_TOUCHINDEX_END, 0, sizeof(playermove_t) - CSQC_PMOVE_TOUCHINDEX_END);
+}
+
+// Appends the module's SOLID_BSP entities with an inline model at their .origin, angles
+// ignored. They come after the engine's solids, so a full set leaves out the highest slots.
+// A deltalisten packet entity is left out; its packet entry is already in the set.
+static void CSQC_Client_AddSolidBrushes(pr1vm_t *vm, int skipslot)
+{
+	int ofs_solid = s_fieldcache[CSQC_FLD_SOLID];
+	int ofs_mi = s_fieldcache[CSQC_FLD_MODELINDEX];
+	int ofs_org = s_fieldcache[CSQC_FLD_ORIGIN];
+	int slot;
+
+	if (ofs_solid < 0 || ofs_mi < 0 || ofs_org < 0) {
+		return;
+	}
+	for (slot = 1; slot < s_slothigh; slot++) {
+		float *base;
+		cmodel_t *cm;
+		int num = s_slotnum[slot];
+
+		if (!s_used[slot] || slot == skipslot) {
+			continue;
+		}
+		if (num > 0 && num < CSQC_MAX_NUM && s_delta_slot[num] == slot) {
+			continue;
+		}
+		base = (float *)((byte *)vm->game_edicts + (size_t)slot * vm->edict_size);
+		if (Q_ftoi(base[ofs_solid]) != CSQC_SOLID_BSP) {
+			continue;
+		}
+		cm = CSQC_Client_ClipModelForIndex(CSQC_Client_ModelIndexFromFloat(base[ofs_mi]));
+		if (!cm) {
+			continue;
+		}
+		if (!CL_AddSolidBrush(cm, base + ofs_org)) {
+			break;
+		}
+	}
+}
 
 void CSQC_Client_RunPlayerPhysics(int entnum)
 {
@@ -8050,9 +8431,9 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	// pmove/movevars carry the frame's prediction state (CL_PredictMove appends to
 	// pmove.numphysent from the last parse); run on scratch and put them back.
 	saved_pmove = &s_physics_saved_pmove;
-	*saved_pmove = pmove;
+	CSQC_Client_CopyPmoveInUse(saved_pmove, &pmove);
 	saved_movevars = movevars;
-	memset(&pmove, 0, sizeof(pmove));
+	CSQC_Client_ClearPmoveScalars();
 
 	if (s_csqc.in_timelength >= 0 || s_csqc.in_angles >= 0 || s_csqc.in_movevalues >= 0) {
 		// msecs = input_timelength*1000; a zero/negative duration means no
@@ -8143,9 +8524,10 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 		movevars.entgravity = base[s_csqc.f_gravity];
 	}
 
-	// Solid set: world + packet entities + predicted player boxes, minus the
-	// simulated entity itself (by .entnum). A pure CSQC entity skips nothing, so it
-	// collides with the local player too.
+	// Solid set: world + packet entities + predicted player boxes + the module's SOLID_BSP
+	// entities other than deltalisten ones, minus the simulated entity itself (by .entnum,
+	// and by slot among the module's). A pure CSQC entity has no .entnum, so it collides
+	// with the local player too.
 	CL_SetSolidEntities();
 	if (skipnum > 0) {
 		int n = 1;
@@ -8157,6 +8539,7 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 		pmove.numphysent = n;
 	}
 	CL_SetSolidPlayers((skipnum >= 1 && skipnum <= MAX_CLIENTS) ? skipnum - 1 : -1);
+	CSQC_Client_AddSolidBrushes(vm, entnum);
 
 	while (msecs > 0) {
 		int step = (msecs > 50) ? 50 : msecs;
@@ -8193,8 +8576,49 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	CSQC_Client_LinkBounds(vm, entnum);
 
 restore:
-	pmove = *saved_pmove;
+	CSQC_Client_CopyPmoveInUse(&pmove, saved_pmove);
 	movevars = saved_movevars;
+}
+
+// #640 V_CalcRefdef: clearscene's view reset, then VF_ORIGIN and VF_ANGLES set to the engine's
+// first-person view for the entity's origin, velocity and FL_ONGROUND.
+void CSQC_Client_CalcRefdef(int entnum)
+{
+	pr1vm_t *vm = &s_csqc.vm;
+	float *base;
+	vec3_t origin, velocity;
+	qbool onground;
+
+	if (!CSQC_Client_InUpdateView()) {
+		return;
+	}
+	if (entnum <= 0 || entnum >= CSQC_MAX_EDICTS) {
+		return;
+	}
+
+	base = (float *)((byte *)vm->game_edicts + (size_t)entnum * vm->edict_size);
+	if (s_csqc.f_origin >= 0) {
+		VectorCopy(base + s_csqc.f_origin, origin);
+	}
+	else {
+		VectorClear(origin);
+	}
+	if (s_csqc.f_velocity >= 0) {
+		VectorCopy(base + s_csqc.f_velocity, velocity);
+	}
+	else {
+		VectorClear(velocity);
+	}
+	onground = s_csqc.f_flags >= 0 && ((Q_ftoi(base[s_csqc.f_flags])) & CSQC_FL_ONGROUND) != 0;
+
+	CSQC_Client_ResetViewProps();
+	if (!V_CalcRefdefAt(origin, velocity, onground)) {
+		return;
+	}
+	VectorCopy(r_refdef.vieworg, s_vp_origin);
+	VectorCopy(r_refdef.viewangles, s_vp_angles);
+	s_vp_origin_set = s_vp_angles_set = true;
+	s_vp_on = true;
 }
 
 static csqc_buf_t *CSQC_Client_BufAt(int handle)
@@ -8596,6 +9020,7 @@ void CSQC_Client_Disconnect(void)
 	s_csqc.f_movetype = s_csqc.f_flags = s_csqc.f_gravity = s_csqc.f_pmove_flags = -1;
 	s_csqc.f_modelindex = s_csqc.f_skin = -1;
 	s_csqc.f_frame = s_csqc.f_effects = s_csqc.f_colormap = s_csqc.f_drawmask = -1;
+	s_csqc.f_frame1time = s_csqc.f_frame2time = -1;
 	s_csqc.f_think = s_csqc.f_nextthink = -1;
 	s_csqc.g_localentnum = -1;
 	s_csqc.in_timelength = s_csqc.in_angles = s_csqc.in_movevalues = -1;

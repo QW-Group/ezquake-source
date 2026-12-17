@@ -123,11 +123,7 @@ static float *CSQC_Ent_Ofs(pr1vm_t *vm, int entnum, int fldofs);
 static void CSQC_Ret_Entity(pr1vm_t *vm, int entnum);
 static void CSQC_Add_One_Entity(int e, qbool run_predraw);
 
-// SOLID/FL constants (csdefs.qc values).
-#define CSQC_SOLID_NOT		0
-#define CSQC_SOLID_TRIGGER	1
-#define CSQC_SOLID_BSP		4
-#define CSQC_SOLID_BSPTRIGGER	22
+// FL constants (csdefs.qc values).
 #define CSQC_FL_FLY			1
 #define CSQC_FL_SWIM		2
 #define CSQC_FL_MONSTER		32
@@ -788,8 +784,8 @@ static void CSQC_Strconv(void)
 
 /*
  float(float property, ...) getproperty = #309
- Reads the current engine render state (r_refdef/cl/vid), not values the module
- set via #303. Set-only flags (DRAWWORLD etc.) read as 0.
+ Reads the current engine render state (r_refdef/cl/vid), not the view
+ properties #303 stores. Set-only flags (DRAWWORLD etc.) read as 0.
  */
 #define CSQC_VF_MIN		1	// viewport top-left (x,y)
 #define CSQC_VF_MIN_X		2
@@ -973,9 +969,9 @@ static void CSQC_Clearscene(void)
 }
 /*
  void(float mask) addentities = #301.
- mask&1 (MASK_ENGINE) adds the engine scene (world/players/entities), mask&2
- (MASK_STDVIEWMODEL) the engine view model; then every arena edict with
- `drawmask & mask` is added.
+ mask&1 (MASK_ENGINE) runs the deltalisten callbacks and adds the engine scene
+ (world/players/entities), mask&2 (MASK_STDVIEWMODEL) the engine view model; then
+ every arena edict with `drawmask & mask` is added.
  */
 static void CSQC_Addentities(void)
 {
@@ -1007,7 +1003,8 @@ static void CSQC_Addentities(void)
  float(float property, ...) setproperty = #303 (view subset).
  Handles VF_MIN/SIZE/VIEWPORT/FOV/ORIGIN/ANGLES (and _X/_Y/_Z); the values are
  applied to r_refdef after V_CalcRefdef when CSQC is active (1-frame lag:
- CSQC_UpdateView runs in the HUD phase). Other properties are no-ops.
+ CSQC_UpdateView runs in the HUD phase). VF_CL_VIEWANGLES (and _X/_Y/_Z) sets
+ cl.viewangles. Other properties are no-ops.
  Returns 1 for a recognized VF_*, 0 otherwise.
  */
 static void CSQC_Setproperty(void)
@@ -2125,8 +2122,8 @@ static void CSQC_Getinputstate(void)
 /*
  void(entity ent) runstandardplayerphysics = #347
  PM_PlayerMove over the input_* globals (the module calls getinputstate(seq)
- first), against world+ent+players, reading .mins/.maxs/.gravity/.pmove_flags/.flags
- and writing .flags/.pmove_flags.
+ first), against world+ent+players+the module's SOLID_BSP brush entities, reading
+ .mins/.maxs/.gravity/.pmove_flags/.flags and writing .flags/.pmove_flags.
 */
 static void CSQC_Runstandardplayerphysics(void)
 {
@@ -2137,6 +2134,22 @@ static void CSQC_Runstandardplayerphysics(void)
 	}
 	entnum = CSQC_Ent_Of(vm, OFS_PARM0);
 	CSQC_Client_RunPlayerPhysics(entnum);
+}
+
+/*
+ void(entity e, float flags) V_CalcRefdef = #640
+ clearscene's view reset, then VF_ORIGIN and VF_ANGLES set to the engine's first-person
+ view for e.origin, e.velocity and e.flags & FL_ONGROUND. flags is ignored.
+*/
+static void CSQC_V_CalcRefdef(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	int entnum;
+	if (!vm) {
+		return;
+	}
+	entnum = CSQC_Ent_Of(vm, OFS_PARM0);
+	CSQC_Client_CalcRefdef(entnum);
 }
 
 /*
@@ -4959,6 +4972,10 @@ static qbool CSQC_Edict_To_Entity(pr1vm_t *vm, int e, entity_t *ent)
 		}
 	}
 	if (!model) {
+		// A deltalisten edict's .modelindex is the server's each frame; its .model may be stale.
+		if (CSQC_Client_DeltaSlot(e)) {
+			return false;
+		}
 		if ((ofs = CSQC_Client_FieldOfs(vm, CSQC_FLD_MODEL)) < 0) {
 			return false;
 		}
@@ -5026,8 +5043,9 @@ static qbool CSQC_Edict_To_Entity(pr1vm_t *vm, int e, entity_t *ent)
 	}
 	// Player frame interpolation with the CL_LinkPlayers formula, only when the
 	// module does not blend itself (lerpfrac 0). Without it the pose would jump
-	// when toggling csqc_delta, since the engine lerps player frames.
-	else if (playernum >= 0) {
+	// when toggling csqc_delta, since the engine lerps player frames. Not for a packet
+	// entity from the entity bridge (a corpse in the player's colors): it has its own.
+	else if (playernum >= 0 && !CSQC_Client_DeltaEntitySlot(e)) {
 		centity_t *cent = &cl_entities[playernum + 1];
 		if (cent->frametime >= 0 && cent->frametime <= cl.time) {
 			ent->oldframe = cent->oldframe;
@@ -5861,29 +5879,6 @@ static hull_t *CSQC_Choose_Hull(cmodel_t *cm, vec3_t mins, vec3_t maxs, vec3_t o
 	return hull;
 }
 
-// Clip model of an inline ("*N") model in the sign-split index space, else NULL.
-static cmodel_t *CSQC_Clipmodel_For_Index(int idx)
-{
-	const char *name;
-	int num;
-
-	if (!cl.clipmodels[1] || idx == 1) {
-		return NULL;
-	}
-	if (idx > 1 && idx < MAX_MODELS) {
-		return cl.clipmodels[idx];
-	}
-	name = CSQC_Client_ModelNameForIndex(idx);
-	if (!name || name[0] != '*') {
-		return NULL;
-	}
-	num = atoi(name + 1);
-	if (num < 1 || num >= CM_NumInlineModels()) {
-		return NULL;
-	}
-	return CM_InlineModel((char *)name);
-}
-
 // Box trace against a BSP clip model placed at origin. mins/maxs NULL = point.
 static trace_t CSQC_Hull_Trace(cmodel_t *cm, vec3_t origin, vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end)
 {
@@ -6137,7 +6132,7 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 		}
 
 		// Brush entities clip against their submodel's hull (angles ignored).
-		if (solf == CSQC_SOLID_BSP && ofs_mi >= 0 && (cm = CSQC_Clipmodel_For_Index(CSQC_Client_ModelIndexFromFloat(base[ofs_mi]))) != NULL) {
+		if (solf == CSQC_SOLID_BSP && ofs_mi >= 0 && (cm = CSQC_Client_ClipModelForIndex(CSQC_Client_ModelIndexFromFloat(base[ofs_mi]))) != NULL) {
 			trace_t bt = CSQC_Hull_Trace(cm, org, start, boxmin, boxmax, end);
 
 			if (bt.fraction >= tr->fraction && !bt.startsolid) {
@@ -6921,9 +6916,11 @@ static void CSQC_Setlistener(void)
 }
 /*
  float(string modelname, float(float isnew) updatecallback, float flags) deltalisten = #371
- Registers a callback by modelindex, called on entity updates (the player_state
- bridge in CSQC_Client_DeltaPlayers). modelname="*" - all models; func 0 - removal;
- an invalid func index is a no-op that keeps the existing listener.
+ Registers a callback by modelindex, called by the engine's entity link (#301 when the
+ module has CSQC_UpdateView) for the players and packet entities with that model; the
+ RSES_* flags apply to packet entities only, which players are on replacement deltas.
+ modelname="*" - all models; func 0 - removal; an invalid func index is a no-op that
+ keeps the existing listener.
 */
 static void CSQC_Deltalisten(void)
 {
@@ -7665,6 +7662,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 346, (builtin_t)CSQC_Setsensitivityscaler); // #346 void(float sens) setsensitivityscaler (EXT_CSQC)
 	PR1VM_RegisterBuiltin(vm, 345, (builtin_t)CSQC_Getinputstate); // #345 float(float framenum) getinputstate (EXT_CSQC)
 	PR1VM_RegisterBuiltin(vm, 347, (builtin_t)CSQC_Runstandardplayerphysics); // #347 void() runstandardplayerphysics (EXT_CSQC)
+	PR1VM_RegisterBuiltin(vm, 640, (builtin_t)CSQC_V_CalcRefdef); // #640 void(entity e, float flags) V_CalcRefdef
 	PR1VM_RegisterBuiltin(vm, 459, (builtin_t)CSQC_Edict_Num); // #459 entity(float entnum) edict_num
 	PR1VM_RegisterBuiltin(vm, 460, (builtin_t)CSQC_Buf_Create); // #460 float() buf_create
 	PR1VM_RegisterBuiltin(vm, 461, (builtin_t)CSQC_Buf_Del); // #461 void(float bufhandle) buf_del
@@ -7973,7 +7971,6 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 621, (builtin_t)CSQC_Light_Nop_Ret0); // #621 float(float fld, float hostnr) gethostcachenumber
 	PR1VM_RegisterBuiltin(vm, 622, (builtin_t)CSQC_Light_Nop_Ret0); // #622 float(string key) gethostcacheindexforkey
 	PR1VM_RegisterBuiltin(vm, 638, (builtin_t)CSQC_Cl_Rotatemoves); // #638 void(vector anglechange, optional float seat) CL_RotateMoves (FTE)
-	PR1VM_RegisterBuiltin(vm, 640, (builtin_t)CSQC_Light_Nop_Ret0); // #640 float() V_CalcRefdef
 	PR1VM_RegisterBuiltin(vm, 653, (builtin_t)CSQC_Light_Nop_Ret0); // #653 float() fexists
 	PR1VM_RegisterBuiltin(vm, 740, (builtin_t)CSQC_Light_Nop_Ret0); // #740 float() controller_query
 	// STRING stubs - type-correct no-op.

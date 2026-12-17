@@ -1406,6 +1406,12 @@ static qbool CL_SetAlphaByDistance(entity_t* ent)
 	return true;
 }
 
+// Any modhint qualifies: CL_AddParticleTrail picks the effect, if there is one.
+static qbool CL_EntityHasTrail(const model_t *model, int number)
+{
+	return (model->flags & ~EF_ROTATE) || model->modhint || ((model->traileffect != P_INVALID || CL_EntityTrailEffect(number) != P_INVALID) && PScript_DynamicActive());
+}
+
 // TODO: OMG SPLIT THIS UP!
 void CL_LinkPacketEntities(void) 
 {
@@ -1698,8 +1704,8 @@ void CL_LinkPacketEntities(void)
 
 		// Add trails
 		VectorCopy(ent.origin, cent->lerp_origin);
-		if ((model->flags & ~EF_ROTATE) || model->modhint || ((model->traileffect != P_INVALID || CL_EntityTrailEffect(state->number) != P_INVALID) && PScript_DynamicActive())) {
-			CL_AddParticleTrail(&ent, cent, &cst_lt, state);
+		if (CL_EntityHasTrail(model, state->number)) {
+			CL_AddParticleTrail(&ent, cent, &cst_lt, state, true);
 		}
 
 		if ((!cls.mvdplayback || Cam_TrackNum() >= 0) && cl.racing && cl.race_pacemaker_ent == state->number && !CL_SetAlphaByDistance(&ent)) {
@@ -1718,6 +1724,28 @@ void CL_LinkPacketEntities(void)
 
 		CL_AddEntity (&ent);
 	}
+}
+
+// For a packet entity that something else draws, so the link skips it: keeps its lerp
+// origin as the link would, and with trail runs the model's trail without lights.
+void CL_UpdateUnlinkedEntity(entity_state_t *state, vec3_t origin, vec3_t angles, qbool trail)
+{
+	model_t *model = cl.model_precache[state->modelindex];
+	centity_t *cent = &cl_entities[state->number];
+	customlight_t cst_lt = { 0 };
+	entity_t ent;
+
+	VectorCopy(origin, cent->lerp_origin);
+	if (!trail || !model || !CL_EntityHasTrail(model, state->number)) {
+		return;
+	}
+	memset(&ent, 0, sizeof(ent));
+	ent.model = model;
+	VectorCopy(origin, ent.origin);
+	VectorCopy(angles, ent.angles);
+	ent.frame = state->frame;
+	ent.skinnum = state->skinnum;
+	CL_AddParticleTrail(&ent, cent, &cst_lt, state, false);
 }
 
 
@@ -2108,6 +2136,8 @@ void CL_ParsePlayerinfo (void)
 			state->scale = MSG_ReadByte();
 #endif
 #ifdef FTE_PEXT_TRANS
+		// Likewise only sent while translucent; 0 = not sent (opaque).
+		state->alpha = 0;
 		if (flags & PF_TRANS_Z && cls.fteprotocolextensions & FTE_PEXT_TRANS)
 			state->alpha = MSG_ReadByte();
 #endif
@@ -2719,15 +2749,68 @@ static void CL_InterpRemotePlayer(int playernum, player_state_t *state, vec3_t o
 	VectorInterpolate(p->interp_from, f, p->interp_to, origin);
 }
 
+// A remote player's drawn origin: the glide, the prediction or the received origin.
+// Calling it again in the same frame gives the same origin.
+static void CL_PlayerOrigin(int j, player_state_t *state, double playertime, vec3_t origin)
+{
+	player_state_t exact;
+	int msec, oldphysent;
+
+	if (cl_predict_interp.integer && cl_predict_players.value && !cls.mvdplayback && !cl.paused) {
+		CL_InterpRemotePlayer(j, state, origin);
+		msec = 0;
+	}
+	else {
+		predicted_players[j].interp_valid = false;
+		// only predict half the move to minimize overruns
+		msec = (cl_predict_half.value ? 500 : 1000) * (cl.paused ? predicted_players[j].paused_sec : (playertime - state->state_time));
+		if (msec <= 0 || !cl_predict_players.value || cls.mvdplayback) {
+			VectorCopy(state->origin, origin);
+			msec = 0;
+		}
+		else {
+			msec = min(msec, 255);
+			state->command.msec = msec;
+			oldphysent = pmove.numphysent;
+			CL_SetSolidPlayers(j);
+			CL_PredictUsercmd(state, &exact, &state->command);
+			pmove.numphysent = oldphysent;
+			VectorCopy(exact.origin, origin);
+		}
+	}
+	VectorCopy(origin, predicted_players[j].drawn_origin);
+	predicted_players[j].msec = msec;
+}
+
+qbool CL_PlayerDrawOrigin(int pnum, vec3_t origin)
+{
+	player_state_t *state;
+
+	if (pnum < 0 || pnum >= MAX_CLIENTS) {
+		return false;
+	}
+	state = &cl.frames[cl.parsecount & UPDATE_MASK].playerstate[pnum];
+	if (state->messagenum != cl.parsecount) {
+		return false;
+	}
+	if (pnum == cl.playernum) {
+		VectorCopy(cl.simorg, origin);
+	}
+	else {
+		CL_PlayerOrigin(pnum, state, CL_PlayerTime(), origin);
+	}
+	return true;
+}
+
 // Create visible entities in the correct position for all current players
 static void CL_LinkPlayers(void)
 {
-	int j, msec, i, flicker, oldphysent;
+	int j, i, flicker;
 	float *org, distance;
 	vec3_t tmp, end, diff;
 	double playertime = CL_PlayerTime();
 	player_info_t *info;
-	player_state_t *state, exact;
+	player_state_t *state;
 	entity_t ent;
 	centity_t *cent;
 	frame_t *frame;
@@ -2900,30 +2983,7 @@ static void CL_LinkPlayers(void)
 		ent.angles[ROLL] = 0;
 		ent.angles[ROLL] = 4 * V_CalcRoll (ent.angles, state->velocity);
 
-		if (cl_predict_interp.integer && cl_predict_players.value && !cls.mvdplayback && !cl.paused) {
-			CL_InterpRemotePlayer(j, state, ent.origin);
-			msec = 0;
-		}
-		else {
-			predicted_players[j].interp_valid = false;
-			// only predict half the move to minimize overruns
-			msec = (cl_predict_half.value ? 500 : 1000) * (cl.paused ? predicted_players[j].paused_sec : (playertime - state->state_time));
-			if (msec <= 0 || !cl_predict_players.value || cls.mvdplayback) {
-				VectorCopy(state->origin, ent.origin);
-				msec = 0;
-			}
-			else {
-				msec = min(msec, 255);
-				state->command.msec = msec;
-				oldphysent = pmove.numphysent;
-				CL_SetSolidPlayers(j);
-				CL_PredictUsercmd(state, &exact, &state->command);
-				pmove.numphysent = oldphysent;
-				VectorCopy(exact.origin, ent.origin);
-			}
-		}
-		VectorCopy(ent.origin, predicted_players[j].drawn_origin);
-		predicted_players[j].msec = msec;
+		CL_PlayerOrigin(j, state, playertime, ent.origin);
 		predicted_players[j].drawn = true;
 
 		if (state->effects & (EF_FLAG1|EF_FLAG2))
@@ -3071,6 +3131,13 @@ static void CL_PhysentOverflow(void)
 	}
 }
 
+// The box of a replacement-delta solid size other than 0 and ES_SOLID_BSP.
+void CL_RD_DecodeSolidSize(unsigned int solid, vec3_t mins, vec3_t maxs)
+{
+	VectorSet(mins, -(int)(solid & 31) * 8, -(int)(solid & 31) * 8, -(int)((solid >> 5) & 31) * 8);
+	VectorSet(maxs, (solid & 31) * 8, (solid & 31) * 8, ((solid >> 10) & 63) * 8 - 32);
+}
+
 // Builds all the pmove physents for the current frame
 void CL_SetSolidEntities (void)
 {
@@ -3114,8 +3181,7 @@ void CL_SetSolidEntities (void)
 			memset(phys, 0, sizeof(*phys));
 			phys->info = state->number;
 			VectorCopy(state->origin, phys->origin);
-			VectorSet(phys->mins, -(int)(solid & 31)*8, -(int)(solid & 31)*8, -(int)((solid >> 5)&31)*8);
-			VectorSet(phys->maxs, (solid & 31)*8, (solid & 31)*8, ((solid >> 10)&63)*8-32);
+			CL_RD_DecodeSolidSize(solid, phys->mins, phys->maxs);
 			continue;
 		}
 
@@ -3252,6 +3318,23 @@ void CL_SetSolidPlayers(int playernum)
 	CL_SetSolidPlayersEx(playernum, true);
 }
 
+// Appends a brush solid that is not a packet entity (CSQC #347). The entry is zeroed
+// first: physents past numphysent still hold what an earlier set left there.
+qbool CL_AddSolidBrush(cmodel_t *model, vec3_t origin)
+{
+	physent_t *pent;
+
+	if (pmove.numphysent == MAX_PHYSENTS) {
+		CL_PhysentOverflow();
+		return false;
+	}
+	pent = &pmove.physents[pmove.numphysent++];
+	memset(pent, 0, sizeof(*pent));
+	pent->model = model;
+	VectorCopy(origin, pent->origin);
+	return true;
+}
+
 static qbool CL_EmitEntitiesReady(void)
 {
 	if (cls.state != ca_active)
@@ -3272,6 +3355,7 @@ static void CL_LinkEntityList(void)
 		NQD_LinkEntities();
 	}
 	else {
+		CSQC_Client_DeltaLink();
 		CL_LinkPlayers();
 		CL_LinkPacketEntities();
 		CL_LinkProjectiles();

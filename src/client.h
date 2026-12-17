@@ -1134,7 +1134,8 @@ extern char *cl_modelnames[cl_num_modelindices];
 void CL_InitEnts(void);
 void CL_AddEntity (entity_t *ent);
 void CL_ClearScene (void) ;
-void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, entity_state_t *state);
+void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, entity_state_t *state, qbool lights);
+void CL_UpdateUnlinkedEntity(entity_state_t *state, vec3_t origin, vec3_t angles, qbool trail);
 int CL_EntityTrailEffect(int number);
 void CL_RocketLight(vec3_t origin, int lightkey, centity_t *cent, int coronakey, int *coronaslot, customlight_t *cst_lt);
 qbool CL_ScriptedEmitter(const entity_t *ent);
@@ -1149,6 +1150,7 @@ void CL_NewDlightEx (int key, vec3_t origin, float radius, float time, customlig
 void CL_DecayLights (void);
 
 void CL_SetSolidPlayers (int playernum);
+qbool CL_AddSolidBrush(cmodel_t *model, vec3_t origin); // false when the set is full
 void CL_SetUpPlayerPrediction(qbool dopred);
 void CL_EmitEntities (void);
 void CL_EmitEntitiesKeepScene(void); // CSQC #301: link engine entities without clearing the scene
@@ -1157,6 +1159,7 @@ void CL_ClearProjectiles (void);
 // Project retained RD state into the existing render/prediction interfaces, one entity at a time.
 void CL_RD_ToLegacy(const rd_entity_state_t *source, entity_state_t *target);
 void CL_RD_ToPlayer(const rd_client_entity_t *source, player_state_t *target);
+void CL_RD_DecodeSolidSize(unsigned int solid, vec3_t mins, vec3_t maxs);
 // Publish a completely decoded RD frame to player prediction and entity interpolation.
 void CL_RD_PublishFrame(void);
 qbool CL_RD_ReadState(rd_client_entity_t *result, const rd_client_entity_t *old,
@@ -1187,6 +1190,17 @@ void CL_InitPrediction(void);
 void CL_PredictMove(qbool physframe);
 void CL_PredictUsercmd(player_state_t *from, player_state_t *to, usercmd_t *u);
 void CL_DisableLerpMove(void);
+
+// Stair step smoothing state; crouch is the view height offset it produces.
+typedef struct {
+	vec3_t oldorigin;
+	float oldz, extracrouch, crouchspeed;
+	float crouch;
+} cl_crouch_t;
+
+void CL_StepCrouch(cl_crouch_t *state, vec3_t origin, qbool onground, qbool teleported);
+// The engine's stair smoothing as it was before this frame's step.
+void CL_CrouchAtFrameStart(cl_crouch_t *state);
 
 // cl_cam.c
 void vectoangles(vec3_t vec, vec3_t ang);
@@ -1250,6 +1264,9 @@ void Stats_GetFlagStats(int num, int *stats);
 void CL_CalcPlayerFPS(player_info_t *info, int msec);
 
 qbool CL_DrawnPlayerPosition(int player_num, float* pos, int* msec);
+// Where the engine draws player pnum in this frame; false when the player is not in the frame.
+// A call also keeps the glide going for a player the engine's link skips.
+qbool CL_PlayerDrawOrigin(int pnum, vec3_t origin);
 
 //
 // Multiview vars

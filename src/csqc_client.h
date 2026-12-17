@@ -56,6 +56,13 @@ void CSQC_Client_Abort(const char *msg);   // fatal: disconnects the client
 // Installed as vm->get_string.
 char *CSQC_Client_GetString(struct pr1vm_s *vm, int num);
 
+// SOLID_* values (csdefs.qc).
+#define CSQC_SOLID_NOT		0
+#define CSQC_SOLID_TRIGGER	1
+#define CSQC_SOLID_BBOX		2
+#define CSQC_SOLID_BSP		4
+#define CSQC_SOLID_BSPTRIGGER	22
+
 // Entity pool (slot != server number). entnum helpers work on pool slots;
 // network numbers are kept in a number->slot map (svc 76/92). Slot 0 = world.
 int CSQC_Client_EntAlloc(struct pr1vm_s *vm);   // first free pool slot (own); aborts the module when full
@@ -132,13 +139,17 @@ void CSQC_Client_UpdateLocalEntnum(void);
 
 // #371 deltalisten: registry of per-model entity update callbacks. The module
 // callback runs as CSQC_Ent_Update: `self` and `.entnum` are set by the engine,
-// PARM0 = isnew. name=="*" matches all models; func<=0 unregisters. The player
-// listener receives the authoritative (no-lerp) player_state.
+// PARM0 = isnew. name=="*" matches all models; func<=0 unregisters. Players get the
+// newest player_state, or are packet entities on replacement deltas; the flags
+// (RSES_*) apply to packet entities only.
 void CSQC_Client_DeltaListen(const char *model, int func, int flags);
 // MASK_DELTA: a delta callback returning !=0 means the engine does not draw the
 // entity (the module draws it via #301); getters for cl_ents.c.
 qbool CSQC_Client_DeltaPlayerOwned(int pnum);
 qbool CSQC_Client_DeltaEntityOwned(int number);
+qbool CSQC_Client_DeltaEntitySlot(int slot); // arena slot the entity bridge maps to a packet entity
+qbool CSQC_Client_DeltaSlot(int slot); // arena slot either bridge (players or packet entities) maps
+void CSQC_Client_DeltaLink(void); // the deltalisten callbacks, called by the engine's entity link
 
 // `#351 setlistener` sets the module's audio listener, used by S_Update.
 void CSQC_Client_SetListener(const float *origin, const float *forward, const float *right, const float *up);
@@ -150,6 +161,7 @@ qbool CSQC_Client_SetViewProperty(int prop, int argc, const float *args);
 void CSQC_Client_ApplyViewProps(void);
 void CSQC_Client_SnapshotEngineView(void); // engine camera, restored by clearscene
 void CSQC_Client_ResetViewProps(void); // #300 clearscene: reset view properties
+void CSQC_Client_CalcRefdef(int entnum); // #640 V_CalcRefdef: engine first-person view for the entity
 // Gates the engine sbar/HUD (#303 VF_DRAWENGINESBAR) and crosshair
 // (VF_DRAWCROSSHAIR) behind the CSQC takeover; clearscene defaults both to false.
 qbool CSQC_Client_DrawEngineSbar(void);
@@ -169,6 +181,7 @@ int CSQC_Client_ModelIndexKnown(const char *name); // 0 if not found
 int CSQC_Client_ModelIndex(const char *name);  // 0 if empty name / registry exhausted (a missing file still yields a stable csqc slot)
 int CSQC_Client_ModelIndexFromFloat(float f);
 struct model_s *CSQC_Client_ModelForIndex(int idx); // NULL if absent
+cmodel_t *CSQC_Client_ClipModelForIndex(int idx); // clip model of an inline ("*N") model, else NULL
 const char *CSQC_Client_ModelNameForIndex(int idx); // #334: reverse lookup (NULL if absent)
 void CSQC_Client_ModelReset(void);
 // Reload CSQC model(s) whose name matches a downloaded file (downloadname =
@@ -182,7 +195,7 @@ int CSQC_Client_Active(void);   // module loaded and not in error
 qbool CSQC_Client_PreBegin(void);
 void CSQC_Client_SnapshotAccepted(qbool timed);
 void CSQC_Client_SignonFrame(void); // every client frame: module and csprogs downloads
-void CSQC_Client_Frame(void);   // every client frame: per-frame globals + deltalisten bridges
+void CSQC_Client_Frame(void);   // every client frame: per-frame globals
 void CSQC_Client_ConnectCheck(void); // world entry: time base + fallback module load
 void CSQC_Client_Disconnect(void);  // CSQC_Shutdown + unload + command removal
 void CSQC_Client_Update(void);   // every 2D frame: WorldLoaded-once + UpdateView
