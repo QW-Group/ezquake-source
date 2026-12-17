@@ -763,6 +763,7 @@ static qbool Con_NotifyMessageLine(float posX, float posY, float width, float he
 		wchar temp[MAXCMDLINE + 1];
 		wchar* s;
 		qbool display_cursor;
+		const float rightEdge = posX + width;
 
 		clearnotify = 0;
 		scr_copytop = 1;
@@ -798,22 +799,22 @@ static qbool Con_NotifyMessageLine(float posX, float posY, float width, float he
 
 		// prestep if horizontally scrolling
 		if (!proportional) {
-			if (chat_linepos * 8 * scale + posX >= width) {
-				s += (int)((1 + chat_linepos)) + (int)((posX - width) / (8 * scale));
+			if (chat_linepos * 8 * scale + posX >= rightEdge) {
+				s += (int)((1 + chat_linepos)) + (int)((posX - rightEdge) / (8 * scale));
 			}
 		}
 		else {
 			// measure full string, cut off characters until string fits
 			float length = Draw_StringLengthW(s, chat_linepos, scale, proportional);
 
-			while (*s && length >= 0 && length >= width - posX) {
+			while (*s && length >= 0 && length >= rightEdge - posX) {
 				length -= FontCharacterWidthWide(*s, scale, proportional);
 				++s;
 			}
 		}
 
 		x = 0;
-		while (s[x] && posX < width) {
+		while (s[x] && posX < rightEdge) {
 			float char_width = Draw_CharacterWSP(posX, posY + bound(0, con_shift.value, 8), s[x], scale, proportional);
 
 			if (display_cursor && x == chat_linepos) {
