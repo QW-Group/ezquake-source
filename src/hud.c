@@ -653,6 +653,7 @@ void HUD_Place_f (void)
 	{
 		Com_Printf("place: invalid area argument: %s\n", Cmd_Argv(2));
 		Cvar_Set(hud->place, temp); // Restore old value.
+		HUD_FindPlace(hud);
 	}
 	else
 	{
