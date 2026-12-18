@@ -3068,12 +3068,12 @@ static int FS_AddWildDataFiles (char *descriptor, int size, void *vparam)
 
 	snprintf (pakfile, sizeof (pakfile), "%s%s", param->parentdesc, descriptor);
 
-	for (search = fs_searchpaths; search; search = search->next)
+	// Numbered archives were prepended ahead of their parent. A different
+	// mount may have a case-distinct path and its own copy of this archive.
+	for (search = fs_searchpaths; search && search != param->parentpath; search = search->next)
 	{
-		if (search->funcs != funcs)
-			continue;
-		if (!strcasecmp(FS_SearchPathName(search), pakfile))
-			return true; //already loaded (base paths?)
+		if (search->funcs == funcs && !strcasecmp(FS_SearchPathName(search), pakfile))
+			return true;
 	}
 
 	search = param->parentpath;
