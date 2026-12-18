@@ -187,13 +187,7 @@ static int FSOS_RebuildFSHash(char *filename, int filesize, void *data)
 		Sys_EnumerateFiles((char*)data, childpath, FSOS_RebuildFSHash, data);
 		return true;
 	}
-	if (!Hash_GetInsensitive(filesystemhash, filename))
-	{
-		Hash_AddInsensitive(filesystemhash, filename, data);
-		fs_hash_files++;
-	}
-	else
-		fs_hash_dups++;
+	FS_IndexLooseFile(filename, data);
 	return true;
 }
 

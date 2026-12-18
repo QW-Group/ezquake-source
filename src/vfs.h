@@ -27,6 +27,7 @@
 // Quake filesystem
 //=================================
 extern hashtable_t *filesystemhash;
+void FS_IndexLooseFile(char *name, void *directory);
 extern int fs_hash_dups;		
 extern int fs_hash_files;		
 
