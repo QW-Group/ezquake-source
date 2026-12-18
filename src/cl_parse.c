@@ -2992,7 +2992,7 @@ static void FlushString (const wchar *s, int level, qbool team, int offset)
 			Print_flags[Print_current] |= PR_NONOTIFY;
 		}
 
-		if (con_timestamps.integer && s0[0] && s0[0] != '\n' && s0[0] != '\r') {
+		if (level == PRINT_CHAT && con_timestamps.integer && s0[0] && s0[0] != '\n' && s0[0] != '\r') {
 			SYSTEMTIME lt;
 			char tmpbuf[16];
 			GetLocalTime(&lt);
