@@ -1057,15 +1057,17 @@ void ED_LoadFromFile (const char *data)
 	Con_DPrintf ("%i entities inhibited\n", inhibit);
 }
 extern redirect_t	sv_redirected;
-qbool PR_ConsoleCmd(void)
+qbool PR_ConsoleCmd(const char *line)
 {
-	if (mod_ConsoleCmd)
+	// mod_ConsoleCmd is looked up at map start and can be stale while no QuakeC progs are loaded
+	if (progs && mod_ConsoleCmd)
 	{
 		if (sv_redirected != RD_MOD)
 		{
 			pr_global_struct->time = sv.time;
 			pr_global_struct->self = 0;
 		}
+		PR1_TokenizeConsoleCmd(line);
 		PR_ExecuteProgram (mod_ConsoleCmd);
 		return (int) G_FLOAT(OFS_RETURN);
 	}
