@@ -273,7 +273,7 @@ static void OnChange_replacementdeltas(cvar_t *var, char *value, qbool *cancel)
 		svs.fteprotocolextensions2 &= ~FTE_PEXT2_REPLACEMENTDELTAS;
 	}
 }
-cvar_t sv_pext_replacementdeltas = {"sv_pext_replacementdeltas", "0", CVAR_NONE, OnChange_replacementdeltas};
+cvar_t sv_pext_replacementdeltas = {"sv_pext_replacementdeltas", "1", CVAR_NONE, OnChange_replacementdeltas};
 
 #if defined(FTE_PEXT_TRANS)
 cvar_t sv_pext_ezquake_verfortrans = {"pext_ezquake_verfortrans", "7814", CVAR_NONE};
@@ -1722,7 +1722,7 @@ static void SVC_DirectConnect (void)
 
 #ifdef PROTOCOL_VERSION_FTE2
 	newcl->fteprotocolextensions2 = protextsupported2;
-	/* A client-supplied mask must not bypass the server's RD opt-in. */
+	/* A client-supplied mask must not bypass the server's RD setting. */
 	if (!(svs.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) && !SV_EntityCapacityRequiresRD())
 		newcl->fteprotocolextensions2 &= ~FTE_PEXT2_REPLACEMENTDELTAS;
 #endif // PROTOCOL_VERSION_FTE2
