@@ -742,6 +742,9 @@ void VWepModel_NextDownload (void)
 	CL_Prespawn ();
 }
 
+// Set when Map_NextDownload has checked for the map, so the models skip it.
+static qbool map_checked;
+
 void Model_NextDownload (void) 
 {
 	int	i;
@@ -752,7 +755,7 @@ void Model_NextDownload (void)
 	{
 		if (!com_serveractive || developer.value)
 			Com_DPrintf ("Checking models...\n");
-		cls.downloadnumber = 1;
+		cls.downloadnumber = map_checked ? 2 : 1;
 	}
 
 	cls.downloadtype = dl_model;
@@ -827,6 +830,27 @@ void Sound_NextDownload (void)
 	cls.downloadtype = dl_model;
 	Model_NextDownload ();
 
+}
+
+// Gets the map first and mounts its package, so what the package carries isn't
+// requested from the server. A map that can't be had is left for CM_LoadMap.
+static void Map_NextDownload(void)
+{
+	if (cls.downloadnumber == 0) {
+		map_checked = mod_loadmappackages.integer && cl.model_name[1][0];
+		cls.downloadtype = dl_map;
+		if (map_checked && !CL_CheckOrDownloadFile(cl.model_name[1])) {
+			return; // CL_FinishDownload comes back here
+		}
+	}
+
+	if (map_checked) {
+		FS_MapPackage_Mount(cl.model_name[1]);
+	}
+
+	cls.downloadnumber = 0;
+	cls.downloadtype = dl_sound;
+	Sound_NextDownload();
 }
 
 #ifdef FTE_PEXT_CHUNKEDDOWNLOADS
@@ -1087,6 +1111,9 @@ void CL_RequestNextDownload (void)
 			break;
 		case dl_vwep_model:
 			VWepModel_NextDownload ();
+			break;
+		case dl_map:
+			Map_NextDownload();
 			break;
 		case dl_sound:
 			Sound_NextDownload ();
@@ -1894,13 +1921,12 @@ void CL_ParseModellist (qbool extended)
 				}
 		} while (*str);
 	}
-	// We now get here after having received both soundlist and modellist, but no
-	// sounds have been downloaded yet, we must do that first, when that is finished
-	// it will call for model download 
+	// We now get here after having received both soundlist and modellist, but
+	// nothing has been downloaded yet; Map_NextDownload starts the chain.
 	// FIXME Implement a download queue later on and thus break this long chain of events
 	cls.downloadnumber = 0;
-	cls.downloadtype = dl_sound;
-	Sound_NextDownload();
+	cls.downloadtype = dl_map;
+	Map_NextDownload();
 }
 
 void CL_ParseBaseline (entity_state_t *es)

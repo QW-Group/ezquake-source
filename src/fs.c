@@ -500,10 +500,29 @@ byte *FS_LoadGameHeapFile(const char *path, int *len)
 	return FS_LoadFile(FS_OpenGameAsset(path), path, FS_LOAD_HEAP, len);
 }
 
+#ifndef SERVERONLY
+static qbool FS_MapPackage_IsHandle(const void *handle);
+#endif
+
 vfsfile_t *FS_OpenGameConfig(const char *path, const char **search_path)
 {
+	const char *found = NULL;
 	// Configs may be added outside the engine while the file cache is active.
-	return FS_OpenVFSInternal(path, "rb", FS_GAME, false, search_path);
+	vfsfile_t *vf = FS_OpenVFSInternal(path, "rb", FS_GAME, false, &found);
+
+#ifndef SERVERONLY
+	// A map package comes from the server and is searched last, so a config
+	// found in it is installed nowhere and must not be executed.
+	if (vf && FS_MapPackage_IsHandle(found)) {
+		VFS_CLOSE(vf);
+		return NULL;
+	}
+#endif
+
+	if (vf && search_path) {
+		*search_path = found;
+	}
+	return vf;
 }
 
 byte *FS_LoadGameConfig(const char *path, const char **search_path)
@@ -2165,6 +2184,7 @@ void FS_InitModuleFS (void)
 	Cvar_SetCurrentGroup(CVAR_GROUP_FILESYSTEM);
 	Cvar_Register(&fs_cache);
 #ifndef SERVERONLY
+	Cvar_Register(&mod_loadmappackages);
 	Cvar_Register(&fs_savegame_home);
 #endif
 	Cvar_ResetCurrentGroup();
@@ -2490,6 +2510,276 @@ qbool FS_GameDirFromGameParm(void)
 {
 	return COM_CheckParm(FS_GAME_ARGUMENT) != 0;
 }
+
+#ifndef SERVERONLY
+// A map package is a zip archive appended to a .bsp, mounted as the last search
+// path so that installed files always win.
+
+cvar_t mod_loadmappackages = { "mod_loadmappackages", "1" };
+
+static searchpath_t *map_package;
+static char map_package_bsp[MAX_QPATH];
+// Cleared only by FS_MapPackage_Unmount, so a package closed any other way is
+// still reported to the caller that drops data cached from it.
+static qbool map_package_unreported;
+
+static qbool FS_MapPackage_IsHandle(const void *handle)
+{
+	return map_package && map_package->handle == handle;
+}
+
+// The tail is searched last and lies past the base paths, which FS_SetGamedir
+// doesn't free.
+static void FS_MapPackage_Link(void)
+{
+	searchpath_t **link = &fs_searchpaths;
+
+	while (*link) {
+		link = &(*link)->next;
+	}
+	*link = map_package;
+
+	// a valid hash keeps the first provider of a name and a dirty one is
+	// rebuilt in search path order, so either way the package comes last
+	if (filesystemhash && !filesystemchanged) {
+		map_package->funcs->BuildHash(map_package->handle);
+	}
+}
+
+// The hash may point into the package's file table, so it is flushed as well.
+static void FS_MapPackage_Unlink(void)
+{
+	searchpath_t **link = &fs_searchpaths;
+
+	while (*link && *link != map_package) {
+		link = &(*link)->next;
+	}
+	if (*link) {
+		*link = map_package->next;
+	}
+	map_package->next = NULL;
+
+	FS_FlushFSHash();
+}
+
+static void FS_MapPackage_Close(void)
+{
+	if (!map_package) {
+		return;
+	}
+
+	FS_MapPackage_Unlink();
+	map_package->funcs->ClosePath(map_package->handle);
+	Q_free(map_package);
+	map_package_bsp[0] = '\0';
+}
+
+#ifdef WITH_ZIP
+// A zip archive ends with a 22-byte end of central directory record, so a map
+// followed by no more than that carries no package.
+#define ZIP_END_RECORD_SIZE 22
+
+// The largest image the loaders take: 4096x4096 (IMAGE_MAX_DIMENSIONS) stored
+// as uncompressed RGBA, plus 64 KiB of file headers.
+#define MAP_PACKAGE_MAX_IMAGE_SIZE (4096 * 4096 * 4 + 65536)
+
+// Models, .lit files and sounds are read whole into the hunk, where running out
+// is fatal; a sixteenth of its 256 MiB default leaves room for the map.
+// .loc files go to the heap but get the same cap.
+#define MAP_PACKAGE_MAX_HUNK_FILE_SIZE (16 * 1024 * 1024)
+
+static const char *map_package_image_exts[] = { "tga", "png", "jpg", "pcx", NULL };
+static const char *map_package_model_exts[] = { "mdl", "md3", "spr", "bsp", NULL };
+
+static int map_package_seen, map_package_accepted;
+
+static qbool FS_MapPackage_HasExtension(const char *ext, const char **exts)
+{
+	for (; *exts; exts++) {
+		if (!strcmp(ext, *exts)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static qbool FS_MapPackage_IsImagePath(const char *name)
+{
+	static const char *ui_dirs[] = { "charsets/", "wad/", "scoreboard/", "tracker/", "scrollbars/", "levelshots/", NULL };
+	const char **dir;
+
+	if (Q_has_prefix(name, "textures/")) {
+		for (dir = ui_dirs; *dir; dir++) {
+			if (Q_has_prefix(name + sizeof("textures/") - 1, *dir)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	return Q_has_prefix(name, "gfx/env/");
+}
+
+static qbool FS_MapPackage_IsInstalled(const char *name, const char **exts)
+{
+	char path[MAX_QPATH];
+
+	for (; *exts; exts++) {
+		COM_StripExtension(name, path, sizeof(path));
+		strlcat(path, ".", sizeof(path));
+		strlcat(path, *exts, sizeof(path));
+		if (FS_FLocateFile(path, FSLFRT_IFFOUND, NULL)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Directly in maps/, the second of the places a .lit is looked for, so one
+// installed under lits/ would be found only after the package's.
+static qbool FS_MapPackage_IsLitPath(const char *name)
+{
+	if (!Q_has_prefix(name, "maps/") || strchr(name + 5, '/')) {
+		return false;
+	}
+	return !FS_FLocateFile(va("lits/%s", name + 5), FSLFRT_IFFOUND, NULL);
+}
+
+// The server supplies the archive, so it may add map content only, and an image
+// or model only where no format of it is installed, as the loaders take the
+// first format they find. Must run before the package is linked.
+static qbool FS_MapPackage_Accept(const char *name, unsigned long size)
+{
+	const char *ext;
+
+	map_package_seen++;
+
+	if (!FS_IsSafeRelativePath(name) || strchr(name, '\\')) {
+		return false;
+	}
+
+	ext = COM_FileExtension(name);
+	if (FS_MapPackage_HasExtension(ext, map_package_image_exts)) {
+		if (size > MAP_PACKAGE_MAX_IMAGE_SIZE || !FS_MapPackage_IsImagePath(name) ||
+			FS_MapPackage_IsInstalled(name, map_package_image_exts)) {
+			return false;
+		}
+	}
+	else if (size > MAP_PACKAGE_MAX_HUNK_FILE_SIZE) {
+		return false;
+	}
+	else if (FS_MapPackage_HasExtension(ext, map_package_model_exts)) {
+		if (!Q_has_prefix(name, strcmp(ext, "bsp") ? "progs/" : "maps/") ||
+			FS_MapPackage_IsInstalled(name, map_package_model_exts)) {
+			return false;
+		}
+	}
+	else if (!strcmp(ext, "wav")) {
+		if (!Q_has_prefix(name, "sound/")) {
+			return false;
+		}
+	}
+	else if (!strcmp(ext, "lit")) {
+		if (!FS_MapPackage_IsLitPath(name)) {
+			return false;
+		}
+	}
+	else if (!strcmp(ext, "loc")) {
+		if (!Q_has_prefix(name, "locs/")) {
+			return false;
+		}
+	}
+	// Particle sets and a skybox's wind settings, which are parsed and never
+	// executed.
+	else if (!strcmp(ext, "cfg")) {
+		size_t len = strlen(name);
+		qbool wind = Q_has_prefix(name, "gfx/env/") && len >= sizeof("_wind.cfg") - 1 &&
+			!strcmp(name + len - (sizeof("_wind.cfg") - 1), "_wind.cfg");
+
+		if (!wind && !Q_has_prefix(name, "particles/")) {
+			return false;
+		}
+	}
+	else {
+		return false;
+	}
+
+	map_package_accepted++;
+	return true;
+}
+
+// Opens the map as CM_OpenMap does. A map in a pk3 is skipped, as each seek in
+// an entry inflates it again; an ordinary map costs one header read.
+static void FS_MapPackage_Open(const char *bspname)
+{
+	searchpath_t *search;
+	vfsfile_t *vf;
+	void *handle;
+	int end;
+
+	if (!(vf = FS_OpenVFS(bspname, "rb", FS_GAME))) {
+		return;
+	}
+
+	end = vf->seekingisabadplan ? -1 : Mod_BSPX_FindDataEnd(vf);
+	if (end < 0 || VFS_GETLEN(vf) - (unsigned long)end <= ZIP_END_RECORD_SIZE) {
+		VFS_CLOSE(vf);
+		return;
+	}
+
+	map_package_seen = map_package_accepted = 0;
+	if (!(handle = FSZIP_LoadFromVFS(vf, bspname, FS_MapPackage_Accept))) {
+		Com_DPrintf("%s: the data after the map is not a usable zip archive\n", bspname);
+		VFS_CLOSE(vf);
+		return;
+	}
+
+	Com_DPrintf("%s: mounting %d of %d map package entries\n", bspname, map_package_accepted, map_package_seen);
+	if (!map_package_accepted) {
+		zipfilefuncs.ClosePath(handle);
+		return;
+	}
+
+	search = Q_calloc(1, sizeof(*search));
+	search->funcs = &zipfilefuncs;
+	search->handle = handle;
+	search->copyprotected = true;
+	search->istemporary = true;
+
+	map_package = search;
+	strlcpy(map_package_bsp, bspname, sizeof(map_package_bsp));
+	map_package_unreported = true;
+	FS_MapPackage_Link();
+}
+#endif // WITH_ZIP
+
+// Mounts the package of bspname, if mod_loadmappackages is set, until
+// FS_MapPackage_Unmount; a package of another map is closed first.
+void FS_MapPackage_Mount(const char *bspname)
+{
+	if (map_package && !strcmp(map_package_bsp, bspname)) {
+		return;
+	}
+	FS_MapPackage_Close();
+
+#ifdef WITH_ZIP
+	if (mod_loadmappackages.integer) {
+		FS_MapPackage_Open(bspname);
+	}
+#endif
+}
+
+// Returns true if a package has been mounted since the last call that returned
+// true, mounted still or not: data read from it may be cached by name.
+qbool FS_MapPackage_Unmount(void)
+{
+	qbool unreported = map_package_unreported;
+
+	FS_MapPackage_Close();
+	map_package_unreported = false;
+
+	return unreported;
+}
+#endif // !SERVERONLY
 
 #ifdef WITH_ZIP
 typedef struct {
@@ -2868,6 +3158,14 @@ void FS_ReloadPackFilesFlags(FS_Load_File_Types reloadflags)
 	}
 #endif
 
+#ifndef SERVERONLY
+	// the client may still hold the map the package belongs to, so it is kept
+	// out of the paths rebuilt here and appended to them again afterwards
+	if (map_package) {
+		FS_MapPackage_Unlink();
+	}
+#endif
+
 	FS_FlushFSHash();
 
 	oldpaths = fs_searchpaths;
@@ -2902,6 +3200,12 @@ void FS_ReloadPackFilesFlags(FS_Load_File_Types reloadflags)
 
 	if (!fs_base_searchpaths)
 		fs_base_searchpaths = fs_searchpaths;
+
+#ifndef SERVERONLY
+	if (map_package) {
+		FS_MapPackage_Link();
+	}
+#endif
 }
 
 void FS_UnloadPackFiles(void)
@@ -3108,10 +3412,44 @@ qbool FS_HasAmbiguousWindowsPath(const char* name)
 	return false;
 }
 
+// True if path can't leave the directory it is resolved against: no leading
+// separator, no ':', and no empty, "." or ".." component between '/' or '\'.
+qbool FS_IsSafeRelativePath(const char *path)
+{
+	const char *segment;
+
+	if (!path[0] || path[0] == '/' || path[0] == '\\' || strchr(path, ':')) {
+		return false;
+	}
+
+	segment = path;
+	for (;;) {
+		size_t len;
+		const char *slash = strpbrk(segment, "/\\");
+
+		len = slash ? (size_t)(slash - segment) : strlen(segment);
+		if (!len || (len == 1 && segment[0] == '.') ||
+			(len == 2 && segment[0] == '.' && segment[1] == '.')) {
+			return false;
+		}
+
+		if (!slash) {
+			break;
+		}
+		segment = slash + 1;
+	}
+
+	return true;
+}
+
 void FS_Shutdown(void)
 {
 	searchpath_t* path;
 	searchpath_t* next;
+
+#ifndef SERVERONLY
+	FS_MapPackage_Close();
+#endif
 
 	Hash_ShutdownTable(filesystemhash);
 	filesystemhash = NULL;

@@ -558,6 +558,8 @@ static void NQD_ParseServerData(void)
 		// S_TouchSound (str); @ZQ@
 	}
 
+	FS_MapPackage_Mount(cl.model_name[1]);
+
 	// now we try to load everything else until a cache allocation fails
 	cl.clipmodels[1] = CM_LoadMap(cl.model_name[1], true, CM_VIS_AUTO, NULL, &cl.map_checksum2);
 	if (!com_serveractive) {
