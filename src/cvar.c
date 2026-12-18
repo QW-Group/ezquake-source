@@ -1467,8 +1467,11 @@ void Cvar_Set_Calc_f(void)
 			return;
 		}
 
+		// what is left of the string, and no more than buf holds with its terminator
 		len = min (var2len - pos, len);
-		strlcpy (buf, var2->string + pos, len);
+		len = min (len, (int) sizeof (buf) - 1);
+		// strlcpy counts the terminator in the size it is given
+		strlcpy (buf, var2->string + pos, len + 1);
 		Cvar_Set (var, buf);
 		return;
 
