@@ -697,7 +697,7 @@
     "description": "Reloads all pack files in the current search path, rebuilding the VFS from scratch. Usage: `fs_restart [flags]`. With no argument (or 0), reloads all pack types (pak, pk3, pk4, doomwad, paklst). An optional numeric flags argument selects a subset of pack types to reload (bitmask: 2=pak, 4=pk3, 8=pk4, 16=doomwad, 32=paklst). If connected to a server, the client disconnects and reconnects automatically; in a local game, the game ends and its map is started again. Prints the resulting search path after reload (equivalent to fs_path)."
   },
   "fs_search": {
-    "description": "Searches cached file paths for text anywhere in the name or path, ignoring case. Lists every directory and archive containing each match in search order. A green asterisk marks the source selected by the game. For example, `fs_search stone` finds `textures/stonewall.tga`. Quote text containing spaces. Requires `fs_cache` to be enabled.",
+    "description": "Searches cached file paths for text anywhere in the name or path, ignoring case. Lists every directory and archive containing each match in search order. [base] and [home] refer to the base and ezQuake home directories shown above the results. A green asterisk marks the source selected by the game. For example, `fs_search stone` finds `textures/stonewall.tga`. Quote text containing spaces. Requires `fs_cache` to be enabled.",
     "syntax": "<text>"
   },
   "fullinfo": {

@@ -3281,7 +3281,46 @@ typedef struct {
 	searchpath_t *path;
 	const char *query;
 	hashtable_t *matches;
+	const char *prefix;
+	const char *display_name;
 } fs_search_source_t;
+
+static const char *FS_SearchRelativePath(const char *path, const char *root)
+{
+	size_t len = strlen(root);
+
+	if (!len || strncmp(path, root, len)) {
+		return NULL;
+	}
+	if (!path[len]) {
+		return ".";
+	}
+	if (path[len] != '/' || !FS_IsSafeRelativePath(path + len + 1)) {
+		return NULL;
+	}
+	return path + len + 1;
+}
+
+// Borrow the mount name for display only. Prefer the more specific nested root.
+static void FS_SearchSourceName(fs_search_source_t *source)
+{
+	const char *path = FS_SearchPathName(source->path);
+	const char *base = FS_SearchRelativePath(path, com_basedir);
+	const char *home = FS_SearchRelativePath(path, com_homedir);
+
+	if (home && (!base || strlen(com_homedir) > strlen(com_basedir))) {
+		source->prefix = "[home] ";
+		source->display_name = home;
+	}
+	else if (base) {
+		source->prefix = "[base] ";
+		source->display_name = base;
+	}
+	else {
+		source->prefix = "";
+		source->display_name = path;
+	}
+}
 
 // The game index drops shadowed copies. Visit each archive once per command
 // rather than performing a linear scan for each matching file.
@@ -3298,7 +3337,7 @@ static int FS_SearchArchiveFile(char *name, int size, void *data)
 	return true;
 }
 
-static qbool FS_PrintSearchMatch(const char *name, const fs_search_source_t *sources, int count)
+static qbool FS_PrintSearchMatch(const char *name, const fs_search_source_t *sources, int count, qbool first)
 {
 	flocation_t loc;
 	int i;
@@ -3307,27 +3346,35 @@ static qbool FS_PrintSearchMatch(const char *name, const fs_search_source_t *sou
 		FS_LocateFile(name, FSLFRT_LENGTH, &loc, true, true) < 0) {
 		return false;
 	}
+	if (first) {
+		if (*com_basedir) {
+			Com_Printf("[base] %s\n", com_basedir);
+		}
+		if (*com_homedir && strcmp(com_basedir, com_homedir)) {
+			Com_Printf("[home] %s\n", com_homedir);
+		}
+	}
 	Com_Printf("%s\n", name);
 	for (i = 0; i < count; ++i) {
-		const searchpath_t *path = sources[i].path;
+		const fs_search_source_t *source = &sources[i];
+		const searchpath_t *path = source->path;
 
 		if (path == loc.search) {
 #ifdef SERVERONLY
-			Com_Printf("  * %s\n", FS_SearchPathName(path));
+			Com_Printf("  * %s%s\n", source->prefix, source->display_name);
 #else
-			Com_Printf("  &c0f0*&r %s\n", FS_SearchPathName(path));
+			Com_Printf("  &c0f0*&r %s%s\n", source->prefix, source->display_name);
 #endif
 		}
-		else if (path->funcs == &osfilefuncs ? FS_RegularFile(path, name) : sources[i].matches && Hash_GetInsensitive(sources[i].matches, name)) {
-			Com_Printf("    %s\n", FS_SearchPathName(path));
+		else if (path->funcs == &osfilefuncs ? FS_RegularFile(path, name) : source->matches && Hash_GetInsensitive(source->matches, name)) {
+			Com_Printf("    %s%s\n", source->prefix, source->display_name);
 		}
 	}
 	return true;
 }
 
-static qbool FS_SearchNames(const hashtable_t *names, const char *query, const fs_search_source_t *sources, int count)
+static qbool FS_SearchNames(const hashtable_t *names, const char *query, const fs_search_source_t *sources, int count, qbool found)
 {
-	qbool found = false;
 	int i;
 
 	for (i = 0; i < names->numbuckets; ++i) {
@@ -3335,7 +3382,7 @@ static qbool FS_SearchNames(const hashtable_t *names, const char *query, const f
 
 		for (entry = names->bucket[i]; entry; entry = entry->next) {
 			if (strstri(entry->keystring, query)) {
-				found |= FS_PrintSearchMatch(entry->keystring, sources, count);
+				found |= FS_PrintSearchMatch(entry->keystring, sources, count, !found);
 			}
 		}
 	}
@@ -3370,6 +3417,7 @@ void FS_ListFiles_f(void)
 	for (path = fs_searchpaths, i = 0; path; path = path->next, ++i) {
 		sources[i].path = path;
 		sources[i].query = query;
+		FS_SearchSourceName(&sources[i]);
 		if (path->funcs != &osfilefuncs) {
 			path->funcs->EnumerateFiles(path->handle, "*", FS_SearchArchiveFile, &sources[i]);
 		}
@@ -3377,9 +3425,9 @@ void FS_ListFiles_f(void)
 
 	// Do not run console triggers while borrowing the query and the index.
 	Print_flags[Print_current] |= PR_TR_SKIP | PR_NORESET;
-	found = FS_SearchNames(filesystemhash, query, sources, count);
+	found = FS_SearchNames(filesystemhash, query, sources, count, false);
 	if (fs_case_variants) {
-		found |= FS_SearchNames(fs_case_variants, query, sources, count);
+		found = FS_SearchNames(fs_case_variants, query, sources, count, found);
 	}
 	Print_flags[Print_current] = flags;
 	for (i = 0; i < count; ++i) {
