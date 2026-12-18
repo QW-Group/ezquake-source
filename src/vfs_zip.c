@@ -466,9 +466,14 @@ static int FSZIP_EnumerateFiles (void *handle, char *match, int (*func)(char *, 
 
 	for (num = 0; num < zip->numfiles; num++)
 	{
-		if (wildcmp(match, zip->files[num].name))
+		// Keep legacy lowercase enumeration without changing the indexed spelling.
+		char name[MAX_QPATH];
+
+		strlcpy(name, zip->files[num].name, sizeof(name));
+		Q_strlwr(name);
+		if (wildcmp(match, name))
 		{
-			if (!func(zip->files[num].name, zip->files[num].filelen, parm))
+			if (!func(name, zip->files[num].filelen, parm))
 				return false;
 		}
 	}
@@ -524,7 +529,10 @@ static void *FSZIP_Open(vfsfile_t *raw, const char *desc, qbool through_vfs, qbo
 
 		// minizip leaves a name that doesn't fit unterminated
 		if (file_info.size_filename < sizeof(pf->name) && file_info.uncompressed_size <= INT_MAX) {
-			Q_strlwr(pf->name);
+			// Restricted map packages are filtered and mounted in lowercase.
+			if (accept) {
+				Q_strlwr(pf->name);
+			}
 			if (!accept || accept(pf->name, (unsigned long)file_info.uncompressed_size)) {
 				pf->filelen = (int)file_info.uncompressed_size;
 				// relative to the archive, so data in front of it doesn't matter

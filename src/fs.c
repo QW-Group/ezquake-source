@@ -694,12 +694,20 @@ static void FS_AddUserPaks(char *dir, searchpath_t *parent, FS_Load_File_Types l
 
 // <-- QW262
 
+// Directory handles have no trailing slash. Archive descriptors need one
+// because FS_AddPak appends the archive name directly.
+static void FS_MountDirectory(const char *dir, FS_Load_File_Types loadstuff)
+{
+	char prefix[MAX_OSPATH];
+
+	if (*dir && FS_FormatOSPath(prefix, sizeof(prefix), "%s/", dir)) {
+		FS_AddPathHandle(prefix, &osfilefuncs, Q_strdup(dir), false, false, loadstuff);
+	}
+}
+
 #ifndef SERVERONLY
 void FS_AddUserDirectory(char *dir)
 {
-	size_t dir_len;
-	char *malloc_dir;
-
 	if (!UserdirSet) {
 		return;
 	}
@@ -721,10 +729,7 @@ void FS_AddUserDirectory(char *dir)
 		return;
 	}
 
-	dir_len = strlen(com_userdir) + 2;
-	malloc_dir = Q_malloc(sizeof(char)*dir_len);
-	snprintf(malloc_dir, dir_len, "%s/", com_userdir);
-	FS_AddPathHandle(com_userdir, &osfilefuncs, malloc_dir, false, false, FS_LOAD_FILE_ALL);
+	FS_MountDirectory(com_userdir, FS_LOAD_FILE_ALL);
 }
 #endif
 
@@ -3148,10 +3153,7 @@ void FS_AddGameDirectory (char *dir, FS_Load_File_Types loadstuff)
 
 static void FS_AddGameSearchPath(const char *dir, FS_Load_File_Types loadstuff)
 {
-	size_t size;
 	searchpath_t *search;
-	char *p;
-	char tmp_path[MAX_OSPATH];
 
 	for (search = fs_searchpaths; search; search = search->next)
 	{
@@ -3162,12 +3164,7 @@ static void FS_AddGameSearchPath(const char *dir, FS_Load_File_Types loadstuff)
 			return; //already loaded (base paths?)
 	}
 
-	// add the directory to the search path
-	size = strlen (dir) + 1;
-	p = Q_malloc_named(size, dir);
-	strlcpy (p, dir, size);
-	snprintf(&tmp_path[0], sizeof(tmp_path), "%s/", dir);
-	FS_AddPathHandle (tmp_path, &osfilefuncs, p, false, false, loadstuff);
+	FS_MountDirectory(dir, loadstuff);
 }
 
 /*
@@ -3282,10 +3279,20 @@ typedef struct {
 	searchpath_t *path;
 	const char *query;
 	hashtable_t *matches;
-	char *trimmed_dir;
 	const char *prefix;
 	const char *display_name;
 } fs_search_source_t;
+
+static qbool FS_IsSearchPath(const char *name)
+{
+	// POSIX clients can open names containing a colon.
+#ifdef SERVERONLY
+	if (strchr(name, ':')) {
+		return false;
+	}
+#endif
+	return FS_HasSafePathComponents(name) && !FS_HasAmbiguousWindowsPath(name);
+}
 
 static const char *FS_SearchRelativePath(const char *path, const char *root)
 {
@@ -3297,7 +3304,7 @@ static const char *FS_SearchRelativePath(const char *path, const char *root)
 	if (!path[len]) {
 		return ".";
 	}
-	if (path[len] != '/' || !FS_IsSafeRelativePath(path + len + 1)) {
+	if (path[len] != '/' || !FS_IsSearchPath(path + len + 1)) {
 		return NULL;
 	}
 	return path + len + 1;
@@ -3307,14 +3314,6 @@ static void FS_SearchSourceName(fs_search_source_t *source)
 {
 	const char *path = FS_SearchPathName(source->path);
 	const char *base, *home;
-	size_t len = strlen(path);
-
-	// User directories have a trailing slash. Leave the VFS handle intact.
-	if (source->path->funcs == &osfilefuncs && len > 1 && path[len - 1] == '/') {
-		source->trimmed_dir = Q_strdup(path);
-		source->trimmed_dir[len - 1] = '\0';
-		path = source->trimmed_dir;
-	}
 
 	// Prefer the more specific nested root.
 	base = FS_SearchRelativePath(path, com_basedir);
@@ -3353,13 +3352,7 @@ static qbool FS_PrintSearchMatch(const char *name, const fs_search_source_t *sou
 	flocation_t loc;
 	int i;
 
-	// A colon is a valid filename character on POSIX clients.
-#ifdef SERVERONLY
-	if (strchr(name, ':')) {
-		return false;
-	}
-#endif
-	if (!FS_HasSafePathComponents(name) || FS_HasAmbiguousWindowsPath(name) ||
+	if (!FS_IsSearchPath(name) ||
 		FS_LocateFile(name, FSLFRT_LENGTH, &loc, true, true) < 0) {
 		return false;
 	}
@@ -3456,7 +3449,6 @@ void FS_ListFiles_f(void)
 	Print_flags[Print_current] = flags;
 	for (i = 0; i < count; ++i) {
 		Hash_ShutdownTable(sources[i].matches);
-		Q_free(sources[i].trimmed_dir);
 	}
 	Q_free(sources);
 }
