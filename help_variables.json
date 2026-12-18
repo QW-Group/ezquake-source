@@ -20380,7 +20380,7 @@
       ]
     },
     "sv_pext_replacementdeltas": {
-      "default": "0",
+      "default": "1",
       "desc": "Allow replacement deltas for new client connections.",
       "group-id": "43",
       "remarks": "Existing connections retain their negotiated protocol. At finalized map capacities above 2048, RD is required even when this option is zero.",
