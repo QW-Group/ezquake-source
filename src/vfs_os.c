@@ -187,7 +187,7 @@ static int FSOS_RebuildFSHash(char *filename, int filesize, void *data)
 		Sys_EnumerateFiles((char*)data, childpath, FSOS_RebuildFSHash, data);
 		return true;
 	}
-	FS_IndexLooseFile(filename, data);
+	FS_IndexFile(filename, data);
 	return true;
 }
 

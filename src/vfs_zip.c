@@ -385,13 +385,7 @@ static void FSZIP_BuildHash(void *handle)
 
 	for (i = 0; i < zip->numfiles; i++)
 	{
-		if (!Hash_GetInsensitive(filesystemhash, zip->files[i].name))
-		{
-			Hash_AddInsensitive(filesystemhash, zip->files[i].name, &zip->files[i]);
-			fs_hash_files++;
-		}
-		else
-			fs_hash_dups++;
+		FS_IndexFile(zip->files[i].name, &zip->files[i]);
 	}
 }
 

@@ -349,13 +349,7 @@ static void FSTAR_BuildHash(void *handle)
 
 	for (i = 0; i < tar->numfiles; i++)
 	{
-		if (!Hash_GetInsensitive(filesystemhash, tar->files[i].name))
-		{
-			Hash_AddInsensitive(filesystemhash, tar->files[i].name, &tar->files[i]);
-			fs_hash_files++;
-		}
-		else
-			fs_hash_dups++;
+		FS_IndexFile(tar->files[i].name, &tar->files[i]);
 	}
 }
 

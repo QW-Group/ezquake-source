@@ -61,6 +61,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 static void FS_RebuildFSHash(void);
+static qbool FS_HasSafePathComponents(const char *path);
 static void FS_RefreshFSCache_f(void);
 static void OnChange_fs_cache(cvar_t *var, char *value, qbool *cancel);
 #ifdef SERVERONLY
@@ -108,11 +109,11 @@ static qbool FS_RemovePak (const char *pakfile);
 // To include pak3 support add this define
 //#define WITH_PK3
 
-hashtable_t *filesystemhash;
+static hashtable_t *filesystemhash;
 static hashtable_t *fs_case_variants;
 qbool filesystemchanged = true;
-int fs_hash_dups;
-int fs_hash_files;
+static int fs_hash_dups;
+static int fs_hash_files;
 
 cvar_t fs_cache = {"fs_cache", "1", 0, OnChange_fs_cache};
 #ifndef SERVERONLY
@@ -2358,24 +2359,24 @@ void FS_Locate_f (void)
 		Com_Printf("Not found\n");
 }
 
-void FS_IndexLooseFile(char *name, void *directory)
+void FS_IndexFile(char *name, void *lookup)
 {
 	const bucket_t *entry = Hash_GetInsensitiveBucket(filesystemhash, name);
 
 	if (!entry) {
-		Hash_AddInsensitive(filesystemhash, name, directory);
+		Hash_AddInsensitive(filesystemhash, name, lookup);
 		++fs_hash_files;
 		return;
 	}
 	++fs_hash_dups;
-	// A lower directory can provide a different spelling on case-sensitive
-	// systems. Keep it searchable without changing the normal lookup key.
+	// On case-sensitive systems a different spelling may bypass a loose file
+	// and resolve to an archive. Keep the original lookup priority intact.
 	if (strcmp(entry->keystring, name)) {
 		if (!fs_case_variants) {
 			fs_case_variants = Hash_InitTable(64);
 		}
 		if (!Hash_Get(fs_case_variants, name)) {
-			Hash_Add(fs_case_variants, name, directory);
+			Hash_Add(fs_case_variants, name, lookup);
 		}
 	}
 }
@@ -3281,6 +3282,7 @@ typedef struct {
 	searchpath_t *path;
 	const char *query;
 	hashtable_t *matches;
+	char *trimmed_dir;
 	const char *prefix;
 	const char *display_name;
 } fs_search_source_t;
@@ -3301,13 +3303,22 @@ static const char *FS_SearchRelativePath(const char *path, const char *root)
 	return path + len + 1;
 }
 
-// Borrow the mount name for display only. Prefer the more specific nested root.
 static void FS_SearchSourceName(fs_search_source_t *source)
 {
 	const char *path = FS_SearchPathName(source->path);
-	const char *base = FS_SearchRelativePath(path, com_basedir);
-	const char *home = FS_SearchRelativePath(path, com_homedir);
+	const char *base, *home;
+	size_t len = strlen(path);
 
+	// User directories have a trailing slash. Leave the VFS handle intact.
+	if (source->path->funcs == &osfilefuncs && len > 1 && path[len - 1] == '/') {
+		source->trimmed_dir = Q_strdup(path);
+		source->trimmed_dir[len - 1] = '\0';
+		path = source->trimmed_dir;
+	}
+
+	// Prefer the more specific nested root.
+	base = FS_SearchRelativePath(path, com_basedir);
+	home = FS_SearchRelativePath(path, com_homedir);
 	if (home && (!base || strlen(com_homedir) > strlen(com_basedir))) {
 		source->prefix = "[home] ";
 		source->display_name = home;
@@ -3342,7 +3353,13 @@ static qbool FS_PrintSearchMatch(const char *name, const fs_search_source_t *sou
 	flocation_t loc;
 	int i;
 
-	if (!FS_IsSafeRelativePath(name) || FS_HasAmbiguousWindowsPath(name) ||
+	// A colon is a valid filename character on POSIX clients.
+#ifdef SERVERONLY
+	if (strchr(name, ':')) {
+		return false;
+	}
+#endif
+	if (!FS_HasSafePathComponents(name) || FS_HasAmbiguousWindowsPath(name) ||
 		FS_LocateFile(name, FSLFRT_LENGTH, &loc, true, true) < 0) {
 		return false;
 	}
@@ -3363,7 +3380,11 @@ static qbool FS_PrintSearchMatch(const char *name, const fs_search_source_t *sou
 #ifdef SERVERONLY
 			Com_Printf("  * %s%s\n", source->prefix, source->display_name);
 #else
-			Com_Printf("  &c0f0*&r %s%s\n", source->prefix, source->display_name);
+			// Only the marker uses color codes. Print the path literally.
+			Print_flags[Print_current] &= ~PR_LITERAL;
+			Com_Printf("  &c0f0*&r ");
+			Print_flags[Print_current] |= PR_LITERAL;
+			Com_Printf("%s%s\n", source->prefix, source->display_name);
 #endif
 		}
 		else if (path->funcs == &osfilefuncs ? FS_RegularFile(path, name) : source->matches && Hash_GetInsensitive(source->matches, name)) {
@@ -3424,19 +3445,20 @@ void FS_ListFiles_f(void)
 	}
 
 	// Do not run console triggers while borrowing the query and the index.
-	Print_flags[Print_current] |= PR_TR_SKIP | PR_NORESET;
+	Print_flags[Print_current] |= PR_TR_SKIP | PR_NORESET | PR_LITERAL;
 	found = FS_SearchNames(filesystemhash, query, sources, count, false);
 	if (fs_case_variants) {
 		found = FS_SearchNames(fs_case_variants, query, sources, count, found);
 	}
-	Print_flags[Print_current] = flags;
-	for (i = 0; i < count; ++i) {
-		Hash_ShutdownTable(sources[i].matches);
-	}
-	Q_free(sources);
 	if (!found) {
 		Com_Printf("No matches for \"%s\"\n", query);
 	}
+	Print_flags[Print_current] = flags;
+	for (i = 0; i < count; ++i) {
+		Hash_ShutdownTable(sources[i].matches);
+		Q_free(sources[i].trimmed_dir);
+	}
+	Q_free(sources);
 }
 
 void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm)
@@ -3591,13 +3613,12 @@ qbool FS_HasAmbiguousWindowsPath(const char* name)
 // separator, no ':', and no empty, "." or ".." component between '/' or '\'.
 qbool FS_IsSafeRelativePath(const char *path)
 {
-	const char *segment;
+	return !strchr(path, ':') && FS_HasSafePathComponents(path);
+}
 
-	if (!path[0] || path[0] == '/' || path[0] == '\\' || strchr(path, ':')) {
-		return false;
-	}
-
-	segment = path;
+static qbool FS_HasSafePathComponents(const char *path)
+{
+	const char *segment = path;
 	for (;;) {
 		size_t len;
 		const char *slash = strpbrk(segment, "/\\");

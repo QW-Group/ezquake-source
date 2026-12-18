@@ -212,13 +212,7 @@ static void FSPAK_BuildHash(void *handle)
 
 	for (i = 0; i < pak->numfiles; i++)
 	{
-		if (!Hash_GetInsensitive(filesystemhash, pak->files[i].name))
-		{
-			Hash_AddInsensitive(filesystemhash, pak->files[i].name, &pak->files[i]);
-			fs_hash_files++;
-		}
-		else
-			fs_hash_dups++;
+		FS_IndexFile(pak->files[i].name, &pak->files[i]);
 	}
 }
 
