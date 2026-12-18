@@ -3228,7 +3228,9 @@ void FS_ReloadPackFilesFlags(FS_Load_File_Types reloadflags)
 		next = oldpaths->next;
 
 		if (oldpaths->funcs == &osfilefuncs) {
-			FS_AddGameSearchPath(oldpaths->handle, reloadflags);
+			// Replay accepted mounts in order. Deduplicating again can drop
+			// an explicit user directory whose name differs only in case.
+			FS_MountDirectory(oldpaths->handle, reloadflags);
 		}
 		// The last base path must already be in the rebuilt list.
 		if (oldbase == oldpaths) {
