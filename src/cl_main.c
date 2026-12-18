@@ -121,8 +121,7 @@ cvar_t  cl_pext = {"cl_pext", "1", CVAR_NOTFROMSERVER};					// allow/disallow pr
 cvar_t  cl_pext_limits = { "cl_pext_limits", "1", CVAR_NOTFROMSERVER }; // enhanced protocol limits
 cvar_t  cl_pext_other = {"cl_pext_other", "0", CVAR_NOTFROMSERVER};		// extensions which does not have own variables should be controlled by this variable.
 #ifdef FTE_PEXT_CSQC
-// Off by default: CSQC runs server-supplied code (csprogs.dat) in the client.
-cvar_t  cl_pext_csqc = { "cl_pext_csqc", "0", CVAR_NOTFROMSERVER };
+cvar_t  cl_pext_csqc = { "cl_pext_csqc", "1", CVAR_NOTFROMSERVER };
 cvar_t  cl_download_csprogs = { "cl_download_csprogs", "1", CVAR_ARCHIVE | CVAR_NOTFROMSERVER };
 #endif
 cvar_t  cl_pext_warndemos = { "cl_pext_warndemos", "1", CVAR_NOTFROMSERVER }; // if set, user will be warned when saving demos that are not backwards compatible
