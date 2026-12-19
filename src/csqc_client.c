@@ -1510,7 +1510,7 @@ static qbool CSQC_Client_PicSizeCached(const char *name, int *w, int *h)
 	if (!s_picsize_table) {
 		return false;
 	}
-	size = Hash_Get(s_picsize_table, (char *)name);
+	size = Hash_Get(s_picsize_table, name);
 	if (!size) {
 		return false;
 	}
@@ -1529,7 +1529,7 @@ static void CSQC_Client_PicSizeStore(const char *name, int w, int h)
 	}
 	s_picsize[s_picsize_count].w = w;
 	s_picsize[s_picsize_count].h = h;
-	Hash_Add(s_picsize_table, (char *)name, &s_picsize[s_picsize_count]);
+	Hash_Add(s_picsize_table, name, &s_picsize[s_picsize_count]);
 	s_picsize_count++;
 }
 

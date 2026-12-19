@@ -133,7 +133,7 @@ qbool Cmd_RemoteAllowed(const char *name)
 		return true;
 	}
 
-	if (Hash_Get(rc_hash, (char *)name)) {
+	if (Hash_Get(rc_hash, name)) {
 		return true;
 	}
 
@@ -152,12 +152,12 @@ static qbool Cmd_RefuseRemote(const char *name)
 	if (!rc_warned) {
 		rc_warned = Hash_InitTable(64);
 	}
-	if (Hash_Get(rc_warned, (char *)name)) {
+	if (Hash_Get(rc_warned, name)) {
 		Com_DPrintf("Blocked %s: not in cl_remote_capabilities\n", name);
 		return true;
 	}
 	// The table itself marks a name, as Hash_Flush frees no data.
-	Hash_Add(rc_warned, (char *)name, rc_warned);
+	Hash_Add(rc_warned, name, rc_warned);
 	Com_Printf("Blocked %s: not in cl_remote_capabilities\n", name);
 	return true;
 }

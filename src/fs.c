@@ -1214,7 +1214,6 @@ static vfsfile_t *FS_OpenGameOSPath(const char *root, const char *gamedir, const
 }
 
 enum {
-	// Bit zero belongs to HASH_BUCKET_KEYSTRING_OWNED.
 	FS_HAS_HOME_FILE = 1 << 1,
 	FS_HAS_USER_FILE = 1 << 2,
 	FS_HAS_HOME_GAME_FILE = 1 << 3,
