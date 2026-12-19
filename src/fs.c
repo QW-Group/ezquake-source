@@ -2568,7 +2568,7 @@ void FS_RebuildFSHash(void)
 	searchpath_t	*search;
 	if (!filesystemhash)
 	{
-		filesystemhash = Hash_InitTable(1024);
+		filesystemhash = Hash_InitTable(4096);
 	}
 	else
 	{
