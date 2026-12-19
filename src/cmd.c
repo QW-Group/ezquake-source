@@ -75,7 +75,7 @@ cvar_t cl_curlybraces = {"cl_curlybraces", "0"};
 static void OnChange_remote_capabilities(cvar_t *var, char *string, qbool *cancel);
 cvar_t cl_remote_capabilities = {"cl_remote_capabilities", REMOTE_CAPABILITIES, CVAR_NOTFROMSERVER,
 				   OnChange_remote_capabilities};
-hashtable_t *rc_hash;
+static hashtable_t *rc_hash;
 static hashtable_t *rc_warned;
 #endif
 
@@ -93,60 +93,29 @@ cbuf_t *cbuf_current = NULL;
 #ifndef SERVERONLY
 static void OnChange_remote_capabilities(cvar_t *var, char *string, qbool *cancel)
 {
-	char *cmd, *ent, *tmp;
+	char *cmd, *tmp;
 
-	if (cls.state != ca_disconnected)
-	{
+	if (cls.state != ca_disconnected) {
 		Com_Printf("You cannot change remote capabilities unless you are disconnected\n");
 		*cancel = true;
 		return;
 	}
 
-	if (!rc_hash || strlen(var->string) == 0)
-	{
-		goto add;
-	}
-
-	tmp = Q_strdup(var->string);
-	cmd = strtok(tmp, ",");
-	while (cmd != NULL)
-	{
-		Com_DPrintf("Removing %s from remote capabilities\n", cmd);
-
-		if ((ent = Hash_Get(rc_hash, cmd)))
-		{
-			Q_free(ent);
-			Hash_Remove(rc_hash, cmd);
-		}
-
-		cmd = strtok(NULL, ",");
-	}
-	Q_free(tmp);
-
-add:
-	if (!rc_hash)
-	{
+	if (!rc_hash) {
 		rc_hash = Hash_InitTable(512);
 	}
-	else
-	{
+	else {
 		Hash_Flush(rc_hash);
 	}
 
 	tmp = Q_strdup(string);
-	cmd = strtok(tmp, ",");
-	while (cmd != NULL)
-	{
+	for (cmd = strtok(tmp, ","); cmd; cmd = strtok(NULL, ",")) {
 		Com_DPrintf("Adding %s to capabilities\n", cmd);
 
-		if (!Hash_Get(rc_hash, cmd))
-		{
-			ent = Q_malloc(sizeof(char));
-			*ent = 1;
-			Hash_Add(rc_hash, cmd, (void *)ent);
+		if (!Hash_Get(rc_hash, cmd)) {
+			// Like rc_warned, the table itself marks each name as present.
+			Hash_Add(rc_hash, cmd, rc_hash);
 		}
-
-		cmd = strtok(NULL, ",");
 	}
 	Q_free(tmp);
 
