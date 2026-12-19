@@ -108,6 +108,9 @@ int Sys_remove (char *path);
 FILE *Sys_FOpenExclusive(const char *path);
 // Returns zero on success, EEXIST if the destination exists, or another error.
 int Sys_RenameNoReplace(const char *source, const char *destination);
+// Zero stops the search at the callback's request. A partial listing
+// still permits continuing the search but cannot rule out a file.
+#define SYS_ENUM_INCOMPLETE (-1)
 int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void *), void *parm);
 
 // an error will cause the entire program to exit

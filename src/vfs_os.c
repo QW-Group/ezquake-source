@@ -220,6 +220,15 @@ static void FSOS_ClosePath(void *handle)
 	Q_free(handle);
 }
 
+static int FSOS_RebuildFSHash(char *filename, int filesize, void *data);
+
+static void FSOS_IndexDirectory(void *handle, char *match)
+{
+	if (Sys_EnumerateFiles(handle, match, FSOS_RebuildFSHash, handle) == SYS_ENUM_INCOMPLETE) {
+		FS_IndexIncomplete();
+	}
+}
+
 static int FSOS_RebuildFSHash(char *filename, int filesize, void *data)
 {
 	if (filename[strlen(filename)-1] == '/')
@@ -227,7 +236,7 @@ static int FSOS_RebuildFSHash(char *filename, int filesize, void *data)
 
 		char childpath[256];
 		snprintf(childpath, sizeof (childpath), "%s*", filename);
-		Sys_EnumerateFiles((char*)data, childpath, FSOS_RebuildFSHash, data);
+		FSOS_IndexDirectory(data, childpath);
 		return true;
 	}
 	FS_IndexFile(filename, data);
@@ -236,7 +245,7 @@ static int FSOS_RebuildFSHash(char *filename, int filesize, void *data)
 
 static void FSOS_BuildHash(void *handle)
 {
-	Sys_EnumerateFiles(handle, "*", FSOS_RebuildFSHash, handle);
+	FSOS_IndexDirectory(handle, "*");
 }
 
 static qbool FSOS_FLocate(void *handle, flocation_t *loc, const char *filename, void *hashedresult)
@@ -293,7 +302,7 @@ void FSOS_ReadFile(void *handle, flocation_t *loc, char *buffer)
 
 static int FSOS_EnumerateFiles (void *handle, char *match, int (*func)(char *, int, void *), void *parm)
 {
-	return Sys_EnumerateFiles(handle, match, func, parm);
+	return Sys_EnumerateFiles(handle, match, func, parm) != 0;
 }
 
 searchpathfuncs_t osfilefuncs = {

@@ -1225,6 +1225,12 @@ enum {
 static int fs_indexing_flags;
 static int fs_unindexed_override_roots;
 
+// Directory permissions can allow opening a known path without listing it.
+void FS_IndexIncomplete(void)
+{
+	fs_unindexed_override_roots |= fs_indexing_flags;
+}
+
 static int FS_OverrideFlags(const searchpath_t *search)
 {
 	char home[MAX_OSPATH];
