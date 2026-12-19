@@ -33,7 +33,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define CRC_INIT_VALUE	0xffff
 #define CRC_XOR_VALUE	0x0000
 
-static unsigned short crctable[256] =
+static const unsigned short crctable[256] =
 {
 	0x0000,	0x1021,	0x2042,	0x3063,	0x4084,	0x50a5,	0x60c6,	0x70e7,
 	0x8108,	0x9129,	0xa14a,	0xb16b,	0xc18c,	0xd1ad,	0xe1ce,	0xf1ef,
@@ -69,6 +69,9 @@ static unsigned short crctable[256] =
 	0x6e17,	0x7e36,	0x4e55,	0x5e74,	0x2e93,	0x3eb2,	0x0ed1,	0x1ef0
 };
 
+static unsigned short crc_slices[7][256];
+static qbool crc_slices_ready;
+
 void CRC_Init(unsigned short *crcvalue)
 {
 	*crcvalue = CRC_INIT_VALUE;
@@ -77,6 +80,22 @@ void CRC_Init(unsigned short *crcvalue)
 void CRC_ProcessByte(unsigned short *crcvalue, byte data)
 {
 	*crcvalue = (*crcvalue << 8) ^ crctable[(*crcvalue >> 8) ^ data];
+}
+
+void CRC_InitTables(void)
+{
+	int i, slice;
+
+	// Each slice advances the contribution of one byte by one more zero byte.
+	for (i = 0; i < 256; ++i) {
+		unsigned short crc = crctable[i];
+
+		for (slice = 0; slice < 7; ++slice) {
+			CRC_ProcessByte(&crc, 0);
+			crc_slices[slice][i] = crc;
+		}
+	}
+	crc_slices_ready = true;
 }
 
 unsigned short CRC_Value(unsigned short crcvalue)
@@ -89,6 +108,20 @@ unsigned short CRC_Block (byte *start, unsigned int count)
 	unsigned short	crc;
 
 	CRC_Init (&crc);
+	if (crc_slices_ready) {
+		// Slicing-by-8: fold the previous CRC into the first two bytes.
+		// Byte loads work at any alignment and in either host byte order.
+		while (count >= 8) {
+			crc = crc_slices[6][(crc >> 8) ^ start[0]] ^ crc_slices[5][(crc & 0xff) ^ start[1]];
+			crc ^= crc_slices[4][start[2]] ^ crc_slices[3][start[3]];
+			crc ^= crc_slices[2][start[4]] ^ crc_slices[1][start[5]];
+			crc ^= crc_slices[0][start[6]] ^ crctable[start[7]];
+			start += 8;
+			count -= 8;
+		}
+	}
+
+	// Handle the tail and any calls made before COM_Init.
 	while (count--)
 		crc = (crc << 8) ^ crctable[(crc >> 8) ^ *start++];
 
