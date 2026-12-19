@@ -28,6 +28,7 @@
 //=================================
 // The index copies the name and borrows the VFS lookup handle.
 void FS_IndexFile(char *name, void *lookup);
+void FS_IndexIncomplete(void);
 
 typedef struct {
 	struct searchpath_s *search;

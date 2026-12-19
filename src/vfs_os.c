@@ -28,6 +28,11 @@
 #include "common.h"
 #include "fs.h"
 #include "vfs.h"
+#include <limits.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>
+#endif
 
 //==================================
 // STDIO files (OS) - VFS Functions
@@ -112,6 +117,44 @@ vfsfile_t *FS_OpenTemp(void)
 	return (vfsfile_t*)file;
 }
 
+// On some systems fopen succeeds on directories. Check the opened file
+// so a directory cannot hide a file further down the search path.
+static FILE *VFSOS_OpenRead(const char *path, const char *mode, int *length)
+{
+	FILE *f = fopen(path, mode);
+	int result;
+#ifdef _WIN32
+	struct _stat64 st;
+#else
+	struct stat st;
+#endif
+
+	if (!f) {
+		return NULL;
+	}
+
+#ifdef _WIN32
+	result = _fstat64(_fileno(f), &st);
+#else
+	result = fstat(fileno(f), &st);
+#endif
+	if (result != 0 || (st.st_mode & S_IFMT) == S_IFDIR) {
+		fclose(f);
+		return NULL;
+	}
+
+	if (length) {
+		if ((st.st_mode & S_IFMT) == S_IFREG && st.st_size >= 0 && st.st_size <= INT_MAX) {
+			*length = (int)st.st_size;
+		}
+		else {
+			fseek(f, 0, SEEK_END);
+			*length = ftell(f);
+		}
+	}
+	return f;
+}
+
 // VFS-XXX: This is slightly different to fs.c version in that we don't take in a FILE *f
 vfsfile_t *VFSOS_Open(const char *osname, char *mode)
 {
@@ -136,7 +179,7 @@ vfsfile_t *VFSOS_Open(const char *osname, char *mode)
 		newmode[modec++] = 'b';
 	newmode[modec++] = '\0';
 
-	f = fopen(osname, newmode);
+	f = read ? VFSOS_OpenRead(osname, newmode, NULL) : fopen(osname, newmode);
 	if (!f)
 		return NULL;
 
@@ -177,6 +220,15 @@ static void FSOS_ClosePath(void *handle)
 	Q_free(handle);
 }
 
+static int FSOS_RebuildFSHash(char *filename, int filesize, void *data);
+
+static void FSOS_IndexDirectory(void *handle, char *match)
+{
+	if (Sys_EnumerateFiles(handle, match, FSOS_RebuildFSHash, handle) == SYS_ENUM_INCOMPLETE) {
+		FS_IndexIncomplete();
+	}
+}
+
 static int FSOS_RebuildFSHash(char *filename, int filesize, void *data)
 {
 	if (filename[strlen(filename)-1] == '/')
@@ -184,7 +236,7 @@ static int FSOS_RebuildFSHash(char *filename, int filesize, void *data)
 
 		char childpath[256];
 		snprintf(childpath, sizeof (childpath), "%s*", filename);
-		Sys_EnumerateFiles((char*)data, childpath, FSOS_RebuildFSHash, data);
+		FSOS_IndexDirectory(data, childpath);
 		return true;
 	}
 	FS_IndexFile(filename, data);
@@ -193,15 +245,13 @@ static int FSOS_RebuildFSHash(char *filename, int filesize, void *data)
 
 static void FSOS_BuildHash(void *handle)
 {
-	Sys_EnumerateFiles(handle, "*", FSOS_RebuildFSHash, handle);
+	FSOS_IndexDirectory(handle, "*");
 }
 
 static qbool FSOS_FLocate(void *handle, flocation_t *loc, const char *filename, void *hashedresult)
 {
 	FILE *f;
-	int len;
 	char netpath[MAX_OSPATH];
-
 
 	if (hashedresult && (void *)hashedresult != handle)
 		return false;
@@ -219,16 +269,13 @@ static qbool FSOS_FLocate(void *handle, flocation_t *loc, const char *filename, 
 		return false;
 
 	// VFS-FIXME: This could be optimised to only do this once and save the result!
-	f = fopen(netpath, "rb");
+	f = VFSOS_OpenRead(netpath, "rb", loc ? &loc->len : NULL);
 	if (!f)
 		return false;
 
-	fseek(f, 0, SEEK_END);
-	len = ftell(f);
 	fclose(f);
 	if (loc)
 	{
-		loc->len = len;
 		loc->offset = 0;
 		loc->index = 0;
 		strlcpy (loc->rawname, filename, sizeof (loc->rawname));
@@ -255,7 +302,7 @@ void FSOS_ReadFile(void *handle, flocation_t *loc, char *buffer)
 
 static int FSOS_EnumerateFiles (void *handle, char *match, int (*func)(char *, int, void *), void *parm)
 {
-	return Sys_EnumerateFiles(handle, match, func, parm);
+	return Sys_EnumerateFiles(handle, match, func, parm) != 0;
 }
 
 searchpathfuncs_t osfilefuncs = {

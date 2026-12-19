@@ -121,8 +121,10 @@ int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void 
 		strlcat (apath2, "/", sizeof (apath2));
 
 	r = FindFirstFile(file, &fd);
-	if (r==(HANDLE)-1)
-		return 1;
+	if (r == INVALID_HANDLE_VALUE) {
+		DWORD error = GetLastError();
+		return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? true : SYS_ENUM_INCOMPLETE;
+	}
 	go = true;
 	do
 	{
@@ -144,7 +146,10 @@ int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void 
 			}
 		}
 	}
-	while(FindNextFile(r, &fd) && go);
+	while (go && FindNextFile(r, &fd));
+	if (go && GetLastError() != ERROR_NO_MORE_FILES) {
+		go = SYS_ENUM_INCOMPLETE;
+	}
 	FindClose(r);
 
 	return go;

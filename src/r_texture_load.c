@@ -315,16 +315,16 @@ static const image_load_format_t image_load_formats[] = {
 	{ "pcx", Image_LoadPCX_As32Bit, TEX_NO_PCX }
 };
 
-// Prefer image files in the active game directory over matching PAK or PK3 entries.
-static vfsfile_t *R_OpenImage(const char *name)
+qbool R_IsImageExtension(const char *extension)
 {
-	vfsfile_t *file = NULL;
+	size_t i;
 
-	if (!FS_UnsafeFilename(name) && !FS_HasAmbiguousWindowsPath(name)) {
-		file = FS_OpenVFS(name, "rb", FS_GAME_OS);
+	for (i = 0; i < sizeof(image_load_formats) / sizeof(image_load_formats[0]); ++i) {
+		if (!strcasecmp(extension, image_load_formats[i].extension)) {
+			return true;
+		}
 	}
-
-	return file ? file : FS_OpenVFS(name, "rb", FS_GAME);
+	return false;
 }
 
 static byte *R_LoadLinkedImage(const char *basename, int matchwidth, int matchheight, int mode, int *real_width, int *real_height)
@@ -336,7 +336,7 @@ static byte *R_LoadLinkedImage(const char *basename, int matchwidth, int matchhe
 	size_t i, length;
 
 	snprintf(name, sizeof(name), "%s.link", basename);
-	file = R_OpenImage(name);
+	file = FS_OpenVFS(name, "rb", FS_GAME_OVERRIDE);
 	if (!file) {
 		return NULL;
 	}
@@ -361,7 +361,7 @@ static byte *R_LoadLinkedImage(const char *basename, int matchwidth, int matchhe
 		if (snprintf(name, sizeof(name), "textures/%s", link) >= (int)sizeof(name)) {
 			return NULL;
 		}
-		file = R_OpenImage(name);
+		file = FS_OpenVFS(name, "rb", FS_GAME_OVERRIDE);
 		// The decoder closes the target on success and on failure.
 		return file ? format->function(file, name, matchwidth, matchheight, real_width, real_height) : NULL;
 	}
@@ -401,7 +401,7 @@ byte* R_LoadImagePixels(const char *filename, int matchwidth, int matchheight, i
 		}
 
 		snprintf(name, sizeof(name), "%s.%s", basename, format->extension);
-		if ((file = R_OpenImage(name))) {
+		if ((file = FS_OpenVFS(name, "rb", FS_GAME_OVERRIDE))) {
 			if (f == NULL || (f->copyprotected && !file->copyprotected)) {
 				if (f) {
 					VFS_CLOSE(f);
@@ -431,7 +431,7 @@ byte* R_LoadImagePixels(const char *filename, int matchwidth, int matchheight, i
 	return NULL;
 }
 
-// True when the image that R_LoadImagePixels would load for filename comes from the game directory.
+// Test mod replacement eligibility using the normal search, before applying loose overrides.
 qbool R_ImageInGameDir(const char *filename)
 {
 	char basename[MAX_QPATH], name[MAX_QPATH];

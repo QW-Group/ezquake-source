@@ -631,6 +631,7 @@ char *Sys_fullpath(char *absPath, const char *relPath, int maxLength)
 int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void *), void *parm)
 {
 	DIR *dir, *dir2;
+	int result = true;
 	char apath[MAX_OSPATH];
 	char file[MAX_OSPATH];
 	char truepath[MAX_OSPATH];
@@ -667,14 +668,22 @@ int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void 
 	dir = opendir(truepath);
 	if (!dir)
 	{
+		// Missing optional roots have no files. An unreadable root may
+		// still allow opening a file by name.
+		result = errno == ENOENT || errno == ENOTDIR ? true : SYS_ENUM_INCOMPLETE;
 		Com_DPrintf("Failed to open dir %s\n", truepath);
-		return true;
+		return result;
 	}
 	do
 	{
+		errno = 0;
 		ent = readdir(dir);
-		if (!ent)
+		if (!ent) {
+			if (errno) {
+				result = SYS_ENUM_INCOMPLETE;
+			}
 			break;
+		}
 		if (*ent->d_name != '.')
 			if (wildcmp(match, ent->d_name))
 			{
@@ -689,6 +698,9 @@ int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void 
 				}
 				else
 				{
+					if (errno != ENOENT && errno != ENOTDIR) {
+						result = SYS_ENUM_INCOMPLETE;
+					}
 					snprintf(file, sizeof(file), "%s%s", apath, ent->d_name);
 					//printf("file = %s\n", file);
 				}
@@ -702,7 +714,7 @@ int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void 
 	} while(1);
 	closedir(dir);
 
-	return true;
+	return result;
 }
 
 /*************************** INTER PROCESS CALLS *****************************/
