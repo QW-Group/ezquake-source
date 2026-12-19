@@ -1251,10 +1251,18 @@ static int FS_OverrideFlags(const searchpath_t *search)
 	return flags;
 }
 
-// Enumeration skips dot-prefixed names and uses single separators.
+// The index skips dot names, uses single separators and compares bytes.
+// An OS may also match a different Unicode spelling of the same name.
 static qbool FS_CanIndexOverrideName(const char *name)
 {
-	return *name != '.' && !strstr(name, "/.") && !strstr(name, "//");
+	const char *p;
+	for (p = name; *p; ++p) {
+		if ((unsigned char)*p >= 0x80 || (*p == '/' && p[1] == '/')
+			|| (*p == '.' && (p == name || p[-1] == '/'))) {
+			return false;
+		}
+	}
+	return true;
 }
 
 static int FS_OverrideMask(const char *filename, qbool *use_cache, const bucket_t **entry)
