@@ -137,7 +137,7 @@ void *Hash_Get(hashtable_t *table, char *name)
 	return NULL;
 }
 
-const bucket_t *Hash_GetInsensitiveBucket(hashtable_t *table, const char *name)
+bucket_t *Hash_GetInsensitiveBucket(hashtable_t *table, const char *name)
 {
 	int bucknum = Hash_KeyInsensitive(name, table->numbuckets);
 	bucket_t *buck;
