@@ -104,36 +104,27 @@ void *Hash_GetInsensitive(hashtable_t *table, const char *name)
 	return buck ? buck->data : NULL;
 }
 
-void *Hash_Add(hashtable_t *table, const char *name, void *data)
+static bucket_t *Hash_Insert(hashtable_t *table, int index, const char *name, void *data, bucket_t *bucket)
 {
-	int bucknum = Hash_Key(name, table->numbuckets);
-
-	bucket_t *buck = (bucket_t *) Q_malloc(sizeof(bucket_t));
-	char *keystring = Q_strdup(name);
-
-	buck->data = data;
-	buck->keystring = keystring;
-	buck->next = table->bucket[bucknum];
-	buck->flags = 0;
-	table->bucket[bucknum] = buck;
-
-	return buck;
+	if (!bucket) {
+		bucket = Q_malloc(sizeof(*bucket));
+	}
+	bucket->data = data;
+	bucket->keystring = Q_strdup(name);
+	bucket->next = table->bucket[index];
+	bucket->flags = 0;
+	table->bucket[index] = bucket;
+	return bucket;
 }
 
-void *Hash_AddInsensitive(hashtable_t *table, const char *name, void *data)
+bucket_t *Hash_Add(hashtable_t *table, const char *name, void *data, bucket_t *bucket)
 {
-	int bucknum = Hash_KeyInsensitive(name, table->numbuckets);
+	return Hash_Insert(table, Hash_Key(name, table->numbuckets), name, data, bucket);
+}
 
-	bucket_t *buck = (bucket_t *) Q_malloc(sizeof(bucket_t));
-	char *keystring = Q_strdup(name);
-
-	buck->data = data;
-	buck->keystring = keystring;
-	buck->next = table->bucket[bucknum];
-	buck->flags = 0;
-	table->bucket[bucknum] = buck;
-
-	return buck;
+bucket_t *Hash_AddInsensitive(hashtable_t *table, const char *name, void *data, bucket_t *bucket)
+{
+	return Hash_Insert(table, Hash_KeyInsensitive(name, table->numbuckets), name, data, bucket);
 }
 
 void Hash_Flush(hashtable_t *table)

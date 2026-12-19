@@ -1529,7 +1529,7 @@ static void CSQC_Client_PicSizeStore(const char *name, int w, int h)
 	}
 	s_picsize[s_picsize_count].w = w;
 	s_picsize[s_picsize_count].h = h;
-	Hash_Add(s_picsize_table, name, &s_picsize[s_picsize_count]);
+	Hash_Add(s_picsize_table, name, &s_picsize[s_picsize_count], NULL);
 	s_picsize_count++;
 }
 

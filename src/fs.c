@@ -2505,7 +2505,7 @@ void FS_IndexFile(char *name, void *lookup)
 	bucket_t *entry = Hash_GetInsensitiveBucket(filesystemhash, name);
 
 	if (!entry) {
-		entry = Hash_AddInsensitive(filesystemhash, name, lookup);
+		entry = Hash_AddInsensitive(filesystemhash, name, lookup, NULL);
 		++fs_hash_files;
 	}
 	else {
@@ -2517,7 +2517,7 @@ void FS_IndexFile(char *name, void *lookup)
 				fs_case_variants = Hash_InitTable(64);
 			}
 			if (!Hash_Get(fs_case_variants, name)) {
-				Hash_Add(fs_case_variants, name, lookup);
+				Hash_Add(fs_case_variants, name, lookup, NULL);
 			}
 		}
 	}
@@ -3476,7 +3476,7 @@ static int FS_SearchArchiveFile(char *name, int size, void *data)
 		if (!source->matches) {
 			source->matches = Hash_InitTable(256);
 		}
-		Hash_AddInsensitive(source->matches, name, source->path);
+		Hash_AddInsensitive(source->matches, name, source->path, NULL);
 	}
 	return true;
 }

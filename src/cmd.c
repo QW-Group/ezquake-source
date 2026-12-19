@@ -114,7 +114,7 @@ static void OnChange_remote_capabilities(cvar_t *var, char *string, qbool *cance
 
 		if (!Hash_Get(rc_hash, cmd)) {
 			// Like rc_warned, the table itself marks each name as present.
-			Hash_Add(rc_hash, cmd, rc_hash);
+			Hash_Add(rc_hash, cmd, rc_hash, NULL);
 		}
 	}
 	Q_free(tmp);
@@ -157,7 +157,7 @@ static qbool Cmd_RefuseRemote(const char *name)
 		return true;
 	}
 	// The table itself marks a name, as Hash_Flush frees no data.
-	Hash_Add(rc_warned, name, rc_warned);
+	Hash_Add(rc_warned, name, rc_warned, NULL);
 	Com_Printf("Blocked %s: not in cl_remote_capabilities\n", name);
 	return true;
 }

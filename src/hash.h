@@ -40,8 +40,15 @@ void Hash_ShutdownTable(hashtable_t *table);
 void *Hash_Get(hashtable_t *table, const char *name);
 void *Hash_GetInsensitive(hashtable_t *table, const char *name);
 bucket_t *Hash_GetInsensitiveBucket(hashtable_t *table, const char *name);
-void *Hash_Add(hashtable_t *table, const char *name, void *data);
-void *Hash_AddInsensitive(hashtable_t *table, const char *name, void *data);
+
+// Pass NULL to allocate a bucket, or supply a fresh bucket that Q_free can
+// release directly. It may be the first member of a larger allocation.
+// Both functions copy name and transfer ownership of the bucket to the table.
+// Flush and shutdown free the bucket and the copy of the key.
+// The caller retains ownership of data.
+bucket_t *Hash_Add(hashtable_t *table, const char *name, void *data, bucket_t *bucket);
+bucket_t *Hash_AddInsensitive(hashtable_t *table, const char *name, void *data, bucket_t *bucket);
+
 void Hash_Flush(hashtable_t *table);
 
 #endif // __HASH_H__
