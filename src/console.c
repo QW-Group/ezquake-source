@@ -562,6 +562,7 @@ void Con_SafePrintf (char *fmt, ...)
 //Handles cursor positioning, line wrapping, etc
 void Con_PrintW(wchar *txt)
 {
+	const qbool literal = (Print_flags[Print_current] & PR_LITERAL) != 0;
 	int y, c, l, d, mask, color = COLOR_WHITE, r, g, b, idx;
 	wchar *s;
 	static int cr;
@@ -593,7 +594,7 @@ void Con_PrintW(wchar *txt)
 	if (!con_initialized || con_suppress)
 		goto zomfg;
 
-	if (txt[0] == 1 || txt[0] == 2) {
+	if (!literal && (txt[0] == 1 || txt[0] == 2)) {
 		mask = 128;		// go to colored text
 		txt++;
 	}
@@ -603,7 +604,7 @@ void Con_PrintW(wchar *txt)
 
 	while ((c = *txt)) {
 		// get color modificator if any
-		if (*txt == '&') {
+		if (!literal && *txt == '&') {
 			if (txt[1] == 'c' && txt[2] && txt[3] && txt[4]) {
 				r = HexToInt(txt[2]);
 				g = HexToInt(txt[3]);
@@ -624,7 +625,7 @@ void Con_PrintW(wchar *txt)
 		// count word length
 		for (s = txt, l = 0; s[0] && l < con_linewidth;) {
 			// skip color, not count in word length
-			if (*s == '&') {
+			if (!literal && *s == '&') {
 				if (s[1] == 'c' && s[2] && s[3] && s[4]) {
 					r = HexToInt(s[2]);
 					g = HexToInt(s[3]);

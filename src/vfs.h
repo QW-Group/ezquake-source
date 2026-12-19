@@ -26,9 +26,8 @@
 //=================================
 // Quake filesystem
 //=================================
-extern hashtable_t *filesystemhash;
-extern int fs_hash_dups;		
-extern int fs_hash_files;		
+// The index copies the name and borrows the VFS lookup handle.
+void FS_IndexFile(char *name, void *lookup);
 
 typedef struct {
 	struct searchpath_s *search;

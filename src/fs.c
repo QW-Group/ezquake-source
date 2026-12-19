@@ -61,6 +61,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 static void FS_RebuildFSHash(void);
+static qbool FS_HasSafePathComponents(const char *path);
 static void FS_RefreshFSCache_f(void);
 static void OnChange_fs_cache(cvar_t *var, char *value, qbool *cancel);
 #ifdef SERVERONLY
@@ -108,10 +109,11 @@ static qbool FS_RemovePak (const char *pakfile);
 // To include pak3 support add this define
 //#define WITH_PK3
 
-hashtable_t *filesystemhash;
+static hashtable_t *filesystemhash;
+static hashtable_t *fs_case_variants;
 qbool filesystemchanged = true;
-int fs_hash_dups;
-int fs_hash_files;
+static int fs_hash_dups;
+static int fs_hash_files;
 
 cvar_t fs_cache = {"fs_cache", "1", 0, OnChange_fs_cache};
 #ifndef SERVERONLY
@@ -119,7 +121,7 @@ static cvar_t fs_savegame_home = { "fs_savegame_home", "1" };
 #endif
 
 static void FS_CreatePathRelative(const char *pname, int relativeto);
-static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache);
+static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only);
 static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativeto_t relativeto,
                                    qbool use_cache, const char **search_path);
 void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm);
@@ -692,12 +694,20 @@ static void FS_AddUserPaks(char *dir, searchpath_t *parent, FS_Load_File_Types l
 
 // <-- QW262
 
+// Directory handles have no trailing slash. Archive descriptors need one
+// because FS_AddPak appends the archive name directly.
+static void FS_MountDirectory(const char *dir, FS_Load_File_Types loadstuff)
+{
+	char prefix[MAX_OSPATH];
+
+	if (*dir && FS_FormatOSPath(prefix, sizeof(prefix), "%s/", dir)) {
+		FS_AddPathHandle(prefix, &osfilefuncs, Q_strdup(dir), false, false, loadstuff);
+	}
+}
+
 #ifndef SERVERONLY
 void FS_AddUserDirectory(char *dir)
 {
-	size_t dir_len;
-	char *malloc_dir;
-
 	if (!UserdirSet) {
 		return;
 	}
@@ -719,10 +729,7 @@ void FS_AddUserDirectory(char *dir)
 		return;
 	}
 
-	dir_len = strlen(com_userdir) + 2;
-	malloc_dir = Q_malloc(sizeof(char)*dir_len);
-	snprintf(malloc_dir, dir_len, "%s/", com_userdir);
-	FS_AddPathHandle(com_userdir, &osfilefuncs, malloc_dir, false, false, FS_LOAD_FILE_ALL);
+	FS_MountDirectory(com_userdir, FS_LOAD_FILE_ALL);
 }
 #endif
 
@@ -1297,7 +1304,7 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 		if (mode[0] != 'r') {
 			return FS_OpenVFS(filename, mode, FS_GAME_OS);
 		}
-		if (!FS_LocateFile(filename, FSLFRT_IFFOUND, &loc, use_cache)) {
+		if (!FS_LocateFile(filename, FSLFRT_IFFOUND, &loc, use_cache, false)) {
 			return NULL;
 		}
 		vfs = loc.search->funcs->OpenVFS(loc.search->handle, &loc, mode);
@@ -2357,8 +2364,32 @@ void FS_Locate_f (void)
 		Com_Printf("Not found\n");
 }
 
+void FS_IndexFile(char *name, void *lookup)
+{
+	const bucket_t *entry = Hash_GetInsensitiveBucket(filesystemhash, name);
+
+	if (!entry) {
+		Hash_AddInsensitive(filesystemhash, name, lookup);
+		++fs_hash_files;
+		return;
+	}
+	++fs_hash_dups;
+	// On case-sensitive systems a different spelling may bypass a loose file
+	// and resolve to an archive. Keep the original lookup priority intact.
+	if (strcmp(entry->keystring, name)) {
+		if (!fs_case_variants) {
+			fs_case_variants = Hash_InitTable(64);
+		}
+		if (!Hash_Get(fs_case_variants, name)) {
+			Hash_Add(fs_case_variants, name, lookup);
+		}
+	}
+}
+
 void FS_FlushFSHash(void)
 {
+	Hash_ShutdownTable(fs_case_variants);
+	fs_case_variants = NULL;
 	if (filesystemhash)
 	{
 		Hash_Flush(filesystemhash);
@@ -2404,6 +2435,21 @@ void FS_RebuildFSHash(void)
 	Com_DPrintf("%i unique files, %i duplicates\n", fs_hash_files, fs_hash_dups);
 }
 
+// A directory handle is its path. Every archive handle starts with its filename.
+static const char *FS_SearchPathName(const searchpath_t *path)
+{
+	return path->handle;
+}
+
+static qbool FS_RegularFile(const searchpath_t *path, const char *name)
+{
+	char file[MAX_OSPATH];
+	struct stat st;
+
+	return FS_FormatOSPath(file, sizeof(file), "%s/%s", FS_SearchPathName(path), name) &&
+		stat(file, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG;
+}
+
 /*
 ============
 FS_LocateFile
@@ -2412,7 +2458,7 @@ Finds a file in the search path, optionally using the cache.
 FSLF_ReturnType_e selects how the result is returned.
 ============
 */
-static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache)
+static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only)
 {
 	int             depth = 0;
 	int             len;
@@ -2443,7 +2489,11 @@ static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flo
 	// search through the path, one element at a time.
 	//
 	for (search = fs_searchpaths; search; search = search->next) {
-		if (search->funcs->FindFile(search->handle, loc, filename, pf)) {
+		// Directory enumeration can include pipes. Avoid opening those during fs_search.
+		qbool probe = !regular_only || search->funcs != &osfilefuncs ||
+			((!pf || pf == search->handle) && FS_RegularFile(search, filename));
+
+		if (probe && search->funcs->FindFile(search->handle, loc, filename, pf)) {
 			if (loc) {
 				loc->search = search;
 				len = loc->len;
@@ -2484,7 +2534,7 @@ out:
 
 int FS_FLocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc)
 {
-	return FS_LocateFile(filename, returntype, loc, true);
+	return FS_LocateFile(filename, returntype, loc, true, false);
 }
 
 // True when the copy of filename that FS_GAME opens comes from the game
@@ -3018,12 +3068,12 @@ static int FS_AddWildDataFiles (char *descriptor, int size, void *vparam)
 
 	snprintf (pakfile, sizeof (pakfile), "%s%s", param->parentdesc, descriptor);
 
-	for (search = fs_searchpaths; search; search = search->next)
+	// Include the parent so a truncated nested descriptor cannot alias it.
+	// Older mounts may have case-distinct paths with their own archives.
+	for (search = fs_searchpaths; search && search != param->parentpath->next; search = search->next)
 	{
-		if (search->funcs != funcs)
-			continue;
-		if (!strcasecmp((char*)search->handle, pakfile))	//assumption: first member of structure is a char array
-			return true; //already loaded (base paths?)
+		if (search->funcs == funcs && !strcasecmp(FS_SearchPathName(search), pakfile))
+			return true;
 	}
 
 	search = param->parentpath;
@@ -3103,10 +3153,7 @@ void FS_AddGameDirectory (char *dir, FS_Load_File_Types loadstuff)
 
 static void FS_AddGameSearchPath(const char *dir, FS_Load_File_Types loadstuff)
 {
-	size_t size;
 	searchpath_t *search;
-	char *p;
-	char tmp_path[MAX_OSPATH];
 
 	for (search = fs_searchpaths; search; search = search->next)
 	{
@@ -3117,12 +3164,7 @@ static void FS_AddGameSearchPath(const char *dir, FS_Load_File_Types loadstuff)
 			return; //already loaded (base paths?)
 	}
 
-	// add the directory to the search path
-	size = strlen (dir) + 1;
-	p = Q_malloc_named(size, dir);
-	strlcpy (p, dir, size);
-	snprintf(&tmp_path[0], sizeof(tmp_path), "%s/", dir);
-	FS_AddPathHandle (tmp_path, &osfilefuncs, p, false, false, loadstuff);
+	FS_MountDirectory(dir, loadstuff);
 }
 
 /*
@@ -3186,7 +3228,9 @@ void FS_ReloadPackFilesFlags(FS_Load_File_Types reloadflags)
 		next = oldpaths->next;
 
 		if (oldpaths->funcs == &osfilefuncs) {
-			FS_AddGameSearchPath(oldpaths->handle, reloadflags);
+			// Replay accepted mounts in order. Deduplicating again can drop
+			// an explicit user directory whose name differs only in case.
+			FS_MountDirectory(oldpaths->handle, reloadflags);
 		}
 		// The last base path must already be in the rebuilt list.
 		if (oldbase == oldpaths) {
@@ -3233,35 +3277,182 @@ void FS_ReloadPackFiles_f(void)
 	FS_Path_f();
 }
 
-void FS_ListFiles_f(void)
+typedef struct {
+	searchpath_t *path;
+	const char *query;
+	hashtable_t *matches;
+	const char *prefix;
+	const char *display_name;
+} fs_search_source_t;
+
+static qbool FS_IsSearchPath(const char *name)
 {
-	if (Cmd_Argc() != 2) {
-		Com_Printf("Usage: fs_search <extension>\nLists files in search paths with given extension\n");
+	// POSIX clients can open names containing a colon.
+#ifdef SERVERONLY
+	if (strchr(name, ':')) {
+		return false;
 	}
-	else if (!fs_cache.value) {
-		Com_Printf("Can't search, fs_cache must be turned on\n");
+#endif
+	return FS_HasSafePathComponents(name) && !FS_HasAmbiguousWindowsPath(name);
+}
+
+static const char *FS_SearchRelativePath(const char *path, const char *root)
+{
+	size_t len = strlen(root);
+
+	if (!len || strncmp(path, root, len)) {
+		return NULL;
+	}
+	if (!path[len]) {
+		return ".";
+	}
+	if (path[len] != '/' || !FS_IsSearchPath(path + len + 1)) {
+		return NULL;
+	}
+	return path + len + 1;
+}
+
+static void FS_SearchSourceName(fs_search_source_t *source)
+{
+	const char *path = FS_SearchPathName(source->path);
+	const char *base, *home;
+
+	// Prefer the more specific nested root.
+	base = FS_SearchRelativePath(path, com_basedir);
+	home = FS_SearchRelativePath(path, com_homedir);
+	if (home && (!base || strlen(com_homedir) > strlen(com_basedir))) {
+		source->prefix = "[home] ";
+		source->display_name = home;
+	}
+	else if (base) {
+		source->prefix = "[base] ";
+		source->display_name = base;
 	}
 	else {
-		int i;
-		char *ext = Cmd_Argv(1);
-		size_t ext_len = strlen(ext);
+		source->prefix = "";
+		source->display_name = path;
+	}
+}
 
-		if (filesystemchanged) {
-			FS_RebuildFSHash();
+// The game index drops shadowed copies. Visit each archive once per command
+// rather than performing a linear scan for each matching file.
+static int FS_SearchArchiveFile(char *name, int size, void *data)
+{
+	fs_search_source_t *source = data;
+
+	if (strstri(name, source->query)) {
+		if (!source->matches) {
+			source->matches = Hash_InitTable(256);
 		}
+		Hash_AddInsensitive(source->matches, name, source->path);
+	}
+	return true;
+}
 
-		for (i = 0; i < filesystemhash->numbuckets; i++) {
-			bucket_t *b = filesystemhash->bucket[i];
-			while (b) {
-				char *key = b->keystring;
-				size_t len = strlen(key);
-				if (len >= ext_len && strcmp(key + (len - ext_len), ext) == 0) {
-					Com_Printf("%s\n", b->keystring);
-				}
-				b = b->next;
+static qbool FS_PrintSearchMatch(const char *name, const fs_search_source_t *sources, int count, qbool first)
+{
+	flocation_t loc;
+	int i;
+
+	if (!FS_IsSearchPath(name) ||
+		FS_LocateFile(name, FSLFRT_LENGTH, &loc, true, true) < 0) {
+		return false;
+	}
+	if (first) {
+		if (*com_basedir) {
+			Com_Printf("[base] %s\n", com_basedir);
+		}
+		if (*com_homedir && strcmp(com_basedir, com_homedir)) {
+			Com_Printf("[home] %s\n", com_homedir);
+		}
+	}
+	Com_Printf("%s\n", name);
+	for (i = 0; i < count; ++i) {
+		const fs_search_source_t *source = &sources[i];
+		const searchpath_t *path = source->path;
+
+		if (path == loc.search) {
+#ifdef SERVERONLY
+			Com_Printf("  * %s%s\n", source->prefix, source->display_name);
+#else
+			// Only the marker uses color codes. Print the path literally.
+			Print_flags[Print_current] &= ~PR_LITERAL;
+			Com_Printf("  &c0f0*&r ");
+			Print_flags[Print_current] |= PR_LITERAL;
+			Com_Printf("%s%s\n", source->prefix, source->display_name);
+#endif
+		}
+		else if (path->funcs == &osfilefuncs ? FS_RegularFile(path, name) : source->matches && Hash_GetInsensitive(source->matches, name)) {
+			Com_Printf("    %s%s\n", source->prefix, source->display_name);
+		}
+	}
+	return true;
+}
+
+static qbool FS_SearchNames(const hashtable_t *names, const char *query, const fs_search_source_t *sources, int count, qbool found)
+{
+	int i;
+
+	for (i = 0; i < names->numbuckets; ++i) {
+		const bucket_t *entry;
+
+		for (entry = names->bucket[i]; entry; entry = entry->next) {
+			if (strstri(entry->keystring, query)) {
+				found |= FS_PrintSearchMatch(entry->keystring, sources, count, !found);
 			}
 		}
 	}
+	return found;
+}
+
+void FS_ListFiles_f(void)
+{
+	const char *query = Cmd_Argv(1);
+	fs_search_source_t *sources;
+	searchpath_t *path;
+	unsigned flags = Print_flags[Print_current];
+	qbool found;
+	int i, count = 0;
+
+	if (Cmd_Argc() != 2 || !*query) {
+		Com_Printf("Usage: fs_search <text>\nSearch file names and paths ignoring case. * marks the active source.\n");
+		return;
+	}
+	if (!fs_cache.value) {
+		Com_Printf("Can't search, fs_cache must be turned on\n");
+		return;
+	}
+	if (filesystemchanged) {
+		FS_RebuildFSHash();
+	}
+
+	for (path = fs_searchpaths; path; path = path->next) {
+		++count;
+	}
+	sources = Q_calloc(count, sizeof(*sources));
+	for (path = fs_searchpaths, i = 0; path; path = path->next, ++i) {
+		sources[i].path = path;
+		sources[i].query = query;
+		FS_SearchSourceName(&sources[i]);
+		if (path->funcs != &osfilefuncs) {
+			path->funcs->EnumerateFiles(path->handle, "*", FS_SearchArchiveFile, &sources[i]);
+		}
+	}
+
+	// Do not run console triggers while borrowing the query and the index.
+	Print_flags[Print_current] |= PR_TR_SKIP | PR_NORESET | PR_LITERAL;
+	found = FS_SearchNames(filesystemhash, query, sources, count, false);
+	if (fs_case_variants) {
+		found = FS_SearchNames(fs_case_variants, query, sources, count, found);
+	}
+	if (!found) {
+		Com_Printf("No matches for \"%s\"\n", query);
+	}
+	Print_flags[Print_current] = flags;
+	for (i = 0; i < count; ++i) {
+		Hash_ShutdownTable(sources[i].matches);
+	}
+	Q_free(sources);
 }
 
 void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm)
@@ -3416,13 +3607,12 @@ qbool FS_HasAmbiguousWindowsPath(const char* name)
 // separator, no ':', and no empty, "." or ".." component between '/' or '\'.
 qbool FS_IsSafeRelativePath(const char *path)
 {
-	const char *segment;
+	return !strchr(path, ':') && FS_HasSafePathComponents(path);
+}
 
-	if (!path[0] || path[0] == '/' || path[0] == '\\' || strchr(path, ':')) {
-		return false;
-	}
-
-	segment = path;
+static qbool FS_HasSafePathComponents(const char *path)
+{
+	const char *segment = path;
 	for (;;) {
 		size_t len;
 		const char *slash = strpbrk(segment, "/\\");
@@ -3451,6 +3641,8 @@ void FS_Shutdown(void)
 	FS_MapPackage_Close();
 #endif
 
+	Hash_ShutdownTable(fs_case_variants);
+	fs_case_variants = NULL;
 	Hash_ShutdownTable(filesystemhash);
 	filesystemhash = NULL;
 
