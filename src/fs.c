@@ -85,6 +85,7 @@ char	com_gamedir[MAX_OSPATH];    // c:/quake/qw
 char	com_basedir[MAX_OSPATH];	// c:/quake
 #ifdef SERVERONLY
 static const char com_homedir[] = "";
+static const char com_userdir[] = "";
 #else
 char	com_homedir[MAX_PATH];		// /home/ivan/.ezquake
 char	userdirfile[MAX_OSPATH] = {0};
@@ -1210,29 +1211,64 @@ static vfsfile_t *FS_OpenGameOSPath(const char *root, const char *gamedir, const
 	return vfs;
 }
 
+enum {
+	// Bit zero belongs to HASH_BUCKET_KEYSTRING_OWNED.
+	FS_HAS_HOME_FILE = 1 << 1,
+	FS_HAS_USER_FILE = 1 << 2,
+	FS_HAS_HOME_GAME_FILE = 1 << 3,
+	FS_HAS_GAME_FILE = 1 << 4,
+	FS_OVERRIDE_MASK = FS_HAS_HOME_FILE | FS_HAS_USER_FILE | FS_HAS_HOME_GAME_FILE | FS_HAS_GAME_FILE
+};
+
+// Preserve the old FS_ANY loose-file order without searching the working directory.
+static vfsfile_t *FS_OpenLooseOverride(const char *filename, int mask)
+{
+	char home_game[MAX_OSPATH];
+	const struct {
+		int flag;
+		const char *dir;
+	} roots[] = {
+		{ FS_HAS_HOME_FILE, com_homedir },
+		{ FS_HAS_USER_FILE, com_userdir },
+		{ FS_HAS_HOME_GAME_FILE, home_game },
+		{ FS_HAS_GAME_FILE, com_gamedir }
+	};
+	size_t i;
+
+	if (!mask) {
+		return NULL;
+	}
+	if ((mask & FS_HAS_HOME_GAME_FILE) && (!*com_homedir || !FS_FormatOSPath(home_game, sizeof(home_game), "%s/%s", com_homedir, com_gamedirfile))) {
+		mask &= ~FS_HAS_HOME_GAME_FILE;
+	}
+	for (i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
+		const char *dir = roots[i].dir;
+		vfsfile_t *file;
+
+		if (!(mask & roots[i].flag) || !*dir) {
+			continue;
+		}
+		file = FS_OpenGameOSPath(dir, NULL, filename, "rb", false);
+		if (file) {
+			return file;
+		}
+	}
+	return NULL;
+}
+
 static vfsfile_t *FS_OpenGameOS(const char *filename, char *mode)
 {
 	qbool create_path;
 	vfsfile_t *vfs;
-#ifdef SERVERONLY
-	char cleanpath[MAX_OSPATH];
-
-	filename = FS_GetCleanPath(filename, cleanpath, sizeof(cleanpath));
-	if (!filename) {
-		return NULL;
-	}
-#endif
 
 	// Retry writes with directory creation only after every normal open fails.
 	for (create_path = false; ; create_path = true) {
-#ifndef SERVERONLY
 		if (*com_userdir) {
 			vfs = FS_OpenGameOSPath(com_userdir, NULL, filename, mode, create_path);
 			if (vfs) {
 				return vfs;
 			}
 		}
-#endif
 		if (*com_homedir) {
 			vfs = FS_OpenGameOSPath(com_homedir, com_gamedirfile, filename, mode, create_path);
 			if (vfs) {
@@ -1276,6 +1312,9 @@ qbool FS_FormatOSPath(char *out, size_t size, const char *format, ...)
 static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativeto_t relativeto,
                                    qbool use_cache, const char **search_path)
 {
+#ifdef SERVERONLY
+	char cleanpath[MAX_OSPATH];
+#endif
 	char *normalized;
 	flocation_t loc;
 	vfsfile_t *vfs = NULL;
@@ -1291,6 +1330,16 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 		return vfs;
 	}
 
+#ifdef SERVERONLY
+	// Direct reads bypass the server path check in FS_LocateFile.
+	if (relativeto == FS_GAME_OS || relativeto == FS_GAME_OVERRIDE) {
+		filename = FS_GetCleanPath(filename, cleanpath, sizeof(cleanpath));
+		if (!filename) {
+			return NULL;
+		}
+	}
+#endif
+
 	/* General opening of files */
 	switch (relativeto)
 	{
@@ -1300,6 +1349,17 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 	case FS_GAME_OS:	//OS access only, no paks
 		return FS_OpenGameOS(filename, mode);
 
+	case FS_GAME_OVERRIDE:
+		if (mode[0] != 'r') {
+			return NULL;
+		}
+		if (!FS_UnsafeFilename(filename) && !FS_HasAmbiguousWindowsPath(filename)) {
+			vfs = FS_OpenLooseOverride(filename, FS_OVERRIDE_MASK);
+			if (vfs) {
+				return vfs;
+			}
+		}
+		// Fall through to the normal game search.
 	case FS_GAME:
 		if (mode[0] != 'r') {
 			return FS_OpenVFS(filename, mode, FS_GAME_OS);

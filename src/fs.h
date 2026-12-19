@@ -64,7 +64,8 @@ typedef struct vfsfile_s {
 typedef enum {
 	FS_NONE_OS, // Open a loose file at the given OS path.
 	FS_GAME_OS, // Open a loose file in userdir, home/<gamedir>, or basedir/<gamedir>.
-	FS_GAME     // Read from mounted directories and packs. Writes use FS_GAME_OS.
+	FS_GAME,    // Read from mounted directories and packs. Writes use FS_GAME_OS.
+	FS_GAME_OVERRIDE, // Read a loose home, profile or game override before FS_GAME.
 } relativeto_t;
 
 // mostly analogs for stdio functions
