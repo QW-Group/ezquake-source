@@ -315,6 +315,18 @@ static const image_load_format_t image_load_formats[] = {
 	{ "pcx", Image_LoadPCX_As32Bit, TEX_NO_PCX }
 };
 
+qbool R_IsImageExtension(const char *extension)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(image_load_formats) / sizeof(image_load_formats[0]); ++i) {
+		if (!strcasecmp(extension, image_load_formats[i].extension)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static byte *R_LoadLinkedImage(const char *basename, int matchwidth, int matchheight, int mode, int *real_width, int *real_height)
 {
 	char name[MAX_QPATH], link[128];
