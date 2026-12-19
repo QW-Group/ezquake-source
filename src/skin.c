@@ -267,7 +267,7 @@ static byte* Skin_PixelsLoad(char *name, int *max_w, int *max_h, int *bpp, int *
 		return pic;
 	}
 
-	file = FS_OpenVFS(name, "rb", FS_GAME);
+	file = FS_OpenVFS(name, "rb", FS_GAME_OVERRIDE);
 	if (file && (pic = Image_LoadPCX(file, name, 0, 0, real_width, real_height))) {
 		// PCX is limited.
 		*max_w = 320;

@@ -315,18 +315,6 @@ static const image_load_format_t image_load_formats[] = {
 	{ "pcx", Image_LoadPCX_As32Bit, TEX_NO_PCX }
 };
 
-// Prefer image files in the active game directory over matching PAK or PK3 entries.
-static vfsfile_t *R_OpenImage(const char *name)
-{
-	vfsfile_t *file = NULL;
-
-	if (!FS_UnsafeFilename(name) && !FS_HasAmbiguousWindowsPath(name)) {
-		file = FS_OpenVFS(name, "rb", FS_GAME_OS);
-	}
-
-	return file ? file : FS_OpenVFS(name, "rb", FS_GAME);
-}
-
 static byte *R_LoadLinkedImage(const char *basename, int matchwidth, int matchheight, int mode, int *real_width, int *real_height)
 {
 	char name[MAX_QPATH], link[128];
@@ -336,7 +324,7 @@ static byte *R_LoadLinkedImage(const char *basename, int matchwidth, int matchhe
 	size_t i, length;
 
 	snprintf(name, sizeof(name), "%s.link", basename);
-	file = R_OpenImage(name);
+	file = FS_OpenVFS(name, "rb", FS_GAME_OVERRIDE);
 	if (!file) {
 		return NULL;
 	}
@@ -361,7 +349,7 @@ static byte *R_LoadLinkedImage(const char *basename, int matchwidth, int matchhe
 		if (snprintf(name, sizeof(name), "textures/%s", link) >= (int)sizeof(name)) {
 			return NULL;
 		}
-		file = R_OpenImage(name);
+		file = FS_OpenVFS(name, "rb", FS_GAME_OVERRIDE);
 		// The decoder closes the target on success and on failure.
 		return file ? format->function(file, name, matchwidth, matchheight, real_width, real_height) : NULL;
 	}
@@ -401,7 +389,7 @@ byte* R_LoadImagePixels(const char *filename, int matchwidth, int matchheight, i
 		}
 
 		snprintf(name, sizeof(name), "%s.%s", basename, format->extension);
-		if ((file = R_OpenImage(name))) {
+		if ((file = FS_OpenVFS(name, "rb", FS_GAME_OVERRIDE))) {
 			if (f == NULL || (f->copyprotected && !file->copyprotected)) {
 				if (f) {
 					VFS_CLOSE(f);
@@ -431,7 +419,7 @@ byte* R_LoadImagePixels(const char *filename, int matchwidth, int matchheight, i
 	return NULL;
 }
 
-// True when the image that R_LoadImagePixels would load for filename comes from the game directory.
+// Test mod replacement eligibility using the normal search, before applying loose overrides.
 qbool R_ImageInGameDir(const char *filename)
 {
 	char basename[MAX_QPATH], name[MAX_QPATH];
