@@ -112,7 +112,6 @@ static bucket_t *Hash_Insert(hashtable_t *table, int index, const char *name, vo
 	bucket->data = data;
 	bucket->keystring = Q_strdup(name);
 	bucket->next = table->bucket[index];
-	bucket->flags = 0;
 	table->bucket[index] = bucket;
 	return bucket;
 }

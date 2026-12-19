@@ -26,7 +26,6 @@ typedef struct bucket_s {
 	void *data;
 	char *keystring;
 	struct bucket_s *next;
-	int flags;
 } bucket_t;
 
 typedef struct hashtable_s {

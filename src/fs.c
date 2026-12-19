@@ -111,6 +111,13 @@ static qbool FS_RemovePak (const char *pakfile);
 // To include pak3 support add this define
 //#define WITH_PK3
 
+// Only filesystemhash stores extended buckets. The hash table owns the
+// allocation and frees it through the address of the first member.
+typedef struct {
+	bucket_t bucket;
+	unsigned int flags;
+} fs_bucket_t;
+
 static hashtable_t *filesystemhash;
 static hashtable_t *fs_case_variants;
 qbool filesystemchanged = true;
@@ -123,7 +130,7 @@ static cvar_t fs_savegame_home = { "fs_savegame_home", "1" };
 #endif
 
 static void FS_CreatePathRelative(const char *pname, int relativeto);
-static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only, const bucket_t *known_entry);
+static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only, const fs_bucket_t *known_entry);
 static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativeto_t relativeto,
                                    qbool use_cache, const char **search_path);
 void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm);
@@ -1214,16 +1221,16 @@ static vfsfile_t *FS_OpenGameOSPath(const char *root, const char *gamedir, const
 }
 
 enum {
-	FS_HAS_HOME_FILE = 1 << 1,
-	FS_HAS_USER_FILE = 1 << 2,
-	FS_HAS_HOME_GAME_FILE = 1 << 3,
-	FS_HAS_GAME_FILE = 1 << 4,
+	FS_HAS_HOME_FILE = 1u << 0,
+	FS_HAS_USER_FILE = 1u << 1,
+	FS_HAS_HOME_GAME_FILE = 1u << 2,
+	FS_HAS_GAME_FILE = 1u << 3,
 	FS_OVERRIDE_MASK = FS_HAS_HOME_FILE | FS_HAS_USER_FILE | FS_HAS_HOME_GAME_FILE | FS_HAS_GAME_FILE
 };
 
 // BuildHash reports every name synchronously through FS_IndexFile.
-static int fs_indexing_flags;
-static int fs_unindexed_override_roots;
+static unsigned int fs_indexing_flags;
+static unsigned int fs_unindexed_override_roots;
 
 // Directory permissions can allow opening a known path without listing it.
 void FS_IndexIncomplete(void)
@@ -1231,11 +1238,11 @@ void FS_IndexIncomplete(void)
 	fs_unindexed_override_roots |= fs_indexing_flags;
 }
 
-static int FS_OverrideFlags(const searchpath_t *search)
+static unsigned int FS_OverrideFlags(const searchpath_t *search)
 {
 	char home[MAX_OSPATH];
 	const char *dir = search->handle;
-	int flags = 0;
+	unsigned int flags = 0;
 
 	if (search->funcs != &osfilefuncs) {
 		return 0;
@@ -1271,7 +1278,12 @@ static qbool FS_CanIndexOverrideName(const char *name)
 	return true;
 }
 
-static int FS_OverrideMask(const char *filename, qbool *use_cache, const bucket_t **entry)
+static fs_bucket_t *FS_GetFileBucket(const char *name)
+{
+	return (fs_bucket_t *)Hash_GetInsensitiveBucket(filesystemhash, name);
+}
+
+static unsigned int FS_OverrideMask(const char *filename, qbool *use_cache, const fs_bucket_t **entry)
 {
 	*use_cache = *use_cache && fs_cache.value && FS_CanIndexOverrideName(filename);
 	if (!*use_cache) {
@@ -1280,7 +1292,7 @@ static int FS_OverrideMask(const char *filename, qbool *use_cache, const bucket_
 	if (filesystemchanged) {
 		FS_RebuildFSHash();
 	}
-	*entry = Hash_GetInsensitiveBucket(filesystemhash, filename);
+	*entry = FS_GetFileBucket(filename);
 	return fs_unindexed_override_roots | (*entry ? (*entry)->flags & FS_OVERRIDE_MASK : 0);
 }
 
@@ -1295,7 +1307,7 @@ typedef struct {
 } fs_override_dirs_t;
 
 // Both the loader and fs_search use the old FS_ANY order without the working directory.
-static void FS_OverrideDirectories(int mask, fs_override_dirs_t *list)
+static void FS_OverrideDirectories(unsigned int mask, fs_override_dirs_t *list)
 {
 	list->count = 0;
 	if ((mask & FS_HAS_HOME_FILE) && *com_homedir) {
@@ -1312,7 +1324,7 @@ static void FS_OverrideDirectories(int mask, fs_override_dirs_t *list)
 	}
 }
 
-static vfsfile_t *FS_OpenLooseOverride(const char *filename, int mask)
+static vfsfile_t *FS_OpenLooseOverride(const char *filename, unsigned int mask)
 {
 	fs_override_dirs_t list;
 	int i;
@@ -1390,7 +1402,7 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 	char cleanpath[MAX_OSPATH];
 #endif
 	char *normalized;
-	const bucket_t *entry = NULL;
+	const fs_bucket_t *entry = NULL;
 	flocation_t loc;
 	vfsfile_t *vfs = NULL;
 
@@ -1429,7 +1441,7 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 			return NULL;
 		}
 		if (!FS_UnsafeFilename(filename) && !FS_HasAmbiguousWindowsPath(filename)) {
-			int mask = FS_OverrideMask(filename, &use_cache, &entry);
+			unsigned int mask = FS_OverrideMask(filename, &use_cache, &entry);
 			vfs = FS_OpenLooseOverride(filename, mask);
 			if (vfs || (use_cache && !entry)) {
 				return vfs;
@@ -2502,17 +2514,19 @@ void FS_Locate_f (void)
 
 void FS_IndexFile(char *name, void *lookup)
 {
-	bucket_t *entry = Hash_GetInsensitiveBucket(filesystemhash, name);
+	fs_bucket_t *entry = FS_GetFileBucket(name);
 
 	if (!entry) {
-		entry = Hash_AddInsensitive(filesystemhash, name, lookup, NULL);
+		entry = Q_malloc(sizeof(*entry));
+		entry->flags = 0;
+		Hash_AddInsensitive(filesystemhash, name, lookup, &entry->bucket);
 		++fs_hash_files;
 	}
 	else {
 		++fs_hash_dups;
 		// On case-sensitive systems a different spelling may bypass a loose file
 		// and resolve to an archive. Keep the original lookup priority intact.
-		if (strcmp(entry->keystring, name)) {
+		if (strcmp(entry->bucket.keystring, name)) {
 			if (!fs_case_variants) {
 				fs_case_variants = Hash_InitTable(64);
 			}
@@ -2605,7 +2619,7 @@ Finds a file in the search path, optionally using the cache.
 FSLF_ReturnType_e selects how the result is returned.
 ============
 */
-static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only, const bucket_t *known_entry)
+static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only, const fs_bucket_t *known_entry)
 {
 	int             depth = 0;
 	int             len;
@@ -2623,7 +2637,7 @@ static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flo
 #endif
 
 	if (known_entry) {
-		pf = known_entry->data;
+		pf = known_entry->bucket.data;
 	}
 	else if (use_cache && fs_cache.value) {
 		if (filesystemchanged) {
@@ -3555,7 +3569,7 @@ static void FS_PrintSearchHeader(const char *name, qbool first)
 
 static qbool FS_PrintSearchMatch(const char *name, const fs_search_t *search, qbool first)
 {
-	const bucket_t *entry = NULL;
+	const fs_bucket_t *entry = NULL;
 	qbool use_cache = true;
 	const char *lookup = name;
 	char *normalized = NULL;
@@ -3572,7 +3586,7 @@ static qbool FS_PrintSearchMatch(const char *name, const fs_search_t *search, qb
 	// with the same separators as FS_OpenVFS. A pack can contain backslashes.
 	normalized = FS_CopyPathWithForwardSlashes(name);
 	if (FS_SearchUsesOverride(normalized ? normalized : name) && !FS_UnsafeFilename(name)) {
-		int mask;
+		unsigned int mask;
 
 		lookup = normalized ? normalized : name;
 		mask = FS_OverrideMask(lookup, &use_cache, &entry);
