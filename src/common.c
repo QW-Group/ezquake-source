@@ -834,6 +834,8 @@ void COM_InitArgv(int argc, char **argv)
 
 void COM_Init(void)
 {
+	CRC_InitTables();
+
 	Cvar_SetCurrentGroup(CVAR_GROUP_NO_GROUP);
 	Cvar_Register(&developer);
 	Cvar_Register(&host_mapname);
