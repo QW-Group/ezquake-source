@@ -803,10 +803,11 @@ qbool FS_SetGamedir(char* dir, qbool force)
 	FS_AddGameDirectory(path, FS_LOAD_FILE_ALL);
 	FS_AddHomeGameDirectory();
 
-	// Reload gamedir specific conback as its not flushed
 #ifndef SERVERONLY
-	Draw_InitConback();
+	// Conback is reloaded immediately and must see the selected profile.
+	com_userdir[0] = 0;
 	FS_AddUserDirectory(dir);
+	Draw_InitConback();
 #endif
 	return true;
 }
