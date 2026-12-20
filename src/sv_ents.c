@@ -67,7 +67,11 @@ typedef struct {
 } rd_frame_t;
 
 struct sv_rd_state_s {
-	int capacity, last_ack, cursor;     // Supported slots, acknowledged sequence, deferred scan.
+	int capacity, last_ack;             // Supported slots and acknowledged sequence.
+	int cursor, player_cursor;          // Resume the world and player queues here.
+	qbool world_first;                  // Share space with the world on alternate congested frames.
+	uint32_t tick;                      // Local age counter, zero when the queue drains.
+	uint32_t *pending_since;            // First deferred snapshot per slot, zero if unassigned.
 	int slot_limit;                    // Exclusive highest queued slot; never shrinks before reset.
 	rd_entity_state_t *current;         // Current desired state; number zero means absent.
 	rd_delta_t *pending;               // Dirty fields/removals not yet delivered.
@@ -97,10 +101,18 @@ void SV_RD_ClearClient(client_t *client)
 	}
 	Q_free(rd->current);
 	Q_free(rd->pending);
+	Q_free(rd->pending_since);
 	Q_free(rd->seen);
 	Q_free(rd->introduction);
 	Q_free(rd);
 	client->rd = NULL;
+}
+
+static void SV_RD_ResetCursors(struct sv_rd_state_s *rd)
+{
+	rd->cursor = MAX_CLIENTS + 1;
+	rd->player_cursor = 1;
+	rd->world_first = false;
 }
 
 /* Allocate history only for an RD connection, with the negotiated engine bound. */
@@ -116,7 +128,9 @@ void SV_RD_ResetClient(client_t *client, int capacity)
 	rd->capacity = capacity;
 	rd->slot_limit = 1;
 	rd->last_ack = -1;
-	rd->cursor = MAX_CLIENTS + 1;
+	SV_RD_ResetCursors(rd);
+	rd->tick = 0;
+	rd->pending_since = Q_calloc(capacity, sizeof(*rd->pending_since));
 	rd->current = Q_calloc(capacity, sizeof(*rd->current));
 	rd->pending = Q_calloc(capacity, sizeof(*rd->pending));
 	rd->seen = Q_calloc(capacity, sizeof(*rd->seen));
@@ -132,7 +146,7 @@ static void SV_RD_ResetWorld(struct sv_rd_state_s *rd)
 {
 	int n;
 	rd->pending[0] = (rd_delta_t){RD_REMOVE, 0};
-	rd->cursor = MAX_CLIENTS + 1;
+	SV_RD_ResetCursors(rd);
 	for (n = 1; n < rd->slot_limit; ++n) {
 		if (rd->current[n].number) {
 			rd->pending[n] = (rd_delta_t){UF_RESET, 0};
@@ -175,7 +189,9 @@ void SV_RD_QueueEntity(client_t *client, const rd_entity_state_t *state)
 		rd->pending[n] = (rd_delta_t){UF_RESET, 0};
 		rd->introduction[n] = -1;
 	}
-	else {
+	/* A queued reset is always rebuilt against the baseline. An outstanding
+	 * introduction alone may be ACKed before this change is written. */
+	else if (!(rd->pending[n].fields & UF_RESET)) {
 		rd->pending[n] = SV_RD_MergeDelta(rd->pending[n],
 										  MSG_RD_SelectDelta(&rd->current[n], state, !client->edict || n != client->edict->e.entnum));
 	}
@@ -245,7 +261,7 @@ void SV_RD_AckFrame(client_t *client, int sequence)
 	rd->last_ack = sequence;
 }
 
-/* Store only records actually emitted, growing within the supported slot bound. */
+/* Build the change list for this packet, growing within the slot bound. */
 static void SV_RD_Record(struct sv_rd_state_s *rd, rd_frame_t *frame, int number, rd_delta_t delta)
 {
 	if (frame->count == frame->capacity) {
@@ -262,47 +278,20 @@ static void SV_RD_Record(struct sv_rd_state_s *rd, rd_frame_t *frame, int number
 	frame->changes[frame->count++].delta = delta;
 }
 
-/* Emit sorted updates within the caller's budget; retain any deferred fields. */
-void SV_RD_WriteFrame(client_t *client, sizebuf_t *msg, int sequence, float time)
+/* Return the first deferred entity or end. A NULL frame probes the wire
+ * size without touching ACK history. Only the final packet clears pending. */
+static int SV_RD_WriteRange(client_t *client, rd_frame_t *frame, sizebuf_t *msg, int first, int end)
 {
 	struct sv_rd_state_s *rd = client->rd;
-	rd_frame_t *frame;
-	int n, next = MAX_CLIENTS + 1, limit = msg->maxsize;
-	if (!rd) {
-		return;
-	}
-	frame = &rd->frames[sequence & UPDATE_MASK];
-	if (frame->count) {
-		SV_RD_Requeue(rd, frame);
-	}
-	frame->count = 0;
-	frame->sequence = sequence;
-	for (n = 1; n < rd->slot_limit; ++n) {
-		if (rd->current[n].number && !rd->seen[n]) {
-			rd->current[n].number = 0;
-			rd->pending[n] = (rd_delta_t){RD_REMOVE, 0};
-		}
-	}
-	if (msg->maxsize - msg->cursize < 7 + (rd->pending[0].fields ? 2 : 0)) {
-		return;
-	}
-	MSG_WriteByte(msg, svc_fte_updateentities);
-	MSG_WriteFloat(msg, time);
-	msg->maxsize -= 2;
-	if (rd->pending[0].fields) {
-		MSG_RD_WriteRemove(msg, 0);
-		SV_RD_Record(rd, frame, 0, (rd_delta_t){RD_REMOVE, 0});
-		rd->pending[0] = (rd_delta_t){0, 0};
-	}
-	for (n = 1; n < rd->slot_limit; ++n) {
+	int n;
+	for (n = first; n < end; ++n) {
 		rd_delta_t delta = rd->pending[n];
 		rd_entity_state_t baseline;
-		if (!delta.fields || (n > MAX_CLIENTS && n < rd->cursor && !(delta.fields & RD_REMOVE))) {
+		if (!delta.fields || (frame && n > MAX_CLIENTS && n < rd->cursor && !(delta.fields & RD_REMOVE))) {
 			continue;
 		}
 		if (delta.fields & RD_REMOVE) {
 			if (!MSG_RD_WriteRemove(msg, n)) {
-				next = n;
 				break;
 			}
 		}
@@ -320,17 +309,265 @@ void SV_RD_WriteFrame(client_t *client, sizebuf_t *msg, int sequence, float time
 				delta.fields |= UF_PREDINFO;
 			}
 			if (!MSG_RD_WriteEntity(msg, &rd->current[n], delta, (client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0)) {
-				next = n;
 				break;
 			}
-			if (rd->introduction[n] == -1) {
-				rd->introduction[n] = sequence + 1;
-			}
 		}
-		SV_RD_Record(rd, frame, n, delta);
-		rd->pending[n] = (rd_delta_t){0, 0};
+		if (frame) {
+			SV_RD_Record(rd, frame, n, delta);
+		}
 	}
-	rd->cursor = max(MAX_CLIENTS + 1, next);
+	return n;
+}
+
+typedef struct {
+	uint32_t since;
+	int slot;
+} rd_age_t;
+
+static int SV_RD_CompareAge(const void *left, const void *right)
+{
+	const rd_age_t *a = left, *b = right;
+	return (a->since > b->since) - (a->since < b->since);
+}
+
+/* At most MAX_EDICTS - 1 distinct nonzero ages can still be active.
+ * Preserve ties, including the slot-number tie break in SV_RD_OldestFit. */
+static void SV_RD_RebaseAges(struct sv_rd_state_s *rd)
+{
+	int n, count = 0;
+	rd_age_t *active = Q_malloc(rd->slot_limit * sizeof(*active));
+	for (n = 1; n < rd->slot_limit; ++n) {
+		if (rd->pending_since[n]) {
+			active[count++] = (rd_age_t){rd->pending_since[n], n};
+		}
+	}
+	qsort(active, count, sizeof(*active), SV_RD_CompareAge);
+	rd->tick = 0;
+	for (n = 0; n < count; ++n) {
+		if (!n || active[n].since != active[n - 1].since) {
+			++rd->tick;
+		}
+		rd->pending_since[active[n].slot] = rd->tick;
+	}
+	Q_free(active);
+}
+
+/* Age all unsent changes at the snapshot boundary, including removals and
+ * loss recovery. Smaller entity number wins equal timestamps. */
+static int SV_RD_AgeQueue(struct sv_rd_state_s *rd)
+{
+	int n, count = 0;
+	if (rd->tick == UINT32_MAX) {
+		SV_RD_RebaseAges(rd);
+	}
+	++rd->tick;
+	for (n = 1; n < rd->slot_limit; ++n) {
+		if (rd->pending[n].fields) {
+			if (!rd->pending_since[n]) {
+				rd->pending_since[n] = rd->tick;
+			}
+			++count;
+		}
+	}
+	return count;
+}
+
+/* Only count mandatory reset fields here. The wire writer still decides
+ * whether a candidate fits, including wider fields and extensions. */
+static qbool SV_RD_MayFitSmall(const client_t *client, int n, int room)
+{
+	const struct sv_rd_state_s *rd = client->rd;
+	unsigned int fields = rd->pending[n].fields;
+	if (fields & RD_REMOVE) {
+		return true;
+	}
+	if (room < 4) {
+		return false;
+	}
+	if (rd->introduction[n] || (fields & UF_RESET)) {
+		const entity_state_t *base = &EDICT_NUM(n)->e.baseline;
+		const rd_entity_state_t *to = &rd->current[n];
+		int width = (client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) ? 4 : msg_coordsize;
+		int minimum = 4;
+		if (to->origin[0] != base->origin[0] || to->origin[1] != base->origin[1]) {
+			minimum += 2 * width;
+		}
+		if (to->origin[2] != base->origin[2]) {
+			minimum += width;
+		}
+		if (to->modelindex != SV_RD_AppearanceValue(base->modelindex, 0, MAX_MODELS - 1)) {
+			minimum += to->modelindex > 255 ? 2 : 1;
+		}
+		return minimum <= room;
+	}
+	return room >= 8 || !(fields & UF_ORIGINXY) || (room == 7 && fields == UF_ORIGINXY);
+}
+
+/* Probe only candidates older than the best fit so far. The scratch tail
+ * is free until the winner is known. Equal ages favor the lower slot. */
+static int SV_RD_OldestFit(client_t *client, sizebuf_t *staged, int view, int *size, qbool *has_world)
+{
+	struct sv_rd_state_s *rd = client->rd;
+	int start = staged->cursize, room = staged->maxsize - start;
+	int n, oldest = 0;
+
+	for (n = 1; n < rd->slot_limit && room >= 2; ++n) {
+		if (!rd->pending[n].fields || n == view) {
+			continue;
+		}
+		if (n > MAX_CLIENTS) {
+			*has_world = true;
+		}
+		if (oldest && rd->pending_since[n] >= rd->pending_since[oldest]) {
+			continue;
+		}
+		if (room <= 16 && !SV_RD_MayFitSmall(client, n, room)) {
+			continue;
+		}
+		if (SV_RD_WriteRange(client, NULL, staged, n, n + 1) != n) {
+			oldest = n;
+			*size = staged->cursize - start;
+			staged->cursize = start;
+		}
+	}
+	return oldest;
+}
+
+/* Guarantee the view and one oldest fitting record, then rotate the rest
+ * of the players. Stage only players so wire numbers stay increasing. */
+static void SV_RD_WritePriority(client_t *client, rd_frame_t *frame, sizebuf_t *msg)
+{
+	struct sv_rd_state_s *rd = client->rd;
+	int view = client->edict ? client->edict->e.entnum : 0;
+	int players = min(MAX_CLIENTS, rd->slot_limit - 1);
+	int oldest, reserved = 0, guaranteed, first, next, share, n, i;
+	struct { int offset, size; } player[MAX_CLIENTS + 1] = {0};
+	byte data[MAX_DATAGRAM];
+	sizebuf_t staged;
+	qbool has_world = false;
+
+	SZ_Init(&staged, data, min((int)sizeof(data), msg->maxsize - msg->cursize));
+	if (client->spectator && client->spec_track > 0 && client->spec_track <= players) {
+		view = client->spec_track;
+	}
+	if (view > 0 && view <= players && rd->pending[view].fields) {
+		SV_RD_WriteRange(client, frame, &staged, view, view + 1);
+		player[view].size = staged.cursize;
+	}
+
+	share = (staged.maxsize - staged.cursize) / 4;
+	oldest = SV_RD_OldestFit(client, &staged, view, &reserved, &has_world);
+	if (!oldest) {
+		SZ_Write(msg, data, staged.cursize);
+		return;
+	}
+	if (oldest > MAX_CLIENTS) {
+		staged.maxsize -= reserved;
+	}
+	else {
+		player[oldest].offset = staged.cursize;
+		SV_RD_WriteRange(client, frame, &staged, oldest, oldest + 1);
+		player[oldest].size = reserved;
+	}
+
+	guaranteed = frame->count;
+	n = rd->player_cursor;
+	for (i = 0; i < players; ++i) {
+		if (n != view && n != oldest && rd->pending[n].fields) {
+			player[n].offset = staged.cursize;
+			if (SV_RD_WriteRange(client, frame, &staged, n, n + 1) == n) {
+				break;
+			}
+			player[n].size = staged.cursize - player[n].offset;
+		}
+		n = n == players ? 1 : n + 1;
+	}
+
+	/* Only displace optional players when the player queue overflows.
+	 * Give the world a quarter of the space after the view every other turn. */
+	if (i < players && has_world && rd->world_first) {
+		int room = msg->maxsize - msg->cursize;
+		while (frame->count > guaranteed && room - staged.cursize < share) {
+			n = frame->changes[--frame->count].number;
+			staged.cursize -= player[n].size;
+			player[n].size = 0;
+		}
+	}
+	rd->world_first = i < players && !rd->world_first;
+	rd->player_cursor = n;
+	for (n = 1; n <= players; ++n) {
+		if (player[n].size) {
+			SZ_Write(msg, data + player[n].offset, player[n].size);
+		}
+	}
+
+	first = MAX_CLIENTS + 1;
+	if (oldest > MAX_CLIENTS) {
+		msg->maxsize -= reserved;
+		SV_RD_WriteRange(client, frame, msg, first, oldest);
+		msg->maxsize += reserved;
+		first = oldest;
+		rd->cursor = oldest;
+	}
+	next = SV_RD_WriteRange(client, frame, msg, first, rd->slot_limit);
+	rd->cursor = next < rd->slot_limit ? next : MAX_CLIENTS + 1;
+}
+
+/* Emit sorted updates within the caller's budget; retain any deferred fields. */
+void SV_RD_WriteFrame(client_t *client, sizebuf_t *msg, int sequence, float time)
+{
+	struct sv_rd_state_s *rd = client->rd;
+	rd_frame_t *frame;
+	int n, start, limit = msg->maxsize;
+	int count, queued = 0;
+	if (!rd) {
+		return;
+	}
+	frame = &rd->frames[sequence & UPDATE_MASK];
+	if (frame->count) {
+		SV_RD_Requeue(rd, frame);
+	}
+	frame->count = 0;
+	frame->sequence = sequence;
+	for (n = 1; n < rd->slot_limit; ++n) {
+		if (rd->current[n].number && !rd->seen[n]) {
+			rd->current[n].number = 0;
+			rd->pending[n] = (rd_delta_t){RD_REMOVE, 0};
+		}
+	}
+	if (msg->maxsize - msg->cursize < 7 + (rd->pending[0].fields ? 2 : 0)) {
+		SV_RD_AgeQueue(rd);
+		return;
+	}
+	MSG_WriteByte(msg, svc_fte_updateentities);
+	MSG_WriteFloat(msg, time);
+	msg->maxsize -= 2;
+	if (rd->pending[0].fields) {
+		MSG_RD_WriteRemove(msg, 0);
+		SV_RD_Record(rd, frame, 0, (rd_delta_t){RD_REMOVE, 0});
+	}
+	/* Keep the usual single ordered pass until the first overflow.
+	 * With a backlog, run the scheduler even if some world records fit. */
+	start = msg->cursize;
+	count = frame->count;
+	if (rd->tick || SV_RD_WriteRange(client, frame, msg, 1, rd->slot_limit) < rd->slot_limit) {
+		msg->cursize = start;
+		frame->count = count;
+		queued = SV_RD_AgeQueue(rd);
+		SV_RD_WritePriority(client, frame, msg);
+	}
+	for (n = 0; n < frame->count; ++n) {
+		int slot = frame->changes[n].number;
+		if (rd->introduction[slot] == -1 && !(frame->changes[n].delta.fields & RD_REMOVE)) {
+			rd->introduction[slot] = sequence + 1;
+		}
+		rd->pending[slot] = (rd_delta_t){0, 0};
+		rd->pending_since[slot] = 0;
+	}
+	if (rd->tick && queued == frame->count - count) {
+		rd->tick = 0;
+		rd->cursor = MAX_CLIENTS + 1;
+	}
 	msg->maxsize = limit;
 	MSG_WriteShort(msg, 0);
 }
