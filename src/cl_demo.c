@@ -1548,6 +1548,23 @@ void CL_WriteMVDStartupData(void)
 	MSG_WriteString (&buf, "skins\n");
 
 	CL_WriteRecordMVDMessage (&buf);
+
+	// In MVD, dem_read inherits the last explicit recipient. If the first
+	// copied record is dem_read, it would inherit dem_all from "skins" above.
+	// Write an empty record to restore the recipient from the source stream.
+	if (cls.mvdplayback && (cls.lasttype == dem_single || cls.lasttype == dem_stats || cls.lasttype == dem_multiple)) {
+		SZ_Clear(&buf);
+		MSG_WriteByte(&buf, 0); // No elapsed time.
+		if (cls.lasttype == dem_multiple) {
+			MSG_WriteByte(&buf, dem_multiple);
+			MSG_WriteLong(&buf, cls.lastto);
+		}
+		else {
+			MSG_WriteByte(&buf, cls.lasttype | (cls.lastto << 3));
+		}
+		MSG_WriteLong(&buf, 0); // No payload.
+		CL_MVD_DemoWrite(buf.data, buf.cursize);
+	}
 }
 
 // ==============
