@@ -89,13 +89,59 @@ void CTab_AddPage(CTab_t *tab, const char *name, int id, const CTabPage_Handlers
 	memcpy(&page->handlers, handlers, sizeof(CTabPage_Handlers_t));
 }
 
-// will draw tab navigation bar, remember labels positions
-// and will return the width of the navigation bar
+static qbool CTab_DrawCompactPageLinks(CTab_t *tab, int x, int y, int w)
+{
+	const int gap = LETTERWIDTH - 1;
+	const int bracket_width = gap - 2, margin = gap - 1;
+	int label_width = 0;
+	int regular_width, compact_width, cx, left, i;
+
+	for (i = 0; i < tab->nPages; ++i)
+		label_width += (int)strlen(tab->pages[i].name) * LETTERWIDTH;
+	regular_width = label_width + (tab->nPages + 1) * LETTERWIDTH;
+	compact_width = label_width + (tab->nPages - 1) * gap + 2 * margin;
+	if (regular_width <= w || compact_width > w)
+		return false;
+
+	// Keep labels fixed and give the active tab the gaps occupied by its brackets.
+	left = (w - compact_width) / 2;
+	cx = left + margin;
+	for (i = 0; i < tab->nPages; ++i) {
+		const char *name = tab->pages[i].name;
+		int width = (int)strlen(name) * LETTERWIDTH;
+		qbool active = tab->activePage == i;
+		int trailing_gap = gap / 2;
+
+		if (active) {
+			Draw_SizedCharacter(x + cx - bracket_width, y, 0x90, bracket_width, LETTERHEIGHT, false);
+			Draw_SizedCharacter(x + cx + width, y, 0x91, bracket_width, LETTERHEIGHT, false);
+		}
+		UI_Print(x + cx, y, name, active || tab->hoveredPage == i);
+		if (i + 1 == tab->nPages)
+			trailing_gap = margin;
+		else if (active)
+			trailing_gap = gap;
+		else if (i + 1 == tab->activePage)
+			trailing_gap = 0;
+		tab->navi_boxes[i].x = left;
+		left = cx + width + trailing_gap;
+		tab->navi_boxes[i].x2 = left;
+		tab->navi_boxes[i].y = 0;
+		tab->navi_boxes[i].y2 = LETTERHEIGHT;
+		cx += width + gap;
+	}
+	return true;
+}
+
+// Draw the navigation bar, remember the label positions and return its height.
 static int CTab_Draw_PageLinks(CTab_t *tab, int x, int y, int w, int h)
 {
 	char buf[TAB_MAX_NAME_LENGTH+3];
 	int i, cx, cy, ww, wh;          // current x/y, word width/height
 	qbool ap, hp;                   // active page / hovered page
+
+	if (tab->compactNavigation && CTab_DrawCompactPageLinks(tab, x, y, w))
+		return LETTERHEIGHT;
 
 	cx = 0; cy = 0;
 	for (i = 0; i < tab->nPages; i++)
@@ -139,11 +185,45 @@ static int CTab_Draw_PageLinks(CTab_t *tab, int x, int y, int w, int h)
 	return cy + LETTERHEIGHT;
 }
 
+void CTab_SetSeparatorLeftLabel(CTab_t *tab, const char *label)
+{
+	strlcpy(tab->separatorLeftLabel, label, sizeof(tab->separatorLeftLabel));
+}
+
+void CTab_SetSeparatorRightLabel(CTab_t *tab, const char *label)
+{
+	strlcpy(tab->separatorRightLabel, label, sizeof(tab->separatorRightLabel));
+}
+
+static void CTab_DrawSeparator(const CTab_t *tab, int x, int y, int w)
+{
+	char line[1024];
+	int columns = min(w / LETTERWIDTH, (int)sizeof(line) - 1);
+	int right_length = strlen(tab->separatorRightLabel);
+	int right_column = columns - right_length - 2;
+	qbool show_right = right_length && right_column >= 2;
+	int left_limit = (show_right ? right_column : columns) - 5;
+	int left_length = min((int)strlen(tab->separatorLeftLabel), left_limit);
+
+	if (columns < 2)
+		return;
+	UI_MakeLine(line, columns);
+	if (left_length > 0)
+		memset(line + 1, ' ', left_length + 2);
+	if (show_right)
+		memset(line + right_column - 1, ' ', right_length + 2);
+	x += (w - columns * LETTERWIDTH) / 2;
+	UI_Print(x, y, line, false);
+	if (left_length > 0)
+		UI_Print(x + 2 * LETTERWIDTH, y, va("%.*s", left_length, tab->separatorLeftLabel), true);
+	if (show_right)
+		UI_Print(x + right_column * LETTERWIDTH, y, tab->separatorRightLabel, true);
+}
+
 // draw control
 void CTab_Draw(CTab_t *tab, int x, int y, int w, int h)
 {
-	char line[1024];
-	int nav_height;
+	int nav_height, page_top;
 
 	if (tab->activePage != tab->lastViewedPage && tab->activePage < tab->nPages)
 	{
@@ -156,20 +236,15 @@ void CTab_Draw(CTab_t *tab, int x, int y, int w, int h)
 	tab->height = h;
 
 	nav_height = CTab_Draw_PageLinks(tab, x, y, w, h);
-
-	// draw separator
-	memset(line, '\x1E', w/8);
-	line[w/8] = 0;
-	line[w/8-1] = '\x1F';
-	line[0] = '\x1D';
-	// memcpy(line + 2, " \x10shift\x11+\x10tab\x11 ", min((w/8)-3, 15));
-	// memcpy(line + w/8 - 2 - 7, " \x10tab\x11 ", 7);
-	UI_Print_Center(x, y + nav_height, w, line, false);
-	nav_height += 8;
-
-	// draw page
+	page_top = nav_height + LETTERHEIGHT;
+	tab->separatorLeftLabel[0] = 0;
+	tab->separatorRightLabel[0] = 0;
+	if (!tab->separatorLabelEnabled)
+		CTab_DrawSeparator(tab, x, y + nav_height, w);
 	if (tab->pages[tab->activePage].handlers.draw != NULL)
-		tab->pages[tab->activePage].handlers.draw(x, y + nav_height, w, h- nav_height, tab, &tab->pages[tab->activePage]);
+		tab->pages[tab->activePage].handlers.draw(x, y + page_top, w, h - page_top, tab, &tab->pages[tab->activePage]);
+	if (tab->separatorLabelEnabled)
+		CTab_DrawSeparator(tab, x, y + nav_height, w);
 }
 
 
@@ -262,23 +337,31 @@ static qbool CTab_Navi_Mouse_Event (CTab_t *tab, const mouse_state_t *ms)
 	return false;
 }
 
+qbool CTab_MouseInPage(const CTab_t *tab, const mouse_state_t *ms)
+{
+	return tab->nPages && ms->x >= 0 && ms->x <= tab->width &&
+	       ms->y >= tab->navi_boxes[tab->nPages - 1].y2 + LETTERHEIGHT && ms->y <= tab->height;
+}
+
 qbool CTab_Mouse_Event(CTab_t *tab, const mouse_state_t *ms)
 {
-	int nav_height = tab->navi_boxes[tab->nPages-1].y2;
+	int nav_height;
 
-	if (ms->x < 0 || ms->x > tab->width || ms->y < 0 || ms->y > tab->height)
+	if (!tab->nPages || ms->x < 0 || ms->x > tab->width || ms->y < 0 || ms->y > tab->height)
 		return false;
+	nav_height = tab->navi_boxes[tab->nPages - 1].y2;
 
 	if (ms->y <= nav_height)
 	{   // pointer is in the navigation area
 		return CTab_Navi_Mouse_Event(tab, ms);
 	}
-	else if (ms->y >= nav_height + LETTERHEIGHT) 
+	else if (CTab_MouseInPage(tab, ms))
 	{   // pointer is in the main area
 		CTabPage_MouseMoveType mmf;
 		mouse_state_t lms = *ms;
 
 		lms.y -= nav_height + LETTERHEIGHT;
+		lms.y_old -= nav_height + LETTERHEIGHT;
 		tab->hoveredPage = -1;
 
 		mmf = tab->pages[tab->activePage].handlers.mousemove;

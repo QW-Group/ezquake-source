@@ -42,6 +42,7 @@ void UI_MakeLine2(char *buf, int w);
 void UI_DrawColoredAlphaBox(int x, int y, int w, int h, color_t color);
 void UI_DrawGrayBox(int x, int y, int w, int h);
 void UI_DrawBox(int x, int y, int w, int h);
+void UI_DrawHintBox(int x, int y, int w, int h);
 
 // prints the text into a box given by the area definitions (x,y, width, height)
 // returned value determines, if the text did fit in the box

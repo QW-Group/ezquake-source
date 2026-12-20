@@ -60,6 +60,10 @@ typedef struct CTab_s
 	int			hoveredPage;
 	int			width;
 	int			height;
+	qbool		compactNavigation;
+	qbool		separatorLabelEnabled;
+	char		separatorLeftLabel[64];
+	char		separatorRightLabel[64];
     struct { int x, y, x2, y2; } navi_boxes[TAB_MAX_TABS];
     void *tag;
 }
@@ -82,11 +86,15 @@ void CTab_Free(CTab_t *);
 void CTab_AddPage(CTab_t *, const char *name, int id, const CTabPage_Handlers_t *handlers);
 // draw control
 void CTab_Draw(CTab_t *, int x, int y, int w, int h);
+// Set the separator labels from the active page's draw handler.
+void CTab_SetSeparatorLeftLabel(CTab_t *, const char *label);
+void CTab_SetSeparatorRightLabel(CTab_t *, const char *label);
 
 // process key
 int CTab_Key(CTab_t *, int key, wchar unichar);
 
 // process mouse move event
+qbool CTab_MouseInPage(const CTab_t *tab, const mouse_state_t *ms);
 qbool CTab_Mouse_Event(CTab_t *, const mouse_state_t *ms);
 
 // get current page

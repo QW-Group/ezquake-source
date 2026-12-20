@@ -1021,15 +1021,10 @@ int funcmp(const char *s1, const char *s2)
 
 void FunToSort(char *text)
 {
-	char *tmp;
-	char *s, *d;
+	char *next;
 	unsigned char c;
-	tmp = (char *)Q_malloc(strlen(text) + 1);
 
-	s = text;
-	d = tmp;
-
-	while ((c = (unsigned char)(*s++)) != 0) {
+	for (next = text; (c = (unsigned char)*next) != 0; ++next) {
 		if (c >= 18  &&  c <= 27)
 			c += 30;
 		else if (c >= 146  &&  c <= 155)
@@ -1106,12 +1101,8 @@ void FunToSort(char *text)
 			}
 		}
 
-		*d++ = c;
+		*next = c;
 	}
-	*d = 0;
-
-	strcpy(text, tmp);
-	Q_free(tmp);
 }
 
 #ifdef UNUSED_CODE
