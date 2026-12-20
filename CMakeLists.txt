@@ -864,6 +864,8 @@ set(client
         ${SOURCE_DIR}/match_tools.c
         ${SOURCE_DIR}/match_tools_challenge.c
         ${SOURCE_DIR}/menu.c
+        ${SOURCE_DIR}/menu_browser_servers.c
+        ${SOURCE_DIR}/menu_browser_sources.c
         ${SOURCE_DIR}/menu_demo.c
         ${SOURCE_DIR}/menu_ingame.c
         ${SOURCE_DIR}/menu_multiplayer.c
