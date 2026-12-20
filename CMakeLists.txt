@@ -354,6 +354,7 @@ if(NOT OpenGL_GL_PREFERENCE)
 endif()
 find_package(OpenGL REQUIRED)
 
+check_dependency(Cares    "libcares>=1.16.0" "c-ares"  "c-ares::cares"                REQUIRED CONFIG)
 check_dependency(Expat    "expat"      "EXPAT"              "expat::expat"                 REQUIRED CONFIG)
 check_dependency(FreeType "freetype2"  "Freetype"           "Freetype::Freetype"           OPTIONAL)
 check_dependency(JPEG     "libjpeg"    "JPEG"               "JPEG::JPEG"                   REQUIRED)
@@ -711,6 +712,15 @@ set(client_headers
         ${SOURCE_DIR}/Ctrl_Tab.h
         ${SOURCE_DIR}/EX_FileList.h
         ${SOURCE_DIR}/EX_browser.h
+        ${SOURCE_DIR}/sb_backend.h
+        ${SOURCE_DIR}/sb_list.h
+        ${SOURCE_DIR}/sb_list_dns.h
+        ${SOURCE_DIR}/sb_routes.h
+        ${SOURCE_DIR}/sb_source_file.h
+        ${SOURCE_DIR}/sb_source_http.h
+        ${SOURCE_DIR}/sb_source_master.h
+        ${SOURCE_DIR}/sb_source_worker.h
+        ${SOURCE_DIR}/sb_udp.h
         ${SOURCE_DIR}/EX_qtvlist.h
         ${SOURCE_DIR}/cdaudio.h
         ${SOURCE_DIR}/cl_slist.h
@@ -786,6 +796,13 @@ set(client
         ${SOURCE_DIR}/EX_browser_pathfind.c
         ${SOURCE_DIR}/EX_browser_ping.c
         ${SOURCE_DIR}/EX_browser_sources.c
+        ${SOURCE_DIR}/sb_backend.c
+        ${SOURCE_DIR}/sb_list.c
+        ${SOURCE_DIR}/sb_list_dns.c
+        ${SOURCE_DIR}/sb_source_file.c
+        ${SOURCE_DIR}/sb_source_http.c
+        ${SOURCE_DIR}/sb_source_master.c
+        ${SOURCE_DIR}/sb_source_worker.c
         ${SOURCE_DIR}/EX_qtvlist.c
         ${SOURCE_DIR}/cd_null.c
         ${SOURCE_DIR}/cl_cam.c
@@ -1013,6 +1030,7 @@ target_link_libraries(ezquake PRIVATE
 
         Dep::zlib
         Dep::cURL
+        Dep::Cares
         Dep::Expat
         Dep::JPEG
         Dep::PCRE2
@@ -1030,6 +1048,7 @@ target_link_libraries(ezquake PRIVATE
 
         OpenGL::GL
         Threads::Threads
+        $<$<PLATFORM_ID:Windows>:ws2_32;winmm>
 
         ${FRAMEWORK_APPKIT}
         ${FRAMEWORK_FOUNDATION}

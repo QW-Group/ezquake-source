@@ -171,6 +171,30 @@ int Sys_remove(char *path)
 	return unlink(path);
 }
 
+FILE *Sys_FOpenRegular(const char *path)
+{
+	FILE *file = NULL;
+	struct stat st;
+	int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+
+	if (fd < 0) {
+		return NULL;
+	}
+	if (fstat(fd, &st) == 0) {
+		if (S_ISREG(st.st_mode))
+			file = fdopen(fd, "rb");
+		else
+			errno = EINVAL;
+	}
+	if (!file) {
+		int error = errno;
+
+		close(fd);
+		errno = error;
+	}
+	return file;
+}
+
 FILE *Sys_FOpenExclusive(const char *path)
 {
 	return fopen(path, "wbx");
@@ -608,6 +632,19 @@ void _splitpath(const char *path, char *drive, char *dir, char *file, char *ext)
     strncpy(ext, e, _MAX_EXT);
     ext[_MAX_EXT-1] = 0;
     }
+}
+
+qbool Sys_AbsolutePath(const char *path, char *absolute, size_t size)
+{
+	char cwd[MAX_OSPATH];
+
+	if (!*path) {
+		return false;
+	}
+	if (*path == '/') {
+		return strlcpy(absolute, path, size) < size;
+	}
+	return Sys_getcwd(cwd, sizeof(cwd)) && FS_FormatOSPath(absolute, size, "%s/%s", cwd, path);
 }
 
 // full path

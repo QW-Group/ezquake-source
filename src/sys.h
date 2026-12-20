@@ -94,6 +94,8 @@ typedef unsigned long SysDirEnumHandle;
 #endif
 
 char *Sys_fullpath(char *absPath, const char *relPath, int maxLength);
+// Resolves against the current directory. The path need not exist.
+qbool Sys_AbsolutePath(const char *path, char *absolute, size_t size);
 SysDirEnumHandle  Sys_ReadDirFirst(sys_dirent *);               // 0 if failed
 int            Sys_ReadDirNext(SysDirEnumHandle, sys_dirent *); // 0 if failed (EOF)
 void           Sys_ReadDirClose(SysDirEnumHandle);
@@ -104,6 +106,8 @@ char * Sys_getcwd (char *buf, int bufsize);
 // file IO
 void Sys_mkdir (const char *path);
 int Sys_remove (char *path);
+// Opens a regular file for binary reading.
+FILE *Sys_FOpenRegular(const char *path);
 // Creates a new binary file for writing. On failure, returns NULL and sets errno.
 FILE *Sys_FOpenExclusive(const char *path);
 // Returns zero on success, EEXIST if the destination exists, or another error.
