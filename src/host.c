@@ -45,6 +45,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "keys.h"
 #include "config_manager.h"
 #include "sb_backend.h"
+#include "menuqc.h"
 #include "EX_qtvlist.h"
 #include "r_renderer.h"
 #include "central.h"
@@ -481,13 +482,16 @@ void Host_Error (char *error, ...)
 	char string[1024];
 	static qbool inerror = false;
 
-	if (inerror)
-		Sys_Error ("Host_Error: recursively entered");
-	inerror = true;
-
 	va_start (argptr,error);
 	vsnprintf (string, sizeof(string), error, argptr);
 	va_end (argptr);
+
+	// An error inside a call of menu.dat fails the module, not the game.
+	MenuQC_HostErrorInCall(string);
+
+	if (inerror)
+		Sys_Error ("Host_Error: recursively entered");
+	inerror = true;
 
 	Com_Printf ("\n===========================\n");
 	Com_Printf ("Host_Error: %s\n",string);

@@ -8137,3 +8137,89 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 		}
 	}
 }
+
+void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
+{
+	PR1VM_RegisterBuiltin(vm, 2, (builtin_t)CSQC_Error); // #2 void(string e, ...) error
+	PR1VM_RegisterBuiltin(vm, 4, (builtin_t)CSQC_Print); // #4 void(string s, ...) print
+	PR1VM_RegisterBuiltin(vm, 7, (builtin_t)CSQC_Cprint); // #7 void(string s, ...) cprint
+	PR1VM_RegisterBuiltin(vm, 8, (builtin_t)PF_normalize); // #8 vector(vector v) normalize
+	PR1VM_RegisterBuiltin(vm, 9, (builtin_t)PF_vlen); // #9 float(vector v) vlen
+	PR1VM_RegisterBuiltin(vm, 10, (builtin_t)CSQC_Vectoyaw); // #10 float(vector v) vectoyaw
+	PR1VM_RegisterBuiltin(vm, 11, (builtin_t)CSQC_Vectoangles); // #11 vector(vector v) vectoangles
+	PR1VM_RegisterBuiltin(vm, 12, (builtin_t)CSQC_Random); // #12 float() random
+	PR1VM_RegisterBuiltin(vm, 16, (builtin_t)CSQC_Dprint); // #16 void(string s, ...) dprint
+	PR1VM_RegisterBuiltin(vm, 17, (builtin_t)CSQC_Ftos); // #17 string(float f) ftos
+	PR1VM_RegisterBuiltin(vm, 18, (builtin_t)PF_fabs); // #18 float(float f) fabs
+	PR1VM_RegisterBuiltin(vm, 19, (builtin_t)CSQC_Vtos); // #19 string(vector v) vtos
+	PR1VM_RegisterBuiltin(vm, 20, (builtin_t)CSQC_Etos); // #20 string(entity ent) etos
+	PR1VM_RegisterBuiltin(vm, 21, (builtin_t)CSQC_Stof); // #21 float(string s) stof
+	PR1VM_RegisterBuiltin(vm, 31, (builtin_t)CSQC_Traceon); // #31 void() traceon
+	PR1VM_RegisterBuiltin(vm, 32, (builtin_t)CSQC_Traceoff); // #32 void() traceoff
+	PR1VM_RegisterBuiltin(vm, 34, (builtin_t)PF_rint); // #34 float(float f) rint
+	PR1VM_RegisterBuiltin(vm, 35, (builtin_t)PF_floor); // #35 float(float f) floor
+	PR1VM_RegisterBuiltin(vm, 36, (builtin_t)PF_ceil); // #36 float(float f) ceil
+	PR1VM_RegisterBuiltin(vm, 38, (builtin_t)PF_sin); // #38 float(float f) sin
+	PR1VM_RegisterBuiltin(vm, 39, (builtin_t)PF_cos); // #39 float(float f) cos
+	PR1VM_RegisterBuiltin(vm, 40, (builtin_t)PF_sqrt); // #40 float(float f) sqrt
+	PR1VM_RegisterBuiltin(vm, 41, (builtin_t)CSQC_Randomvec); // #41 vector() randomvec
+	PR1VM_RegisterBuiltin(vm, 43, (builtin_t)PF_min); // #43 float(float a, float b, ...) min
+	PR1VM_RegisterBuiltin(vm, 44, (builtin_t)PF_max); // #44 float(float a, float b, ...) max
+	PR1VM_RegisterBuiltin(vm, 45, (builtin_t)PF_bound); // #45 float(float min, float value, float max) bound
+	PR1VM_RegisterBuiltin(vm, 46, (builtin_t)CSQC_Pow); // #46 float(float a, float b) pow
+	PR1VM_RegisterBuiltin(vm, 52, (builtin_t)CSQC_Strlen); // #52 float(string s) strlen
+	PR1VM_RegisterBuiltin(vm, 53, (builtin_t)CSQC_Strcat); // #53 string(string s1, ...) strcat
+	PR1VM_RegisterBuiltin(vm, 54, (builtin_t)CSQC_Substring); // #54 string(string s, float start, float length) substring
+	PR1VM_RegisterBuiltin(vm, 55, (builtin_t)CSQC_Stov); // #55 vector(string s) stov
+	PR1VM_RegisterBuiltin(vm, 56, (builtin_t)CSQC_Strzone); // #56 string(string s) strzone
+	PR1VM_RegisterBuiltin(vm, 57, (builtin_t)CSQC_Strunzone); // #57 void(string s) strunzone
+	PR1VM_RegisterBuiltin(vm, 58, (builtin_t)CSQC_Tokenize); // #58 float(string s) tokenize
+	PR1VM_RegisterBuiltin(vm, 59, (builtin_t)CSQC_Argv); // #59 string(float n) argv
+	PR1VM_RegisterBuiltin(vm, 60, (builtin_t)CSQC_Isserver); // #60 float() isserver
+	PR1VM_RegisterBuiltin(vm, 67, (builtin_t)CSQC_Gettimef); // #67 float(optional float timer) gettime
+	PR1VM_RegisterBuiltin(vm, 70, (builtin_t)CSQC_Mod); // #70 float(float a, float n) mod
+	PR1VM_RegisterBuiltin(vm, 78, (builtin_t)CSQC_Chr2str); // #78 string(float chr, ...) chr2str
+	PR1VM_RegisterBuiltin(vm, 221, (builtin_t)CSQC_Strstrofs); // #221 float(string s1, string sub, optional float startpos) strstrofs
+	PR1VM_RegisterBuiltin(vm, 222, (builtin_t)CSQC_Str2chr); // #222 float(string str, float index) str2chr
+	PR1VM_RegisterBuiltin(vm, 223, (builtin_t)CSQC_Chr2str); // #223 string(float chr, ...) chr2str
+	PR1VM_RegisterBuiltin(vm, 224, (builtin_t)CSQC_Strconv); // #224 string(float ccase, float redalpha, float redchars, string str, ...) strconv
+	PR1VM_RegisterBuiltin(vm, 225, (builtin_t)CSQC_Strpad); // #225 string(float pad, string str1, ...) strpad
+	PR1VM_RegisterBuiltin(vm, 226, (builtin_t)CSQC_Infoadd); // #226 string(string old, string key, string value) infoadd
+	PR1VM_RegisterBuiltin(vm, 227, (builtin_t)CSQC_Infoget); // #227 string(string info, string key) infoget
+	PR1VM_RegisterBuiltin(vm, 228, (builtin_t)CSQC_Strncmp); // #228 float(string s1, string s2, optional float len) strcmp
+	PR1VM_RegisterBuiltin(vm, 229, (builtin_t)CSQC_Strncasecmp); // #229 float(string s1, string s2) strcasecmp
+	PR1VM_RegisterBuiltin(vm, 230, (builtin_t)CSQC_Strncasecmp); // #230 float(string s1, string s2, float len) strncasecmp
+	PR1VM_RegisterBuiltin(vm, 295, (builtin_t)CSQC_Argescape); // #295 string(string s) argescape
+	PR1VM_RegisterBuiltin(vm, 339, (builtin_t)CSQC_Print); // #339 void(string s, ...) print
+	PR1VM_RegisterBuiltin(vm, 354, (builtin_t)CSQC_Serverkey); // #354 string(string key) serverkey
+	PR1VM_RegisterBuiltin(vm, 471, (builtin_t)CSQC_Asin); // #471 float(float s) asin
+	PR1VM_RegisterBuiltin(vm, 472, (builtin_t)CSQC_Acos); // #472 float(float c) acos
+	PR1VM_RegisterBuiltin(vm, 473, (builtin_t)CSQC_Atan); // #473 float(float t) atan
+	PR1VM_RegisterBuiltin(vm, 474, (builtin_t)CSQC_Atan2); // #474 float(float c, float s) atan2
+	PR1VM_RegisterBuiltin(vm, 475, (builtin_t)CSQC_Tan); // #475 float(float a) tan
+	PR1VM_RegisterBuiltin(vm, 476, (builtin_t)CSQC_Strlennocol); // #476 float(string s) strlennocol
+	PR1VM_RegisterBuiltin(vm, 477, (builtin_t)CSQC_Strdecolorize); // #477 string(string s) strdecolorize
+	PR1VM_RegisterBuiltin(vm, 478, (builtin_t)CSQC_Strftime); // #478 string(float uselocaltime, string format, ...) strftime
+	PR1VM_RegisterBuiltin(vm, 479, (builtin_t)CSQC_Tokenizebyseparator); // #479 float(string s, string separator1, ...) tokenizebyseparator
+	PR1VM_RegisterBuiltin(vm, 480, (builtin_t)CSQC_Strtolower); // #480 string(string s) strtolower
+	PR1VM_RegisterBuiltin(vm, 481, (builtin_t)CSQC_Strtoupper); // #481 string(string s) strtoupper
+	PR1VM_RegisterBuiltin(vm, 484, (builtin_t)CSQC_Strreplace); // #484 string(string search, string replace, string subject) strreplace
+	PR1VM_RegisterBuiltin(vm, 485, (builtin_t)CSQC_Strireplace); // #485 string(string search, string replace, string subject) strireplace
+	PR1VM_RegisterBuiltin(vm, 494, (builtin_t)CSQC_Crc16); // #494 float(float insensitive, string s, ...) crc16
+	PR1VM_RegisterBuiltin(vm, 514, (builtin_t)CSQC_Tokenize_Console); // #514 float(string str) tokenize_console
+	PR1VM_RegisterBuiltin(vm, 515, (builtin_t)CSQC_Argv_Start_Index); // #515 float(float idx) argv_start_index
+	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
+	PR1VM_RegisterBuiltin(vm, 532, (builtin_t)CSQC_Log); // #532 float(float v, optional float base) log
+	PR1VM_RegisterBuiltin(vm, 607, (builtin_t)CSQC_Isfunction); // #607 float(string name) isfunction
+	PR1VM_RegisterBuiltin(vm, 627, (builtin_t)CSQC_Sprintf); // #627 string(string fmt, ...) sprintf
+	PR1VM_RegisterBuiltin(vm, 639, (builtin_t)CSQC_Digest_Hex); // #639 string(string digest, string data, ...) digest_hex
+
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
+	PR1VM_MarkBuiltinStub(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_CHECKBUILTIN, (builtin_t)CSQC_Checkbuiltin); // #0 float(__variant funcref) checkbuiltin
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_LOGARITHM, (builtin_t)CSQC_Log); // #0 float(float v, optional float base) logarithm
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_STOI, (builtin_t)CSQC_Stoi); // #0 int(string s) stoi
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_ITOS, (builtin_t)CSQC_Itos); // #0 string(int i) itos
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_STOH, (builtin_t)CSQC_Stoh); // #0 int(string s) stoh
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_HTOS, (builtin_t)CSQC_Htos); // #0 string(int i) htos
+}

@@ -5271,7 +5271,7 @@ static int PR1VM_StmtWords(int op, int which)
 	}
 }
 
-static qbool PR1VM_ValidateClientV6(const byte *data, int filesize, const char *label)
+static qbool PR1VM_ValidateClientV6(const byte *data, int filesize, const char *label, qbool allow_no_fields)
 {
 	dprograms_t h;
 	const dstatement_t *st;
@@ -5305,7 +5305,7 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize, const char *
 
 	if (h.numstatements < 1 || h.numfunctions < 1 || h.numstrings < 1 ||
 		h.numglobals < RESERVED_OFS ||
-		h.entityfields <= 0 || h.entityfields > CSQC_MAX_ENTITYFIELDS) {
+		h.entityfields < (allow_no_fields ? 0 : 1) || h.entityfields > CSQC_MAX_ENTITYFIELDS) {
 		Con_Printf("%s rejected: bad counts (stmt=%d func=%d str=%d glob=%d ef=%d)\n",
 			label, h.numstatements, h.numfunctions, h.numstrings, h.numglobals, h.entityfields);
 		return false;
@@ -5419,6 +5419,10 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize, const char *
 		int type = (int)(unsigned short)LittleShort((short)dd[i].type) & ~DEF_SAVEGLOBAL;
 		int width = (type == ev_vector) ? 3 : 1;
 
+		// Without entity fields only the void null def at offset 0 fits.
+		if (h.entityfields == 0 && type == ev_void) {
+			width = 0;
+		}
 		if (ofs + width > h.entityfields) {
 			Con_Printf("%s rejected: fielddef %d out of range (ofs=%d w=%d ef=%d)\n",
 				label, i, ofs, width, h.entityfields);
@@ -5481,9 +5485,9 @@ false + Con_Printf (no SV_Error). Validates the structure before executing
 server-supplied bytes.
 =================
 */
-qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char *label, const csqcvm_namedbuiltins_t *named)
+qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char *label, qbool allow_no_fields, const csqcvm_namedbuiltins_t *named)
 {
-	if (!PR1VM_ValidateClientV6(data, filesize, label)) {
+	if (!PR1VM_ValidateClientV6(data, filesize, label, allow_no_fields)) {
 		return false;
 	}
 
@@ -5530,7 +5534,7 @@ static void PR1VM_CSQCSmoke_f(void)
 	// cleanup (incl. Q_free of the builtin table), then reload
 	PR1VM_UnLoad(vm);
 	vm->get_string = CSQC_Client_GetString; // bounded untrusted csprogs strings
-	if (!PR1VM_LoadClientV6(vm, data, filesize, CSQC_PROGS_LABEL, &csqcvm_csprogs_named)) {
+	if (!PR1VM_LoadClientV6(vm, data, filesize, CSQC_PROGS_LABEL, false, &csqcvm_csprogs_named)) {
 		Con_Printf("csqc_smoke: v6 load failed\n");
 		return;
 	}
@@ -5619,7 +5623,7 @@ static void CSQC_Client_ProgsCheck_f(void)
 	do { if (cond) pass++; else { fail++; Con_Printf ("[CSQC-TEST] FAIL %s\n", name); } } while (0)
 
 	// 1) the real file must pass validation
-	PC_CHECK("clean-accepted", PR1VM_ValidateClientV6(data, filesize, CSQC_PROGS_LABEL));
+	PC_CHECK("clean-accepted", PR1VM_ValidateClientV6(data, filesize, CSQC_PROGS_LABEL, false));
 
 	// 2) corrupted copies must be rejected (scratch copy, LE-safe writes)
 	buf = (byte *)Q_malloc(filesize);
@@ -5631,25 +5635,25 @@ static void CSQC_Client_ProgsCheck_f(void)
 
 	memcpy(buf, data, filesize);
 	h->ofs_functions = LittleLong(filesize + 4096);
-	PC_CHECK("ofs-functions-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+	PC_CHECK("ofs-functions-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 	memcpy(buf, data, filesize);
 	h->numstatements = LittleLong(0x7fffffff);
-	PC_CHECK("numstatements-huge", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+	PC_CHECK("numstatements-huge", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 	memcpy(buf, data, filesize);
 	h->numglobals = LittleLong(0x7fffffff);
-	PC_CHECK("numglobals-huge", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+	PC_CHECK("numglobals-huge", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 	memcpy(buf, data, filesize);
 	h->version = LittleLong(7);
-	PC_CHECK("bad-version", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+	PC_CHECK("bad-version", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 	memcpy(buf, data, filesize);
-	PC_CHECK("tiny-size", !PR1VM_ValidateClientV6(buf, 8, CSQC_PROGS_LABEL));
+	PC_CHECK("tiny-size", !PR1VM_ValidateClientV6(buf, 8, CSQC_PROGS_LABEL, false));
 
 	memset(buf, 0, filesize);
-	PC_CHECK("zeroed", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+	PC_CHECK("zeroed", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 	// 2b) OP_STOREP_V vector source width: a == numglobals-1 must be rejected
 	// (interpreter reads globals[a+1..a+2]), a == numglobals-3 must be accepted.
@@ -5664,14 +5668,14 @@ static void CSQC_Client_ProgsCheck_f(void)
 		st->a = (short)LittleShort((short)(numglobals - 1));
 		st->b = (short)LittleShort(0);
 		st->c = (short)LittleShort(0);
-		PC_CHECK("storep_v-a-vector-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+		PC_CHECK("storep_v-a-vector-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 		memcpy(buf, data, filesize);
 		st->op = (unsigned short)LittleShort((short)OP_STOREP_V);
 		st->a = (short)LittleShort((short)(numglobals - 3));
 		st->b = (short)LittleShort(0);
 		st->c = (short)LittleShort(0);
-		PC_CHECK("storep_v-a-vector-edge", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+		PC_CHECK("storep_v-a-vector-edge", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 	}
 
 	// 2c) OP_STORE_V vector width: both a (source) and b (dest) are 3 words;
@@ -5687,14 +5691,14 @@ static void CSQC_Client_ProgsCheck_f(void)
 		st->a = (short)LittleShort((short)(numglobals - 1));
 		st->b = (short)LittleShort(0);
 		st->c = (short)LittleShort(0);
-		PC_CHECK("store_v-a-vector-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+		PC_CHECK("store_v-a-vector-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 		memcpy(buf, data, filesize);
 		st->op = (unsigned short)LittleShort((short)OP_STORE_V);
 		st->a = (short)LittleShort((short)(numglobals - 3));
 		st->b = (short)LittleShort((short)(numglobals - 3));
 		st->c = (short)LittleShort(0);
-		PC_CHECK("store_v-a-vector-edge", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+		PC_CHECK("store_v-a-vector-edge", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 	}
 
 	// 2d) defs: an offset at/past the lump end must be rejected (width-aware).
@@ -5714,7 +5718,7 @@ static void CSQC_Client_ProgsCheck_f(void)
 			dd = (ddef_t *)(buf + ofs_gd);
 			dd->type = (unsigned short)LittleShort((short)ev_float);
 			dd->ofs = (unsigned short)LittleShort((short)numglobals);
-			PC_CHECK("globaldef-ofs-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+			PC_CHECK("globaldef-ofs-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 		}
 		else {
 			Con_Printf("csqc_progscheck: skip globaldef-ofs-oob (numglobaldefs=0)\n");
@@ -5725,7 +5729,7 @@ static void CSQC_Client_ProgsCheck_f(void)
 			dd = (ddef_t *)(buf + ofs_fd);
 			dd->type = (unsigned short)LittleShort((short)ev_float);
 			dd->ofs = (unsigned short)LittleShort((short)entityfields);
-			PC_CHECK("fielddef-ofs-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+			PC_CHECK("fielddef-ofs-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 		}
 		else {
 			Con_Printf("csqc_progscheck: skip fielddef-ofs-oob (numfielddefs=0)\n");
@@ -5743,7 +5747,7 @@ static void CSQC_Client_ProgsCheck_f(void)
 			fnp = (dfunction_t *)(buf + ofs_fn);
 			fnp->numparms = LittleLong(1);
 			fnp->parm_size[0] = 4;
-			PC_CHECK("parm_size-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+			PC_CHECK("parm_size-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 		}
 		else {
 			Con_Printf("csqc_progscheck: skip parm_size-oob (numfunctions=0)\n");
@@ -5761,17 +5765,17 @@ static void CSQC_Client_ProgsCheck_f(void)
 			memcpy(buf, data, filesize);
 			fnp = (dfunction_t *)(buf + ofs_fn);
 			fnp[1].first_statement = LittleLong(INT_MIN);
-			PC_CHECK("firststmt-intmin", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+			PC_CHECK("firststmt-intmin", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 			memcpy(buf, data, filesize);
 			fnp = (dfunction_t *)(buf + ofs_fn);
 			fnp[1].first_statement = LittleLong(0);
-			PC_CHECK("firststmt-zero-nonfirst-ok", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+			PC_CHECK("firststmt-zero-nonfirst-ok", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 			memcpy(buf, data, filesize);
 			fnp = (dfunction_t *)(buf + ofs_fn);
 			fnp[1].first_statement = LittleLong(-1);
-			PC_CHECK("firststmt-builtin-ok", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+			PC_CHECK("firststmt-builtin-ok", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 		}
 		else {
 			Con_Printf("csqc_progscheck: skip first_statement cases (numfunctions<2)\n");
@@ -5785,12 +5789,12 @@ static void CSQC_Client_ProgsCheck_f(void)
 		memcpy(buf, data, filesize);
 		h = (dprograms_t *)buf;
 		h->numstatements = LittleLong(0x40000000);
-		PC_CHECK("lump-division-wrap", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+		PC_CHECK("lump-division-wrap", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 
 		memcpy(buf, data, filesize);
 		h = (dprograms_t *)buf;
 		h->entityfields = LittleLong(0x40000000);
-		PC_CHECK("entityfields-cap", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
+		PC_CHECK("entityfields-cap", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL, false));
 	}
 
 	Q_free(buf);
@@ -5985,7 +5989,7 @@ static qbool CSQC_Client_Load(const char *path)
 	vm->stateop = CSQC_Client_StateOp;
 	vm->host_postcall = CSQC_Client_StringGC;
 
-	if (!PR1VM_LoadClientV6(vm, data, filesize, CSQC_PROGS_LABEL, &csqcvm_csprogs_named)) {
+	if (!PR1VM_LoadClientV6(vm, data, filesize, CSQC_PROGS_LABEL, false, &csqcvm_csprogs_named)) {
 		Con_Printf("CSQC: %s load failed (v6)\n", path);
 		Q_free(data);
 		s_csqc.module_data = NULL;

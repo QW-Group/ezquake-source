@@ -70,7 +70,12 @@ enum {
 	CSQCVM_BUILTIN_CHECKBUILTIN,
 	CSQC_BUILTIN_ARGC,
 	CSQC_BUILTIN_GETPLAYERKEYFLOAT,
-	CSQC_BUILTIN_SERVERKEYFLOAT
+	CSQC_BUILTIN_SERVERKEYFLOAT,
+	CSQCVM_BUILTIN_LOGARITHM,
+	CSQCVM_BUILTIN_STOI,
+	CSQCVM_BUILTIN_ITOS,
+	CSQCVM_BUILTIN_STOH,
+	CSQCVM_BUILTIN_HTOS
 };
 
 extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names
@@ -81,9 +86,13 @@ void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm, const csqcvm_namedbuiltins_t *name
 // the menu numbers, and the name matches in any case.
 qbool CSQCVM_HasExtension(pr1vm_t *vm, const char *name, qbool menu);
 
+// The builtins menu.dat shares with csprogs.dat, under menu numbers.
+void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm);
+
 // Validates and loads a v6 progs and resolves its `#0` names; label starts the
 // rejections ("CSQC: csprogs.dat"). The host pads vm->globals by two zero words.
-qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char *label, const csqcvm_namedbuiltins_t *named);
+// allow_no_fields accepts a module without entity fields (edict_size 0).
+qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char *label, qbool allow_no_fields, const csqcvm_namedbuiltins_t *named);
 
 // A name a module may give a cvar or a command: shorter than CSQCVM_MAX_NAME, and none
 // of the characters that end or change a word on a command line or in a config.
