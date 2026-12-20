@@ -17695,7 +17695,7 @@
     },
     "sb_findroutes": {
       "default": "0",
-      "desc": "Find the lowest-latency path to each server through available proxies. Use Ctrl+Space in Servers to refresh the list and calculate routes.",
+      "desc": "Find the lowest-latency path to each server through available proxies. In Servers or Players, Space calculates routes if none are available. Ctrl+Space refreshes the list and rebuilds routes.",
       "group-id": "42",
       "type": "boolean"
     },

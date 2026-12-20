@@ -1532,7 +1532,7 @@
   },
   "sb_refresh": {
     "description": "Updates the selected sources and polls their servers. Use info to refresh status for the current or cached list, or supply a file to poll the addresses in that file.",
-    "remarks": "With info, a full refresh may be needed if no list is available.",
+    "remarks": "With info, a full refresh may be needed if no list is available. If sb_findroutes is enabled and routes are missing, info also pings the current servers to calculate routes.",
     "syntax": "[info|file]"
   },
   "sb_sourceadd": {

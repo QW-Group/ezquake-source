@@ -237,6 +237,7 @@ static void SB_StartFinalPoll(void);
 static sb_list_result_t SB_StartStatusPoll(void);
 static qbool SB_QueueSourceLoad(sb_source_t *source);
 static void SB_TakeRoutes(void);
+static void SB_TakeStartupRoutes(void);
 static qbool SB_StartSourcesCommand(qbool refresh);
 static qbool SB_ApplySourceUpdates(qbool updated, qbool poll);
 
@@ -2612,9 +2613,16 @@ static sb_list_result_t SB_StartStatusPoll(void)
 	addresses = Q_malloc(sb_view.count * sizeof(*addresses));
 	for (i = 0; i < sb_view.count; ++i)
 		addresses[i] = sb_view.rows[i].address;
-	sb_poll_id = SB_UDPStart(addresses, sb_view.count, SB_UDP_POLL_STATUS, SB_PollCommandActive(), "", &settings);
-	if (SB_PollCommandActive())
-		sb_refresh_command.poll_id = sb_poll_id;
+
+	// A first route build needs direct pings, but must keep the current list.
+	SB_TakeStartupRoutes();
+	if (sb_findroutes.integer && !sb_routes.result && !sb_route_id) {
+		SB_StartPoll(&(sb_addresses_t){ .addresses = addresses, .count = sb_view.count });
+	} else {
+		sb_poll_id = SB_UDPStart(addresses, sb_view.count, SB_UDP_POLL_STATUS, SB_PollCommandActive(), "", &settings);
+		if (SB_PollCommandActive())
+			sb_refresh_command.poll_id = sb_poll_id;
+	}
 	Q_free(addresses);
 	if (!sb_poll_id) {
 		sb_view.status = SB_POLL_ERROR;
