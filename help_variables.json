@@ -17669,454 +17669,247 @@
     },
     "sb_autohide": {
       "default": "1",
-      "desc": "This toggles in which cases the server browser should automatically hide itself when connecting to a server.",
+      "desc": "Choose whether the server browser closes when starting a connection as a player or spectator.",
       "group-id": "42",
       "type": "enum",
       "values": [
         {
-          "description": "Never hide server browser.",
+          "description": "Keep the browser open.",
           "name": "0"
         },
         {
-          "description": "This will cause the server browser to always hide after connecting.",
+          "description": "Close the browser for game servers and keep it open for Qizmo.",
           "name": "1"
         },
         {
-          "description": "This will cause the server browser to hide after connecting only if the connected server is not a qizmo proxy.\nUseful if you often connect to Qizmos only for rerouting features (with \"useproxy 1\")",
+          "description": "Close the browser for all connections from the browser.",
           "name": "2"
         }
       ]
     },
     "sb_autoupdate": {
       "default": "1",
-      "desc": "Enabled auto-updates (pings & refreshes status) servers from actually marked server sources in Server Browser.",
+      "desc": "Refresh the selected sources and poll their servers when the browser first opens. With 0, the browser can show cached lists without network requests and waits for a manual refresh to query sources and servers.",
       "group-id": "42",
-      "remarks": "Usefull with sb_starttab 1 and '+cfg_load myconfig +menu_slist' in command-line.",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not refresh server list automatically.",
-          "name": "false"
-        },
-        {
-          "description": "auto-refresh server list when first entering Server Browser menu.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_findroutes": {
       "default": "0",
-      "desc": "Enables automatic lookup of lowest ping path via proxies for connection to each server in the server browser.",
+      "desc": "Find the lowest-latency path to each server through available proxies. Use Ctrl+Space in Servers to refresh the list and calculate routes.",
       "group-id": "42",
-      "remarks": "Use with connectbr command.",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "Lookup disabled.",
-          "name": "false"
-        },
-        {
-          "description": "Lookup will start after the \"getting infos\" phase.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_hidedead": {
       "default": "1",
-      "desc": "This toggles whether ezQuake should hide dead servers.",
+      "desc": "Hide servers with neither a successful direct ping nor a valid status reply for the current list.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "don't hide dead servers.",
-          "name": "false"
-        },
-        {
-          "description": "hide dead servers.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_hideempty": {
       "default": "1",
-      "desc": "This toggles whether ezQuake should hide empty servers.",
+      "desc": "Hide game servers with no reported players or spectators.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "don't hide empty servers.",
-          "name": "false"
-        },
-        {
-          "description": "hide empty servers.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_hidefull": {
       "default": "0",
-      "desc": "This toggles whether ezQuake should hide full servers.",
+      "desc": "Hide servers when their player count reaches the reported player limit.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "don't hide full servers.",
-          "name": "false"
-        },
-        {
-          "description": "hide full servers.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_hidehighping": {
       "default": "0",
-      "desc": "Remove servers with high ping from the server list and also exclude them from querying servers for details.",
+      "desc": "Hide servers whose direct ping is above Ping Limit.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "",
-          "name": "false"
-        },
-        {
-          "description": "",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_hidenotempty": {
       "default": "0",
-      "desc": "This toggles whether ezQuake should hide empty servers.",
+      "desc": "Hide game servers that report players or spectators.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "don't hide empty servers.",
-          "name": "false"
-        },
-        {
-          "description": "hide empty servers.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_ignore_proxy": {
       "default": "",
-      "desc": "Excludes specific proxies from the automatic best-route ping lookup. Example: `sb_ignore_proxy \"1.2.3.4:27500 5.6.7.8:27500\"`. Leave empty to allow all discovered proxies; only relevant when sb_findroutes is enabled.",
+      "desc": "Space-separated numeric addresses with ports of proxies to exclude from automatic routes. Use [address]:port for IPv6. Refresh the browser to calculate new routes after changing this setting.",
       "group-id": "42",
       "type": "string"
     },
     "sb_info_filter": {
       "default": "",
-      "desc": "Allows custom filters to be written based on the serverinfo strings\nFormat is [+|-]infokey=value with +/- being include/exclude.\nCan also specify +*/-* to include/exclude all, and +key/-key to include/exclude servers with any value for that key\nValues are regular expressions, if the server doesn't have that key specified then the rule is skipped",
+      "desc": "Filter visible servers using their reported info keys. Space separates +key=pattern and -key=pattern rules. The first match decides whether to show the server. Patterns are case-insensitive regular expressions. Omit a pattern or use * to match a nonempty value. Use +* or -* as a catch-all. With no matching rule, the last rule determines the opposite fallback.",
       "group-id": "42",
-      "remarks": "Default (if no rules match) is opposite of the last valid rule specified.\nRules should be separated by spaces\nExamples\n\n+ktxver               // pass any ktx server, hide others\n+*gamedir=fortress    // pass Team Fortress servers, hide others\n-*version=QTV*        // remove QTV servers\n-map=dm4              // fourier woz ere\n",
       "type": "string"
     },
     "sb_inforetries": {
       "default": "3",
-      "desc": "This determines how often ezQuake should try to retrieve information from a server until it is considered to be not responding.",
+      "desc": "Maximum full status requests per server in a list refresh, including the first. One short compatibility request can follow. Set to 0 to skip list status queries and route rebuilding. Individual card and row queries remain available. Effective console range: 0 to 10. Options range: 0 to 4.",
       "group-id": "42",
-      "type": "float"
+      "type": "integer"
     },
     "sb_infospersec": {
-      "default": "100",
-      "desc": "This determines how many serverinfos per second ezQuake should retrieve when scanning servers.\nWhen setting this value too high you will flood your line, causing you to not receive information from servers or lagging your connection to the server you are currently connected to.",
+      "default": "300",
+      "desc": "Maximum status packets per second in a list refresh, including retries and short compatibility requests, shared by IPv4 and IPv6. Effective console range: 1 to 1000. Options range: 10 to 1000.",
       "group-id": "42",
-      "type": "float"
+      "type": "integer"
     },
     "sb_infotimeout": {
       "default": "1000",
-      "desc": "This determines how long ezQuake will wait for a reply when trying to retrieve information from a server until the attempt times out.",
+      "desc": "Milliseconds to wait for each status attempt during a list refresh. A server card always starts with status 23, even for a known qwfwd. If no reply arrives within one interval, it can retry with status 1 for the remaining half interval. Refreshing a single row follows the same timing, except that a known qwfwd gets status 1 immediately for the full 1.5 intervals. The effective console range is 1 to 60000 ms. The Options menu offers 50 to 1000 ms.",
       "group-id": "42",
-      "type": "float"
-    },
-    "sb_listcache": {
-      "default": "0",
-      "desc": "Cache the list of alive servers and load it on next startup of the client.",
-      "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "",
-          "name": "false"
-        },
-        {
-          "description": "",
-          "name": "true"
-        }
-      ]
+      "type": "integer"
     },
     "sb_liveupdate": {
       "default": "2",
-      "desc": "This will determine how often ezQuake should refresh the serverinfo window, the specified value sets the delay in seconds.\nSetting it to \"0\" will disable automatic refreshing.",
+      "desc": "Seconds between status requests for an open card. Set to 0 to disable repeated requests. The card still queries when opened. sb_infotimeout controls how long each request can wait for replies.",
       "group-id": "42",
-      "type": "float"
+      "type": "integer"
     },
     "sb_mastercache": {
       "default": "1",
-      "desc": "This toggles whether ezQuake should cache the results of queries to master server (in directory qw/sb/cache).\nIf you restart ezQuake and don't update sources or if a master server is down, ezQuake will use the cache.",
+      "desc": "Save successful lists from master servers to disk. Set to 0 to stop saving new master lists. The browser can still read saved lists, and HTTP sources are cached independently.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "don't use cache for master servers.",
-          "name": "false"
-        },
-        {
-          "description": "use the cache for master servers when they are down or haven't been refreshed.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_masterretries": {
       "default": "3",
-      "desc": "This determines how often ezQuake should try to retrieve information from a master server until it is considered to be not responding.",
+      "desc": "Maximum requests per UDP master query format, including the first. Retries are spread across the timeout and stop for a format after its first valid nonempty reply. Set to 0 in the console to use an already loaded or cached list and skip master DNS and UDP. Positive fractional values round up. Effective console range: 0 to 10. Options range: 1 to 5.",
       "group-id": "42",
-      "type": "float"
+      "type": "integer"
     },
     "sb_mastertimeout": {
       "default": "1000",
-      "desc": "This determines how long ezQuake will wait for a reply when trying to retrieve information from a master server until the attempt times out.",
+      "desc": "Total reply window in milliseconds for a UDP master list, starting after address resolution. Effective console range: 1 to 60000. Options range: 50 to 1000.",
       "group-id": "42",
-      "type": "float"
-    },
-    "sb_nosockraw": {
-      "default": "0",
-      "desc": "Legacy IPv4 ping setting. The server browser uses QuakeWorld UDP ping for both IPv4 and IPv6.",
-      "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "",
-          "name": "false"
-        },
-        {
-          "description": "",
-          "name": "true"
-        }
-      ]
+      "type": "integer"
     },
     "sb_pinglimit": {
       "default": "80",
-      "desc": "Limit ping for servers to be visible when sb_hidehighping is enabled.",
+      "desc": "Direct round-trip time in milliseconds above which Hide High Ping hides a server.",
       "group-id": "42",
       "type": "integer"
     },
     "sb_pings": {
       "default": "3",
-      "desc": "This determines how many pings ezQuake will send to a server when trying to determine your ping to it.\nA higher value will cause scanning servers to take longer, but the result may be more exact.\nA lower value obviously makes scanning faster, but pings may be inaccurate.",
+      "desc": "UDP pings per server during a full refresh or when adding one server. The first reply provides an immediate direct ping. The final ping is the lowest RTT among replies received on time. An existing best route stays visible until routes are recalculated. Effective console range: 1 to 6. Options range: 1 to 5.",
       "group-id": "42",
-      "type": "float"
+      "type": "integer"
     },
     "sb_pingspersec": {
-      "default": "150",
-      "desc": "This determines how many pings per second ezQuake should sent out when scanning servers.\nIf you set this value too high the result will be that the pings will not be accurate because you overloaded your line.\nIf you set it too low scanning servers will take very long especially when you have a large server list.",
+      "default": "300",
+      "desc": "Maximum UDP ping packets per second during a server refresh, including repeated measurements, shared by IPv4 and IPv6. Effective console range: 1 to 1000. Options range: 10 to 300.",
       "group-id": "42",
-      "type": "float"
+      "type": "integer"
     },
     "sb_pingtimeout": {
       "default": "1000",
-      "desc": "This determines how long ezQuake will wait for a reply when trying to ping a server until the attempt times out.",
+      "desc": "Milliseconds to wait for each UDP ping attempt during a server refresh or when adding one server. Effective console range: 1 to 60000. Options range: 50 to 1000.",
       "group-id": "42",
-      "type": "float"
+      "type": "integer"
     },
     "sb_proxinfopersec": {
-      "default": "10",
-      "desc": "Maximum TCP proxy queries per second and, separately, maximum legacy UDP requests per second when finding the fastest route.",
+      "default": "100",
+      "desc": "Separate per-second limits for starting TCP pingstatus connections and sending legacy UDP pingstatus requests, including UDP retries. Values below 1 use a rate of 1. Changes apply to the next bulk poll or sb_proxygetpings command.",
       "group-id": "42",
       "type": "float"
-    },
-    "sb_proxretries": {
-      "default": "3",
-      "desc": "Maximum number of legacy UDP pingstatus requests per proxy after TCP fails.",
-      "group-id": "42",
-      "type": "integer"
-    },
-    "sb_proxtimeout": {
-      "default": "1000",
-      "desc": "Time in milliseconds to wait for each legacy UDP pingstatus reply. TCP allows 1500 ms to connect and 3500 ms from the start to receive the complete response header. After the header, incoming data resets a 2000 ms idle timeout, up to 6000 ms total.",
-      "group-id": "42",
-      "type": "integer"
     },
     "sb_showaddress": {
       "default": "0",
-      "desc": "This toggles whether ezQuake should display the server IP column in the server list.",
+      "desc": "Show the server address in the Servers table.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not show the server IP column.",
-          "name": "false"
-        },
-        {
-          "description": "show the server IP column.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_showfraglimit": {
       "default": "0",
-      "desc": "This toggles whether ezQuake should display the fraglimit column in the server list.",
+      "desc": "Show the frag limit reported by each server.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not show the fraglimit column.",
-          "name": "false"
-        },
-        {
-          "description": "show the fraglimit column.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_showgamedir": {
       "default": "0",
-      "desc": "This toggles whether ezQuake should display the gamedir column in the server list, for example to see which mod is being played.",
+      "desc": "Show the game directory reported by each server.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not show the gamedir column.",
-          "name": "false"
-        },
-        {
-          "description": "show the gamedir column.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
+    },
+    "sb_showhelp": {
+      "default": "1",
+      "desc": "Show keyboard hints and setting descriptions in the server browser.",
+      "group-id": "42",
+      "type": "boolean"
     },
     "sb_showmap": {
       "default": "1",
-      "desc": "This toggles whether ezQuake should display the map column in the server list.",
+      "desc": "Show the current map in the Servers table.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not show the map column.",
-          "name": "false"
-        },
-        {
-          "description": "show the map column.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_showping": {
       "default": "1",
-      "desc": "This toggles whether ezQuake should display the ping column in the server list.",
+      "desc": "Show the ping column in Servers. Use the best published route when available and route finding is enabled. Otherwise show the direct ping.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not show the ping column.",
-          "name": "false"
-        },
-        {
-          "description": "show the ping column.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_showplayers": {
       "default": "1",
-      "desc": "This toggles whether ezQuake should display the players column in the server list that shows how many players are on the server as well as how many players are allowed.",
+      "desc": "Show the player count and limit in the Servers table.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not show the players column.",
-          "name": "false"
-        },
-        {
-          "description": "show the players column.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_showproxies": {
       "default": "0",
-      "desc": "Toggle display of proxy servers (QWFwd and Qizmo) in the Server Browser.",
+      "desc": "Hide proxies, show them with game servers, or show only proxies.",
       "group-id": "42",
       "type": "enum",
       "values": [
         {
-          "description": "Hide proxies in the server browser.",
+          "description": "Hide proxies.",
           "name": "0"
         },
         {
-          "description": "Show proxies in the server browser.",
+          "description": "Show proxies and game servers.",
           "name": "1"
         },
         {
-          "description": "Only show proxies in the server browser.",
+          "description": "Show only proxies.",
           "name": "2"
         }
       ]
     },
     "sb_showtimelimit": {
       "default": "0",
-      "desc": "This toggles whether ezQuake should display the timelimit column in the server list.",
+      "desc": "Show the time limit reported by each server.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not show the timelimit column.",
-          "name": "false"
-        },
-        {
-          "description": "show the timelimit column.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "sb_sortplayers": {
       "default": "92",
-      "desc": "This determines sort order in the players list. This uses the numbers from the description of the columns.\nCheck \"Columns available in servers/players list\" above for an explanation of each number.\nA \"-\" in front of the value reverses the sort order for that value from ascending to descending.\n\naddress (ip:port).",
+      "desc": "Sort keys for the Players list. Use 9 for player name and 1 through 8 for the server fields supported by sb_sortservers. Put - before a key to sort that field in descending order.",
       "group-id": "42",
-      "type": "float"
+      "type": "string"
     },
     "sb_sortservers": {
       "default": "32",
-      "desc": "This determines sort order in the servers list. This uses the numbers from the description of the columns.\nCheck \"Columns available in servers/players list\"  above for an explanation of each number.\nA \"-\" in front of the value reverses the sort order for that value from ascending to descending.\n\nserver address (ip:port).",
+      "desc": "Sort keys for the Servers list in order of precedence. Use 1 for name, 2 for address, 3 for displayed ping, 4 for game directory, 5 for map, 6 for players, 7 for fraglimit, and 8 for timelimit. Put - before a key for descending order. An empty string uses occupancy and ping.",
       "group-id": "42",
-      "type": "float"
+      "type": "string"
     },
     "sb_sortsources": {
       "default": "3",
-      "desc": "Ordering instructions for server browser sources list are stored in this variable.\nYou can order source server in Server browser by pressing Ctrl+1, Ctrl+2 and Ctrl+3.\nSequence of your desired combination will be stored in this variable, newest keys first.",
+      "desc": "Sort keys for Sources. Use 1 for source type, 2 for name, or 3 for catalog order. Put - before a key for descending order. Unbound stays at the top.",
       "group-id": "42",
-      "type": "string",
-      "values": [
-        {
-          "description": "E.g.: 3-21 means you've pressed Ctrl+1, Ctrl+2, Ctrl+2 and Ctrl+3 so your sources are now ordered by server count, last update time and source name.",
-          "name": "*"
-        }
-      ]
+      "type": "string"
     },
     "sb_sourcevalidity": {
       "default": "30",
-      "desc": "This sets the time of master servers validity in minutes.\nMaster servers that were updated within the specified time will not be refreshed when updating sources with [SPACE].",
+      "desc": "Minutes for which a loaded master list stays fresh when refreshing Sources with Space. Set to 0 to disable the freshness check. Ctrl+Space and sb_sourcesupdate bypass this check.",
       "group-id": "42",
-      "type": "float"
+      "type": "integer"
     },
     "sb_status": {
       "default": "1",
-      "desc": "This toggles whether the server status should be displayed in the two bottom lines of the server browser.",
+      "desc": "Show the selected player's server details below the Players list.",
       "group-id": "42",
-      "type": "boolean",
-      "values": [
-        {
-          "description": "do not display the status.",
-          "name": "false"
-        },
-        {
-          "description": "display the status.",
-          "name": "true"
-        }
-      ]
+      "type": "boolean"
     },
     "scr_allowsnap": {
       "default": "1",
