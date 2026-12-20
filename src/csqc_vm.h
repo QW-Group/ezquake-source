@@ -1,0 +1,71 @@
+/*
+csqc_vm.h -- client QuakeC VM plumbing shared by every client module
+
+Temp-string pool and its collector, the v6 progs loader with its `#0` name
+table, and the builtin argument helpers of csqc_builtins.c. For client
+translation units only.
+*/
+
+#ifndef CSQC_VM_H
+#define CSQC_VM_H
+
+#include "pr1vm.h"
+
+// String tables and temp-string table of one client VM instance, outside the
+// shared pr1vm_t so the core carries no client data. vm->host_udata points here.
+typedef struct csqc_strpool_s {
+	char *strtbl[MAX_PRSTR];
+	char *newstrtbl[MAX_PRSTR];
+	int numstr;
+	// Temp-string table: tmp[0..tmphigh) slots, NULL = free (index on tmpfree).
+	char **tmp;
+	byte *tmpmark;  // GC mark per slot (sized maxtmp)
+	int *tmpfree;  // free-slot stack below tmphigh
+	int numtmpfree;
+	int tmphigh;  // slots ever handed out (high-water mark)
+	int maxtmp;   // allocated capacity of tmp/tmpmark/tmpfree
+	int numtmp;   // live temp strings
+	int gc_threshold; // collect when numtmp exceeds this
+} csqc_strpool_t;
+
+// After the loader (PR1VM_UnLoad clears the binding); PR1VM_ClientSetString and
+// CSQC_Client_GetString then reach the pool through vm->host_udata.
+void CSQC_Client_BindStringPool(pr1vm_t *vm, csqc_strpool_t *pool);
+void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool); // module load / unload
+
+// For a host_postcall hook: past the pool's threshold, marks the globals, then the
+// host's roots in markroots (may be NULL) with CSQC_Client_MarkWords, and sweeps.
+void CSQC_Client_CollectTemp(pr1vm_t *vm, void (*markroots)(pr1vm_t *vm, csqc_strpool_t *pool));
+void CSQC_Client_MarkWords(csqc_strpool_t *pool, const int *w, size_t n);
+
+// `#0` name table of a client VM: listed names get their slot, any other name
+// the unknown slot, whose builtin should abort the call.
+typedef struct csqcvm_builtinname_s {
+	const char *name;
+	int num;
+} csqcvm_builtinname_t;
+
+typedef struct csqcvm_namedbuiltins_s {
+	const csqcvm_builtinname_t *names; // ends with a NULL name
+	int unknown;
+	const char *kind; // developer message "Unknown <kind> builtin: <name>"
+} csqcvm_namedbuiltins_t;
+
+extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names
+
+void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm, const csqcvm_namedbuiltins_t *named); // run by the loader
+
+// Validates and loads a v6 progs and resolves its `#0` names; label starts the
+// rejections ("CSQC: csprogs.dat"). The host pads vm->globals by two zero words.
+qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char *label, const csqcvm_namedbuiltins_t *named);
+
+// Builtin argument and return helpers on the executing VM (PR1VM_Active); idx
+// counts arguments, ofs is a globals offset (OFS_PARM0, ...).
+pr1vm_t *CSQCVM_Active(void);
+char *CSQCVM_Str(int ofs);
+void CSQCVM_SetRetStr(char *s);
+char *CSQCVM_VarString(int first); // arguments first.. concatenated (static buffer)
+int CSQCVM_ArgInt(int idx);
+char *CSQCVM_ArgStr(int idx);
+
+#endif /* CSQC_VM_H */

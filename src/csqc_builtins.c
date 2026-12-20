@@ -31,12 +31,13 @@
 #include "screen.h"
 #include "pr1vm.h"
 #include "csqc_client.h"
+#include "csqc_vm.h"
 #include "utils.h"
 #include "sbar.h"
 #include "net.h"
 #include "wad.h"
 
-static pr1vm_t *CSQCVM_Active(void)
+pr1vm_t *CSQCVM_Active(void)
 {
 	return PR1VM_Active();
 }
@@ -77,7 +78,7 @@ static long long CSQCVM_FloatToInt64(float value)
 	return (long long)boundf(-9223372036854775808.0f, value, 9223371487098961920.0f);
 }
 
-static char *CSQCVM_Str(int ofs)
+char *CSQCVM_Str(int ofs)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (!vm) {
@@ -86,7 +87,7 @@ static char *CSQCVM_Str(int ofs)
 	return CSQC_Client_GetString(vm, *(int *)&vm->globals[ofs]);
 }
 
-static void CSQCVM_SetRetStr(char *s)
+void CSQCVM_SetRetStr(char *s)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
@@ -96,7 +97,7 @@ static void CSQCVM_SetRetStr(char *s)
 
 // Concatenates string args from index `first` (PR1 convention: 3 float slots per
 // argument) into a static buffer.
-static char *CSQCVM_VarString(int first)
+char *CSQCVM_VarString(int first)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	static char out[2048];
@@ -2192,13 +2193,13 @@ static void CSQC_Edict_Num(void)
  String buffers #460-469 (DP). Storage lives in csqc_client.c and deep-copies
  strings; these are thin wrappers.
 */
-static int CSQCVM_ArgInt(int idx)
+int CSQCVM_ArgInt(int idx)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	return (vm && vm->argc > idx) ? Q_ftoi(vm->globals[OFS_PARM0 + idx * 3]) : 0;
 }
 
-static char *CSQCVM_ArgStr(int idx)
+char *CSQCVM_ArgStr(int idx)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (!vm || vm->argc <= idx) {
@@ -4409,17 +4410,14 @@ static void CSQC_Named_Unknown(void)
 }
 
 /*
- Resolve `#0` (name-mapped) builtins of a freshly loaded client csprogs: a function
+ Resolve `#0` (name-mapped) builtins of a freshly loaded client progs: a function
  with first_statement == 0 (i > 0) has no body - its slot is assigned by name.
- Known names map to their engine slot; unknown names map to CSQC_Named_Unknown.
+ Known names map to their engine slot; unknown names map to the table's unknown
+ slot (CSQC_Named_Unknown for csprogs).
  After this call no i > 0 function keeps first_statement == 0: the interpreter
  would enter it as a body. Called by the v6 loader after PR1VM_LoadData.
 */
-static const struct
-{
-	const char *name;
-	int num;
-} csqc_named_builtins[] = {
+static const csqcvm_builtinname_t csqc_named_builtins[] = {
 	{ "checkbuiltin", CSQC_BUILTIN_CHECKBUILTIN },
 	{ "argc", CSQC_BUILTIN_ARGC },
 	{ "getplayerkeyfloat", CSQC_BUILTIN_GETPLAYERKEYFLOAT },
@@ -4427,7 +4425,9 @@ static const struct
 	{ NULL, 0 }
 };
 
-void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm)
+const csqcvm_namedbuiltins_t csqcvm_csprogs_named = { csqc_named_builtins, CSQC_BUILTIN_NAMED_UNKNOWN, "csqc" };
+
+void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm, const csqcvm_namedbuiltins_t *named)
 {
 	int i, j;
 	if (!vm || !vm->functions || !vm->progs) {
@@ -4440,18 +4440,18 @@ void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm)
 		}
 		name = CSQC_Client_GetString(vm, vm->functions[i].s_name);
 		if (name) {
-			for (j = 0; csqc_named_builtins[j].name; j++) {
-				if (!strcmp(name, csqc_named_builtins[j].name)) {
-					vm->functions[i].first_statement = -csqc_named_builtins[j].num;
+			for (j = 0; named->names[j].name; j++) {
+				if (!strcmp(name, named->names[j].name)) {
+					vm->functions[i].first_statement = -named->names[j].num;
 					break;
 				}
 			}
 		}
 		if (vm->functions[i].first_statement == 0) {
 			if (name) {
-				Con_DPrintf("Unknown csqc builtin: %s\n", name);
+				Con_DPrintf("Unknown %s builtin: %s\n", named->kind, name);
 			}
-			vm->functions[i].first_statement = -CSQC_BUILTIN_NAMED_UNKNOWN;
+			vm->functions[i].first_statement = -named->unknown;
 		}
 	}
 }

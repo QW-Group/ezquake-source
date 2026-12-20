@@ -13,6 +13,7 @@ PR1VM_UnLoad and removal of the commands.
 #include "keys.h"
 #include "pr1vm.h"
 #include "csqc_client.h"
+#include "csqc_vm.h"
 #include "r_part_script.h"
 #include "pmove.h"
 #include "qsound.h"
@@ -46,11 +47,8 @@ PR1VM_UnLoad and removal of the commands.
 // CSQC_MAX_EDICTS-slot arena (~16 MB at 1024 fields) cannot overflow.
 #define CSQC_MAX_BUILTINS		1024
 #define CSQC_MAX_ENTITYFIELDS	1024
+#define CSQC_PROGS_LABEL		"CSQC: csprogs.dat" // loader rejection messages
 
-// Client string tables + temp-string table of the client VM instance. Kept outside
-// the shared pr1vm_t (the core only holds pointers to them in vm->) so the shared
-// core carries no client data/logic.
-//
 // Temp strings are garbage-collected: every string result is an exact-size heap
 // copy in a growable table, encoded as -(CSQC_TEMP_BASE + index) - a range the
 // shared PR1VM_GetString never resolves (it returns NULL for num <= -2*MAX_PRSTR),
@@ -61,20 +59,6 @@ PR1VM_UnLoad and removal of the commands.
 #define CSQC_TEMP_BASE			(2 * MAX_PRSTR)
 #define CSQC_TEMP_MAX			(1 << 20)	// hard cap on live temp strings (allocation failure -> null string)
 #define CSQC_TEMP_GC_MIN		4096		// do not collect below this many live strings
-typedef struct csqc_strpool_s {
-	char *strtbl[MAX_PRSTR];
-	char *newstrtbl[MAX_PRSTR];
-	int numstr;
-	// Temp-string table: tmp[0..tmphigh) slots, NULL = free (index on tmpfree).
-	char **tmp;
-	byte *tmpmark;  // GC mark per slot (sized maxtmp)
-	int *tmpfree;  // free-slot stack below tmphigh
-	int numtmpfree;
-	int tmphigh;  // slots ever handed out (high-water mark)
-	int maxtmp;   // allocated capacity of tmp/tmpmark/tmpfree
-	int numtmp;   // live temp strings
-	int gc_threshold; // collect when numtmp exceeds this
-} csqc_strpool_t;
 
 typedef struct csqc_client_state_s {
 	pr1vm_t vm;
@@ -185,7 +169,6 @@ typedef struct csqc_dl_state_s {
 
 static csqc_dl_state_t s_dl;
 
-static qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize);
 #ifdef CSQC_DEBUG
 static void PR1VM_CSQCSmoke_f(void);
 static void CSQC_Client_ProgsCheck_f(void);
@@ -250,7 +233,7 @@ static char *CSQC_Client_TempString(const csqc_strpool_t *pool, int num)
 }
 
 // Free every temp string and the table itself (module load / unload / disconnect).
-static void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool)
+void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool)
 {
 	int i;
 
@@ -265,6 +248,15 @@ static void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool)
 	pool->tmpfree = NULL;
 	pool->numtmpfree = pool->tmphigh = pool->maxtmp = pool->numtmp = 0;
 	pool->gc_threshold = 0;
+}
+
+void CSQC_Client_BindStringPool(pr1vm_t *vm, csqc_strpool_t *pool)
+{
+	// host_udata is the pool back-pointer for PR1VM_ClientSetString.
+	vm->host_udata = pool;
+	vm->strtbl = pool->strtbl;
+	vm->newstrtbl = pool->newstrtbl;
+	vm->numstr = &pool->numstr;
 }
 
 /*
@@ -3046,7 +3038,7 @@ Runs only once the live count exceeds twice the survivors of the previous pass
 (at least CSQC_TEMP_GC_MIN), so the scan is rare.
 =================
 */
-static void CSQC_Client_MarkWords(csqc_strpool_t *pool, const int *w, size_t n)
+void CSQC_Client_MarkWords(csqc_strpool_t *pool, const int *w, size_t n)
 {
 	size_t i;
 
@@ -3079,12 +3071,11 @@ static void CSQC_Client_SweepTemp(csqc_strpool_t *pool)
 	pool->gc_threshold = 2 * pool->numtmp;
 }
 
-static void CSQC_Client_StringGC(pr1vm_t *vm)
+void CSQC_Client_CollectTemp(pr1vm_t *vm, void (*markroots)(pr1vm_t *vm, csqc_strpool_t *pool))
 {
 	csqc_strpool_t *pool;
-	int i;
 
-	if (!vm || vm != &s_csqc.vm || vm->depth != 0) {
+	if (!vm || vm->depth != 0) {
 		return;
 	}
 	pool = (csqc_strpool_t *)vm->host_udata;
@@ -3096,6 +3087,17 @@ static void CSQC_Client_StringGC(pr1vm_t *vm)
 	if (vm->globals && vm->progs) {
 		CSQC_Client_MarkWords(pool, (const int *)vm->globals, (size_t)vm->progs->numglobals + 2);
 	}
+	if (markroots) {
+		markroots(vm, pool);
+	}
+
+	CSQC_Client_SweepTemp(pool);
+}
+
+static void CSQC_Client_MarkArena(pr1vm_t *vm, csqc_strpool_t *pool)
+{
+	int i;
+
 	if (s_csqc.game_edicts && vm->edict_size > 0) {
 		size_t words = (size_t)vm->edict_size / sizeof(int);
 
@@ -3106,8 +3108,14 @@ static void CSQC_Client_StringGC(pr1vm_t *vm)
 			CSQC_Client_MarkWords(pool, (const int *)(s_csqc.game_edicts + (size_t)i * vm->edict_size), words);
 		}
 	}
+}
 
-	CSQC_Client_SweepTemp(pool);
+static void CSQC_Client_StringGC(pr1vm_t *vm)
+{
+	if (vm != &s_csqc.vm) {
+		return;
+	}
+	CSQC_Client_CollectTemp(vm, CSQC_Client_MarkArena);
 }
 
 /*
@@ -5201,13 +5209,13 @@ file size and the operand/field ranges the interpreter indexes
 PR1VM_LoadData byte-swaps and walks the lumps.
 =================
 */
-static qbool PR1VM_LumpFits(int ofs, int num, int elemsize, int filesize, const char *name)
+static qbool PR1VM_LumpFits(int ofs, int num, int elemsize, int filesize, const char *name, const char *label)
 {
 	// Bound by division (num <= (filesize - ofs) / elemsize) instead of the
 	// product ofs + num*elemsize, which wraps on a 32-bit size_t (i686) and would
 	// let a crafted num slip past. Same result on 32/64-bit.
 	if (ofs < (int)sizeof(dprograms_t) || ofs > filesize || num < 0 || elemsize <= 0 || num > (filesize - ofs) / elemsize) {
-		Con_Printf("CSQC: csprogs.dat rejected: bad %s lump (ofs=%d num=%d)\n", name, ofs, num);
+		Con_Printf("%s rejected: bad %s lump (ofs=%d num=%d)\n", label, name, ofs, num);
 		return false;
 	}
 	return true;
@@ -5251,7 +5259,7 @@ static int PR1VM_StmtWords(int op, int which)
 	}
 }
 
-static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
+static qbool PR1VM_ValidateClientV6(const byte *data, int filesize, const char *label)
 {
 	dprograms_t h;
 	const dstatement_t *st;
@@ -5274,20 +5282,20 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
 		return false;
 	}
 
-	if (!PR1VM_LumpFits(h.ofs_statements, h.numstatements, sizeof(dstatement_t), filesize, "statements") ||
-		!PR1VM_LumpFits(h.ofs_globaldefs, h.numglobaldefs, sizeof(ddef_t), filesize, "globaldefs") ||
-		!PR1VM_LumpFits(h.ofs_fielddefs, h.numfielddefs, sizeof(ddef_t), filesize, "fielddefs") ||
-		!PR1VM_LumpFits(h.ofs_functions, h.numfunctions, sizeof(dfunction_t), filesize, "functions") ||
-		!PR1VM_LumpFits(h.ofs_strings, h.numstrings, 1, filesize, "strings") ||
-		!PR1VM_LumpFits(h.ofs_globals, h.numglobals, sizeof(float), filesize, "globals")) {
+	if (!PR1VM_LumpFits(h.ofs_statements, h.numstatements, sizeof(dstatement_t), filesize, "statements", label) ||
+		!PR1VM_LumpFits(h.ofs_globaldefs, h.numglobaldefs, sizeof(ddef_t), filesize, "globaldefs", label) ||
+		!PR1VM_LumpFits(h.ofs_fielddefs, h.numfielddefs, sizeof(ddef_t), filesize, "fielddefs", label) ||
+		!PR1VM_LumpFits(h.ofs_functions, h.numfunctions, sizeof(dfunction_t), filesize, "functions", label) ||
+		!PR1VM_LumpFits(h.ofs_strings, h.numstrings, 1, filesize, "strings", label) ||
+		!PR1VM_LumpFits(h.ofs_globals, h.numglobals, sizeof(float), filesize, "globals", label)) {
 		return false;
 	}
 
 	if (h.numstatements < 1 || h.numfunctions < 1 || h.numstrings < 1 ||
 		h.numglobals < RESERVED_OFS ||
 		h.entityfields <= 0 || h.entityfields > CSQC_MAX_ENTITYFIELDS) {
-		Con_Printf("CSQC: csprogs.dat rejected: bad counts (stmt=%d func=%d str=%d glob=%d ef=%d)\n",
-			h.numstatements, h.numfunctions, h.numstrings, h.numglobals, h.entityfields);
+		Con_Printf("%s rejected: bad counts (stmt=%d func=%d str=%d glob=%d ef=%d)\n",
+			label, h.numstatements, h.numfunctions, h.numstrings, h.numglobals, h.entityfields);
 		return false;
 	}
 
@@ -5335,7 +5343,7 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
 					continue;
 				}
 				if (lumps[a].ofs < lumps[b].ofs + lumps[b].len && lumps[b].ofs < lumps[a].ofs + lumps[a].len) {
-					Con_Printf("CSQC: csprogs.dat rejected: %s lump overlaps %s\n", lumps[a].name, lumps[b].name);
+					Con_Printf("%s rejected: %s lump overlaps %s\n", label, lumps[a].name, lumps[b].name);
 					return false;
 				}
 			}
@@ -5351,7 +5359,7 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
 		int ops[3];
 
 		if (op > OP_BITOR) {
-			Con_Printf("CSQC: csprogs.dat rejected: bad opcode %d at statement %d\n", op, i);
+			Con_Printf("%s rejected: bad opcode %d at statement %d\n", label, op, i);
 			return false;
 		}
 
@@ -5372,7 +5380,7 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
 			// stays inside the allocation.
 			words = ((op == OP_RETURN || op == OP_DONE) && j == 0) ? 1 : PR1VM_StmtWords(op, j);
 			if (ops[j] < 0 || ops[j] > h.numglobals - words) {
-				Con_Printf("CSQC: csprogs.dat rejected: statement %d operand out of range\n", i);
+				Con_Printf("%s rejected: statement %d operand out of range\n", label, i);
 				return false;
 			}
 		}
@@ -5388,8 +5396,8 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
 		int width = (type == ev_vector) ? 3 : 1;
 
 		if (ofs + width > h.numglobals) {
-			Con_Printf("CSQC: csprogs.dat rejected: globaldef %d out of range (ofs=%d w=%d glob=%d)\n",
-				i, ofs, width, h.numglobals);
+			Con_Printf("%s rejected: globaldef %d out of range (ofs=%d w=%d glob=%d)\n",
+				label, i, ofs, width, h.numglobals);
 			return false;
 		}
 	}
@@ -5400,8 +5408,8 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
 		int width = (type == ev_vector) ? 3 : 1;
 
 		if (ofs + width > h.entityfields) {
-			Con_Printf("CSQC: csprogs.dat rejected: fielddef %d out of range (ofs=%d w=%d ef=%d)\n",
-				i, ofs, width, h.entityfields);
+			Con_Printf("%s rejected: fielddef %d out of range (ofs=%d w=%d ef=%d)\n",
+				label, i, ofs, width, h.entityfields);
 			return false;
 		}
 	}
@@ -5424,13 +5432,13 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
 		// stub) right after PR1VM_LoadData, so none is left at 0.
 		// Function 0 legitimately has first == 0.
 		if (first < -CSQC_MAX_BUILTINS || (first > 0 && first >= h.numstatements)) {
-			Con_Printf("CSQC: csprogs.dat rejected: function %d first_statement out of range (%d)\n", i, first);
+			Con_Printf("%s rejected: function %d first_statement out of range (%d)\n", label, i, first);
 			return false;
 		}
 		// Overflow-safe: parm + loc must not be summed before the comparison
 		// (parm=1, loc=INT_MAX wraps to INT_MIN).
 		if (nparm < 0 || nparm > MAX_PARMS || parm < 0 || loc < 0 || parm > h.numglobals || loc > h.numglobals - parm) {
-			Con_Printf("CSQC: csprogs.dat rejected: function %d parms/locals out of range\n", i);
+			Con_Printf("%s rejected: function %d parms/locals out of range\n", label, i);
 			return false;
 		}
 		// parm_size: each 0..3 (byte) and the word sum must fit locals;
@@ -5438,13 +5446,13 @@ static qbool PR1VM_ValidateClientV6(const byte *data, int filesize)
 		for (k = 0; k < nparm; k++) {
 			int ps = (int)fn[i].parm_size[k];
 			if (ps > 3) {
-				Con_Printf("CSQC: csprogs.dat rejected: function %d parm_size out of range (%d)\n", i, ps);
+				Con_Printf("%s rejected: function %d parm_size out of range (%d)\n", label, i, ps);
 				return false;
 			}
 			sum += ps;
 		}
 		if (sum > loc) {
-			Con_Printf("CSQC: csprogs.dat rejected: function %d parm_size sum %d > locals %d\n", i, sum, loc);
+			Con_Printf("%s rejected: function %d parm_size sum %d > locals %d\n", label, i, sum, loc);
 			return false;
 		}
 	}
@@ -5461,9 +5469,9 @@ false + Con_Printf (no SV_Error). Validates the structure before executing
 server-supplied bytes.
 =================
 */
-static qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize)
+qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char *label, const csqcvm_namedbuiltins_t *named)
 {
-	if (!PR1VM_ValidateClientV6(data, filesize)) {
+	if (!PR1VM_ValidateClientV6(data, filesize, label)) {
 		return false;
 	}
 
@@ -5471,7 +5479,7 @@ static qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize)
 	// Resolve `#0` name-mapped builtins now that functions are host-endian, so no
 	// i>0 function is left with first_statement == 0 (the validator allows it; the
 	// interpreter would otherwise enter statement -1).
-	CSQCVM_ResolveNamedBuiltins(vm);
+	CSQCVM_ResolveNamedBuiltins(vm, named);
 	return true;
 }
 
@@ -5510,7 +5518,7 @@ static void PR1VM_CSQCSmoke_f(void)
 	// cleanup (incl. Q_free of the builtin table), then reload
 	PR1VM_UnLoad(vm);
 	vm->get_string = CSQC_Client_GetString; // bounded untrusted csprogs strings
-	if (!PR1VM_LoadClientV6(vm, data, filesize)) {
+	if (!PR1VM_LoadClientV6(vm, data, filesize, CSQC_PROGS_LABEL, &csqcvm_csprogs_named)) {
 		Con_Printf("csqc_smoke: v6 load failed\n");
 		return;
 	}
@@ -5519,10 +5527,7 @@ static void PR1VM_CSQCSmoke_f(void)
 	// (no host_postcall, no arena): its temp strings live until the next run.
 	CSQC_Client_FreeTempStrings(&csqc_smoke_strpool);
 	memset(&csqc_smoke_strpool, 0, sizeof(csqc_smoke_strpool));
-	vm->host_udata = &csqc_smoke_strpool;
-	vm->strtbl = csqc_smoke_strpool.strtbl;
-	vm->newstrtbl = csqc_smoke_strpool.newstrtbl;
-	vm->numstr = &csqc_smoke_strpool.numstr;
+	CSQC_Client_BindStringPool(vm, &csqc_smoke_strpool);
 
 	Con_Printf("csqc_smoke: client (v6): statements=%d functions=%d globals=%d"
 			   " (server PR1: statements=%d functions=%d)\n",
@@ -5601,7 +5606,7 @@ static void CSQC_Client_ProgsCheck_f(void)
 	do { if (cond) pass++; else { fail++; Con_Printf ("[CSQC-TEST] FAIL %s\n", name); } } while (0)
 
 	// 1) the real file must pass validation
-	PC_CHECK("clean-accepted", PR1VM_ValidateClientV6(data, filesize));
+	PC_CHECK("clean-accepted", PR1VM_ValidateClientV6(data, filesize, CSQC_PROGS_LABEL));
 
 	// 2) corrupted copies must be rejected (scratch copy, LE-safe writes)
 	buf = (byte *)Q_malloc(filesize);
@@ -5613,25 +5618,25 @@ static void CSQC_Client_ProgsCheck_f(void)
 
 	memcpy(buf, data, filesize);
 	h->ofs_functions = LittleLong(filesize + 4096);
-	PC_CHECK("ofs-functions-oob", !PR1VM_ValidateClientV6(buf, filesize));
+	PC_CHECK("ofs-functions-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 	memcpy(buf, data, filesize);
 	h->numstatements = LittleLong(0x7fffffff);
-	PC_CHECK("numstatements-huge", !PR1VM_ValidateClientV6(buf, filesize));
+	PC_CHECK("numstatements-huge", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 	memcpy(buf, data, filesize);
 	h->numglobals = LittleLong(0x7fffffff);
-	PC_CHECK("numglobals-huge", !PR1VM_ValidateClientV6(buf, filesize));
+	PC_CHECK("numglobals-huge", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 	memcpy(buf, data, filesize);
 	h->version = LittleLong(7);
-	PC_CHECK("bad-version", !PR1VM_ValidateClientV6(buf, filesize));
+	PC_CHECK("bad-version", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 	memcpy(buf, data, filesize);
-	PC_CHECK("tiny-size", !PR1VM_ValidateClientV6(buf, 8));
+	PC_CHECK("tiny-size", !PR1VM_ValidateClientV6(buf, 8, CSQC_PROGS_LABEL));
 
 	memset(buf, 0, filesize);
-	PC_CHECK("zeroed", !PR1VM_ValidateClientV6(buf, filesize));
+	PC_CHECK("zeroed", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 	// 2b) OP_STOREP_V vector source width: a == numglobals-1 must be rejected
 	// (interpreter reads globals[a+1..a+2]), a == numglobals-3 must be accepted.
@@ -5646,14 +5651,14 @@ static void CSQC_Client_ProgsCheck_f(void)
 		st->a = (short)LittleShort((short)(numglobals - 1));
 		st->b = (short)LittleShort(0);
 		st->c = (short)LittleShort(0);
-		PC_CHECK("storep_v-a-vector-oob", !PR1VM_ValidateClientV6(buf, filesize));
+		PC_CHECK("storep_v-a-vector-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 		memcpy(buf, data, filesize);
 		st->op = (unsigned short)LittleShort((short)OP_STOREP_V);
 		st->a = (short)LittleShort((short)(numglobals - 3));
 		st->b = (short)LittleShort(0);
 		st->c = (short)LittleShort(0);
-		PC_CHECK("storep_v-a-vector-edge", PR1VM_ValidateClientV6(buf, filesize));
+		PC_CHECK("storep_v-a-vector-edge", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 	}
 
 	// 2c) OP_STORE_V vector width: both a (source) and b (dest) are 3 words;
@@ -5669,14 +5674,14 @@ static void CSQC_Client_ProgsCheck_f(void)
 		st->a = (short)LittleShort((short)(numglobals - 1));
 		st->b = (short)LittleShort(0);
 		st->c = (short)LittleShort(0);
-		PC_CHECK("store_v-a-vector-oob", !PR1VM_ValidateClientV6(buf, filesize));
+		PC_CHECK("store_v-a-vector-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 		memcpy(buf, data, filesize);
 		st->op = (unsigned short)LittleShort((short)OP_STORE_V);
 		st->a = (short)LittleShort((short)(numglobals - 3));
 		st->b = (short)LittleShort((short)(numglobals - 3));
 		st->c = (short)LittleShort(0);
-		PC_CHECK("store_v-a-vector-edge", PR1VM_ValidateClientV6(buf, filesize));
+		PC_CHECK("store_v-a-vector-edge", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 	}
 
 	// 2d) defs: an offset at/past the lump end must be rejected (width-aware).
@@ -5696,7 +5701,7 @@ static void CSQC_Client_ProgsCheck_f(void)
 			dd = (ddef_t *)(buf + ofs_gd);
 			dd->type = (unsigned short)LittleShort((short)ev_float);
 			dd->ofs = (unsigned short)LittleShort((short)numglobals);
-			PC_CHECK("globaldef-ofs-oob", !PR1VM_ValidateClientV6(buf, filesize));
+			PC_CHECK("globaldef-ofs-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 		}
 		else {
 			Con_Printf("csqc_progscheck: skip globaldef-ofs-oob (numglobaldefs=0)\n");
@@ -5707,7 +5712,7 @@ static void CSQC_Client_ProgsCheck_f(void)
 			dd = (ddef_t *)(buf + ofs_fd);
 			dd->type = (unsigned short)LittleShort((short)ev_float);
 			dd->ofs = (unsigned short)LittleShort((short)entityfields);
-			PC_CHECK("fielddef-ofs-oob", !PR1VM_ValidateClientV6(buf, filesize));
+			PC_CHECK("fielddef-ofs-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 		}
 		else {
 			Con_Printf("csqc_progscheck: skip fielddef-ofs-oob (numfielddefs=0)\n");
@@ -5725,7 +5730,7 @@ static void CSQC_Client_ProgsCheck_f(void)
 			fnp = (dfunction_t *)(buf + ofs_fn);
 			fnp->numparms = LittleLong(1);
 			fnp->parm_size[0] = 4;
-			PC_CHECK("parm_size-oob", !PR1VM_ValidateClientV6(buf, filesize));
+			PC_CHECK("parm_size-oob", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 		}
 		else {
 			Con_Printf("csqc_progscheck: skip parm_size-oob (numfunctions=0)\n");
@@ -5743,17 +5748,17 @@ static void CSQC_Client_ProgsCheck_f(void)
 			memcpy(buf, data, filesize);
 			fnp = (dfunction_t *)(buf + ofs_fn);
 			fnp[1].first_statement = LittleLong(INT_MIN);
-			PC_CHECK("firststmt-intmin", !PR1VM_ValidateClientV6(buf, filesize));
+			PC_CHECK("firststmt-intmin", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 			memcpy(buf, data, filesize);
 			fnp = (dfunction_t *)(buf + ofs_fn);
 			fnp[1].first_statement = LittleLong(0);
-			PC_CHECK("firststmt-zero-nonfirst-ok", PR1VM_ValidateClientV6(buf, filesize));
+			PC_CHECK("firststmt-zero-nonfirst-ok", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 			memcpy(buf, data, filesize);
 			fnp = (dfunction_t *)(buf + ofs_fn);
 			fnp[1].first_statement = LittleLong(-1);
-			PC_CHECK("firststmt-builtin-ok", PR1VM_ValidateClientV6(buf, filesize));
+			PC_CHECK("firststmt-builtin-ok", PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 		}
 		else {
 			Con_Printf("csqc_progscheck: skip first_statement cases (numfunctions<2)\n");
@@ -5767,12 +5772,12 @@ static void CSQC_Client_ProgsCheck_f(void)
 		memcpy(buf, data, filesize);
 		h = (dprograms_t *)buf;
 		h->numstatements = LittleLong(0x40000000);
-		PC_CHECK("lump-division-wrap", !PR1VM_ValidateClientV6(buf, filesize));
+		PC_CHECK("lump-division-wrap", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 
 		memcpy(buf, data, filesize);
 		h = (dprograms_t *)buf;
 		h->entityfields = LittleLong(0x40000000);
-		PC_CHECK("entityfields-cap", !PR1VM_ValidateClientV6(buf, filesize));
+		PC_CHECK("entityfields-cap", !PR1VM_ValidateClientV6(buf, filesize, CSQC_PROGS_LABEL));
 	}
 
 	Q_free(buf);
@@ -5967,7 +5972,7 @@ static qbool CSQC_Client_Load(const char *path)
 	vm->stateop = CSQC_Client_StateOp;
 	vm->host_postcall = CSQC_Client_StringGC;
 
-	if (!PR1VM_LoadClientV6(vm, data, filesize)) {
+	if (!PR1VM_LoadClientV6(vm, data, filesize, CSQC_PROGS_LABEL, &csqcvm_csprogs_named)) {
 		Con_Printf("CSQC: %s load failed (v6)\n", path);
 		Q_free(data);
 		s_csqc.module_data = NULL;
@@ -5989,11 +5994,7 @@ static qbool CSQC_Client_Load(const char *path)
 		vm->global_struct = (globalvars_t *)globals;
 	}
 
-	// host_udata is the pool back-pointer for PR1VM_ClientSetString.
-	vm->host_udata = &s_csqc.strpool;
-	vm->strtbl = s_csqc.strpool.strtbl;
-	vm->newstrtbl = s_csqc.strpool.newstrtbl;
-	vm->numstr = &s_csqc.strpool.numstr;
+	CSQC_Client_BindStringPool(vm, &s_csqc.strpool);
 
 	CSQCVM_RegisterBuiltins(vm);
 

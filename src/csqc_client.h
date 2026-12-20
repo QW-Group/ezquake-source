@@ -391,11 +391,6 @@ int *CSQC_Client_CoronaSlot(int slot);
 // checkbuiltin still reports 0.
 #define CSQC_BUILTIN_NAMED_UNKNOWN	1022
 
-// Resolve `#0` name-mapped builtins of freshly loaded csprogs: functions with
-// first_statement == 0 (i > 0) get a numeric slot by name; unknown names map to
-// the aborting stub above. Called by the loader after PR1VM_LoadData.
-void CSQCVM_ResolveNamedBuiltins(struct pr1vm_s *vm);
-
 // Client wrapper over PR1VM_SetString: strings in the module string area are
 // stored as offsets without a copy; anything else becomes a garbage-collected
 // temp string, freed after an outermost call once unreferenced. address is a

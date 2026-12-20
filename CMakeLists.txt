@@ -731,6 +731,7 @@ set(client_headers
         ${SOURCE_DIR}/config_manager.h
         ${SOURCE_DIR}/console.h
         ${SOURCE_DIR}/csqc_client.h
+        ${SOURCE_DIR}/csqc_vm.h
         ${SOURCE_DIR}/demo_controls.h
         ${SOURCE_DIR}/demo_extension_voice.h
         ${SOURCE_DIR}/document_rendering.h
