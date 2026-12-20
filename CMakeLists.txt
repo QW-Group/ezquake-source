@@ -715,6 +715,9 @@ set(client_headers
         ${SOURCE_DIR}/sb_backend.h
         ${SOURCE_DIR}/sb_list.h
         ${SOURCE_DIR}/sb_list_dns.h
+        ${SOURCE_DIR}/sb_pingstatus.h
+        ${SOURCE_DIR}/sb_route_cache.h
+        ${SOURCE_DIR}/sb_route_worker.h
         ${SOURCE_DIR}/sb_routes.h
         ${SOURCE_DIR}/sb_source_file.h
         ${SOURCE_DIR}/sb_source_http.h
@@ -799,10 +802,16 @@ set(client
         ${SOURCE_DIR}/sb_backend.c
         ${SOURCE_DIR}/sb_list.c
         ${SOURCE_DIR}/sb_list_dns.c
+        ${SOURCE_DIR}/sb_serverinfo.c
+        ${SOURCE_DIR}/sb_pingstatus.c
+        ${SOURCE_DIR}/sb_route_cache.c
+        ${SOURCE_DIR}/sb_route_worker.c
+        ${SOURCE_DIR}/sb_routes.c
         ${SOURCE_DIR}/sb_source_file.c
         ${SOURCE_DIR}/sb_source_http.c
         ${SOURCE_DIR}/sb_source_master.c
         ${SOURCE_DIR}/sb_source_worker.c
+        ${SOURCE_DIR}/sb_udp.c
         ${SOURCE_DIR}/EX_qtvlist.c
         ${SOURCE_DIR}/cd_null.c
         ${SOURCE_DIR}/cl_cam.c
