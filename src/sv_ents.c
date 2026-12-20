@@ -189,7 +189,9 @@ void SV_RD_QueueEntity(client_t *client, const rd_entity_state_t *state)
 		rd->pending[n] = (rd_delta_t){UF_RESET, 0};
 		rd->introduction[n] = -1;
 	}
-	else {
+	/* A queued reset is always rebuilt against the baseline. An outstanding
+	 * introduction alone may be ACKed before this change is written. */
+	else if (!(rd->pending[n].fields & UF_RESET)) {
 		rd->pending[n] = SV_RD_MergeDelta(rd->pending[n],
 										  MSG_RD_SelectDelta(&rd->current[n], state, !client->edict || n != client->edict->e.entnum));
 	}
@@ -370,6 +372,37 @@ static int SV_RD_AgeQueue(struct sv_rd_state_s *rd)
 	return count;
 }
 
+/* Only count mandatory reset fields here. The wire writer still decides
+ * whether a candidate fits, including wider fields and extensions. */
+static qbool SV_RD_MayFitSmall(const client_t *client, int n, int room)
+{
+	const struct sv_rd_state_s *rd = client->rd;
+	unsigned int fields = rd->pending[n].fields;
+	if (fields & RD_REMOVE) {
+		return true;
+	}
+	if (room < 4) {
+		return false;
+	}
+	if (rd->introduction[n] || (fields & UF_RESET)) {
+		const entity_state_t *base = &EDICT_NUM(n)->e.baseline;
+		const rd_entity_state_t *to = &rd->current[n];
+		int width = (client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) ? 4 : msg_coordsize;
+		int minimum = 4;
+		if (to->origin[0] != base->origin[0] || to->origin[1] != base->origin[1]) {
+			minimum += 2 * width;
+		}
+		if (to->origin[2] != base->origin[2]) {
+			minimum += width;
+		}
+		if (to->modelindex != SV_RD_AppearanceValue(base->modelindex, 0, MAX_MODELS - 1)) {
+			minimum += to->modelindex > 255 ? 2 : 1;
+		}
+		return minimum <= room;
+	}
+	return room >= 8 || !(fields & UF_ORIGINXY) || (room == 7 && fields == UF_ORIGINXY);
+}
+
 /* Probe only candidates older than the best fit so far. The scratch tail
  * is free until the winner is known. Equal ages favor the lower slot. */
 static int SV_RD_OldestFit(client_t *client, sizebuf_t *staged, int view, int *size, qbool *has_world)
@@ -386,6 +419,9 @@ static int SV_RD_OldestFit(client_t *client, sizebuf_t *staged, int view, int *s
 			*has_world = true;
 		}
 		if (oldest && rd->pending_since[n] >= rd->pending_since[oldest]) {
+			continue;
+		}
+		if (room <= 16 && !SV_RD_MayFitSmall(client, n, room)) {
 			continue;
 		}
 		if (SV_RD_WriteRange(client, NULL, staged, n, n + 1) != n) {
