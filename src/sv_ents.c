@@ -245,7 +245,7 @@ void SV_RD_AckFrame(client_t *client, int sequence)
 	rd->last_ack = sequence;
 }
 
-/* Store only records actually emitted, growing within the supported slot bound. */
+/* Build the change list for this packet, growing within the slot bound. */
 static void SV_RD_Record(struct sv_rd_state_s *rd, rd_frame_t *frame, int number, rd_delta_t delta)
 {
 	if (frame->count == frame->capacity) {
@@ -262,12 +262,53 @@ static void SV_RD_Record(struct sv_rd_state_s *rd, rd_frame_t *frame, int number
 	frame->changes[frame->count++].delta = delta;
 }
 
+/* Return the first deferred entity or end. A NULL frame probes the wire
+ * size without touching ACK history. Only the final packet clears pending. */
+static int SV_RD_WriteRange(client_t *client, rd_frame_t *frame, sizebuf_t *msg, int first, int end)
+{
+	struct sv_rd_state_s *rd = client->rd;
+	int n;
+	for (n = first; n < end; ++n) {
+		rd_delta_t delta = rd->pending[n];
+		rd_entity_state_t baseline;
+		if (!delta.fields || (frame && n > MAX_CLIENTS && n < rd->cursor && !(delta.fields & RD_REMOVE))) {
+			continue;
+		}
+		if (delta.fields & RD_REMOVE) {
+			if (!MSG_RD_WriteRemove(msg, n)) {
+				break;
+			}
+		}
+		else {
+			if (rd->introduction[n]) {
+				delta.fields |= UF_RESET;
+			}
+			if (delta.fields & UF_RESET) {
+				SV_RD_FromLegacy(&baseline, &EDICT_NUM(n)->e.baseline);
+				delta = MSG_RD_SelectDelta(&baseline, &rd->current[n], !client->edict || n != client->edict->e.entnum);
+				delta.fields |= UF_RESET;
+			}
+			/* Player angles carry the view-pitch / -3 basis even at rest. */
+			if (n <= MAX_CLIENTS && (delta.fields & (UF_ANGLESXZ | UF_ANGLESY))) {
+				delta.fields |= UF_PREDINFO;
+			}
+			if (!MSG_RD_WriteEntity(msg, &rd->current[n], delta, (client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0)) {
+				break;
+			}
+		}
+		if (frame) {
+			SV_RD_Record(rd, frame, n, delta);
+		}
+	}
+	return n;
+}
+
 /* Emit sorted updates within the caller's budget; retain any deferred fields. */
 void SV_RD_WriteFrame(client_t *client, sizebuf_t *msg, int sequence, float time)
 {
 	struct sv_rd_state_s *rd = client->rd;
 	rd_frame_t *frame;
-	int n, next = MAX_CLIENTS + 1, limit = msg->maxsize;
+	int n, next, limit = msg->maxsize;
 	if (!rd) {
 		return;
 	}
@@ -292,45 +333,16 @@ void SV_RD_WriteFrame(client_t *client, sizebuf_t *msg, int sequence, float time
 	if (rd->pending[0].fields) {
 		MSG_RD_WriteRemove(msg, 0);
 		SV_RD_Record(rd, frame, 0, (rd_delta_t){RD_REMOVE, 0});
-		rd->pending[0] = (rd_delta_t){0, 0};
 	}
-	for (n = 1; n < rd->slot_limit; ++n) {
-		rd_delta_t delta = rd->pending[n];
-		rd_entity_state_t baseline;
-		if (!delta.fields || (n > MAX_CLIENTS && n < rd->cursor && !(delta.fields & RD_REMOVE))) {
-			continue;
+	next = SV_RD_WriteRange(client, frame, msg, 1, rd->slot_limit);
+	rd->cursor = next < rd->slot_limit ? max(MAX_CLIENTS + 1, next) : MAX_CLIENTS + 1;
+	for (n = 0; n < frame->count; ++n) {
+		int slot = frame->changes[n].number;
+		if (rd->introduction[slot] == -1 && !(frame->changes[n].delta.fields & RD_REMOVE)) {
+			rd->introduction[slot] = sequence + 1;
 		}
-		if (delta.fields & RD_REMOVE) {
-			if (!MSG_RD_WriteRemove(msg, n)) {
-				next = n;
-				break;
-			}
-		}
-		else {
-			if (rd->introduction[n]) {
-				delta.fields |= UF_RESET;
-			}
-			if (delta.fields & UF_RESET) {
-				SV_RD_FromLegacy(&baseline, &EDICT_NUM(n)->e.baseline);
-				delta = MSG_RD_SelectDelta(&baseline, &rd->current[n], !client->edict || n != client->edict->e.entnum);
-				delta.fields |= UF_RESET;
-			}
-			/* Player angles carry the view-pitch / -3 basis even at rest. */
-			if (n <= MAX_CLIENTS && (delta.fields & (UF_ANGLESXZ | UF_ANGLESY))) {
-				delta.fields |= UF_PREDINFO;
-			}
-			if (!MSG_RD_WriteEntity(msg, &rd->current[n], delta, (client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0)) {
-				next = n;
-				break;
-			}
-			if (rd->introduction[n] == -1) {
-				rd->introduction[n] = sequence + 1;
-			}
-		}
-		SV_RD_Record(rd, frame, n, delta);
-		rd->pending[n] = (rd_delta_t){0, 0};
+		rd->pending[slot] = (rd_delta_t){0, 0};
 	}
-	rd->cursor = max(MAX_CLIENTS + 1, next);
 	msg->maxsize = limit;
 	MSG_WriteShort(msg, 0);
 }
