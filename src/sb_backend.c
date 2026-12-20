@@ -121,6 +121,15 @@ static void SB_MasterCacheChanged(cvar_t *var, char *value, qbool *cancel)
 	SB_LoadSetMasterCache(Q_atof(value) != 0);
 }
 
+cvar_t sb_findroutes = { "sb_findroutes", "0" };
+cvar_t sb_pings = { "sb_pings", "3" };
+cvar_t sb_pingtimeout = { "sb_pingtimeout", "1000" };
+cvar_t sb_pingspersec = { "sb_pingspersec", "300" };
+cvar_t sb_inforetries = { "sb_inforetries", "3" };
+cvar_t sb_infotimeout = { "sb_infotimeout", "1000" };
+cvar_t sb_infospersec = { "sb_infospersec", "300" };
+cvar_t sb_masterretries = { "sb_masterretries", "3" };
+cvar_t sb_mastertimeout = { "sb_mastertimeout", "1000" };
 static cvar_t sb_proxinfopersec = { "sb_proxinfopersec", "100" };
 static cvar_t sb_ignore_proxy = { "sb_ignore_proxy", "", 0, SB_IgnoreProxyChanged };
 static cvar_t sb_autoupdate = { "sb_autoupdate", "1" };

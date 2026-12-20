@@ -28,8 +28,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "fchecks.h"
 #include "config_manager.h"
 #include "mvd_utils.h"
-#include "EX_browser.h"
 #include "EX_qtvlist.h"
+#include "sb_backend.h"
 #include "qtv.h"
 #include "keys.h"
 #include "hud.h"
@@ -49,6 +49,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "utils.h"
 #include "qsound.h"
 #include "menu.h"
+#include "menu_multiplayer.h"
 #include "image.h"
 #ifndef _WIN32
 #include <netdb.h>
@@ -1074,6 +1075,7 @@ void CL_Connect_f (void)
 	}
 	else
 	{
+		// A direct address can be a qwfwd chosen after a manual setinfo prx.
 		connect_addr = Cmd_Argv(1);
 		connected_via_proxy = false;
 	}
@@ -1106,28 +1108,6 @@ void CL_Connect_f (void)
 	}
 
 	if (server_buf) Q_free(server_buf);
-}
-
-void CL_Connect_BestRoute_f(void)
-{
-	if (Cmd_Argc() != 2) {
-		Com_Printf("Usage: %s <address>\nConnects to given server via fastest available path (ping-wise).\n", Cmd_Argv(0));
-		Com_Printf("Requires Server Browser refreshed with sb_findroutes 1\n");
-		return;
-	}
-	else {
-		netadr_t adr;
-		if (!NET_StringToAdr(Cmd_Argv(1), &adr)) {
-			Com_Printf("Invalid address\n");
-			return;
-		}
-
-		if (adr.port == 0)
-			adr.port = htons(27500);
-
-		SB_PingTree_DumpPath(&adr);
-		SB_PingTree_ConnectBestPath(&adr);
-	}
 }
 
 void CL_TCPConnect_f (void)
@@ -1202,6 +1182,7 @@ void CL_TCPConnect_f (void)
 		Com_Printf ("CL_TCPConnect_f: setsockopt: (%i): %s\n", qerrno, strerror(qerrno));
 	}
 
+	connected_via_proxy = false;
 	CL_BeginServerConnect();
 }
 
@@ -1323,31 +1304,6 @@ void CL_Observe_f (void)
 	Cbuf_AddText(va("%s\n", proxy ? "say ,reconnect" : "reconnect"));
 }
 
-
-void CL_Observe_BestRoute_f(void)
-{
-	if (Cmd_Argc() != 2) {
-		Com_Printf("Usage: %s <address>\nConnects to given server via fastest available path (ping-wise).\n", Cmd_Argv(0));
-		Com_Printf("Requires Server Browser refreshed with sb_findroutes 1\n");
-		return;
-	}
-	else {
-		netadr_t adr;
-		if (!NET_StringToAdr(Cmd_Argv(1), &adr)) {
-			Com_Printf("Invalid address\n");
-			return;
-		}
-
-		if (adr.port == 0)
-			adr.port = htons(27500);
-
-		Cvar_SetValue(&spectator, 1);
-
-
-		SB_PingTree_DumpPath(&adr);
-		SB_PingTree_ConnectBestPath(&adr);
-	}
-}
 
 // Just toggle mode between spec and player.
 void Cl_ToggleSpec_f (void)
@@ -2057,6 +2013,93 @@ void CL_OnChange_name_validate(cvar_t *var, char *val, qbool *cancel)
 
 void CL_InitCommands (void);
 
+static void CL_ConnectBestRoute_f(void)
+{
+	const char *command = Cmd_Argv(0);
+	qbool observe = !strcasecmp(command, "observebr");
+	netadr_t address;
+	char proxies[MAX_INFO_STRING];
+
+	if (Cmd_Argc() != 2) {
+		Com_Printf("Usage: %s <address> (refresh the browser with sb_findroutes 1)\n", command);
+		return;
+	}
+	if (!NET_StringToAdr(Cmd_Argv(1), &address)) {
+		Com_Printf("Invalid address\n");
+		return;
+	}
+	if (!address.port)
+		address.port = htons(27500);
+	if (!SB_BackendRoute(&address, proxies, sizeof(proxies))) {
+		if (SB_BackendRoutePending())
+			Com_Printf("Routes are still being calculated, trying to connect directly...\n");
+		else
+			Com_Printf("No route found, trying to connect directly...\n");
+	}
+	if (observe)
+		Cvar_SetValue(&spectator, 1);
+	Cvar_Set(&cl_proxyaddr, proxies);
+	Cbuf_AddText(va("connect %s\n", NET_AdrToString(address)));
+}
+
+static void CL_BrowserAddServer_f(void)
+{
+	if (Cmd_Argc() != 2 || !*Cmd_Argv(1)) {
+		Com_Printf("Usage: addserver <address>\n");
+		return;
+	}
+	Menu_MultiPlayer_SwitchToServersTab();
+	if (!SB_BackendAddServer(Cmd_Argv(1)))
+		Com_Printf("Could not add server\n");
+}
+
+static void CL_BrowserRefresh_f(void)
+{
+	if (Cmd_Argc() > 2) {
+		Com_Printf("Usage: sb_refresh [info|file]\n");
+		return;
+	}
+	if (!SB_BackendRefreshCommand(Cmd_Argc() == 2 ? Cmd_Argv(1) : NULL))
+		Com_Printf("Could not start server refresh\n");
+}
+
+static void CL_BrowserSourceAdd_f(void)
+{
+	if (Cmd_Argc() != 3 && Cmd_Argc() != 4) {
+		Com_Printf("Usage: sb_sourceadd <name> <file|URL|address> [file|url|master]\n");
+		return;
+	}
+	if (!SB_BackendAddSource(Cmd_Argv(1), Cmd_Argv(2), Cmd_Argc() == 4 ? Cmd_Argv(3) : NULL))
+		Com_Printf("Could not add server source\n");
+}
+
+static void CL_BrowserSourceSelect_f(void)
+{
+	const char *command = Cmd_Argv(0);
+
+	if (Cmd_Argc() != 2) {
+		Com_Printf("Usage: %s <name>\n", command);
+		return;
+	}
+	if (!SB_BackendSelectSource(Cmd_Argv(1), !strcasecmp(command, "sb_sourcetoggle")))
+		Com_Printf("Could not queue source selection\n");
+}
+
+static void CL_BrowserSourceEdit_f(void)
+{
+	netadr_t address;
+	qbool add = !strcasecmp(Cmd_Argv(2), "add");
+
+	if (Cmd_Argc() != 4 || (!add && strcasecmp(Cmd_Argv(2), "remove")) || !NET_ParseNumericAdr(Cmd_Argv(3), &address)) {
+		Com_Printf("Usage: sb_sourceedit <name> <add|remove> <numeric address>\n");
+		return;
+	}
+	if (!address.port)
+		address.port = htons(PORT_SERVER);
+	if (!SB_BackendEditSource(Cmd_Argv(1), &address, add))
+		Com_Printf("Could not queue source edit\n");
+}
+
 static void CL_InitLocal(void)
 {
 	char st[256];
@@ -2295,7 +2338,16 @@ static void CL_InitLocal(void)
 
 	Cmd_AddCommand ("disconnect", CL_Disconnect_f);
 	Cmd_AddCommand ("connect", CL_Connect_f);
-	Cmd_AddCommand ("connectbr", CL_Connect_BestRoute_f);
+	Cmd_AddCommand ("connectbr", CL_ConnectBestRoute_f);
+	Cmd_AddCommand ("sb_refresh", CL_BrowserRefresh_f);
+	Cmd_AddCommand ("sb_pingsdump", SB_BackendDumpPings);
+	Cmd_AddCommand ("sb_sourcesupdate", SB_BackendSourcesUpdate_f);
+	Cmd_AddCommand ("addserver", CL_BrowserAddServer_f);
+	Cmd_AddCommand ("sb_cancel", SB_BackendCancel);
+	Cmd_AddCommand ("sb_sourceadd", CL_BrowserSourceAdd_f);
+	Cmd_AddCommand ("sb_sourceselect", CL_BrowserSourceSelect_f);
+	Cmd_AddCommand ("sb_sourcetoggle", CL_BrowserSourceSelect_f);
+	Cmd_AddCommand ("sb_sourceedit", CL_BrowserSourceEdit_f);
 
 	Cmd_AddCommand ("qwurl", CL_QWURL_f);
 
@@ -2303,7 +2355,7 @@ static void CL_InitLocal(void)
 
 	Cmd_AddCommand ("join", CL_Join_f);
 	Cmd_AddCommand ("observe", CL_Observe_f);
-	Cmd_AddCommand ("observebr", CL_Observe_BestRoute_f);
+	Cmd_AddCommand ("observebr", CL_ConnectBestRoute_f);
 	Cmd_AddCommand ("togglespec", Cl_ToggleSpec_f);
 
 	Cmd_AddCommand ("hud_fps_min_reset", Cl_Reset_Min_fps_f);
@@ -2446,6 +2498,7 @@ void CL_Init (void)
 	HUD_Init();
 	Help_Init();
 	M_Init ();
+	qtvlist_init();
 	EX_FileList_Init();
 
 	SList_Init ();
@@ -2466,7 +2519,6 @@ void CL_Init (void)
 	// moved to host.c:Host_Init()
 	//ConfigManager_Init();
 	Stats_Init();
-	SB_RootInit();
 #ifdef WITH_IRC	
 	IRC_Init();
 #endif
@@ -2646,7 +2698,6 @@ void Cl_Reset_Min_fps_f(void)
 }
 
 void CL_QTVPoll (void);
-void SB_ExecuteQueuedTriggers (void);
 
 void CL_LinkEntities (void)
 {
@@ -2740,7 +2791,6 @@ void CL_Frame(double time)
 	static double	extraphysframetime;	//#fps
 	qbool need_server_frame = false;
 
-	SB_PingTree_ProcessBuildRequest();
 
 	extratime += time;
 	minframetime = CL_MinFrameTime();
@@ -3107,7 +3157,6 @@ void CL_Frame(double time)
 	IRC_Update();
 #endif
 
-	SB_ExecuteQueuedTriggers();
 
 	R_ParticleEndFrame();
 
@@ -3132,7 +3181,6 @@ void CL_Shutdown (void)
 	}
 	History_Shutdown();
 	Sys_CloseIPC();
-	SB_Shutdown();
 	MT_Shutdown();
 	Help_Shutdown();
 	HUD_Shutdown();

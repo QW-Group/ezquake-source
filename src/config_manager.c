@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "keys.h"
 #include "fs.h"
 #include "config_manager.h"
+#include "sb_backend.h"
 #include "version.h"
 #include "gl_model.h"
 #include "vfs.h"
@@ -44,9 +45,6 @@ qbool Cmd_DeleteAlias (char *);
 void DumpFlagCommands(FILE *);
 int Cvar_CvarCompare (const void *p1, const void *p2);
 int Cmd_AliasCompare (const void *p1, const void *p2);
-
-extern void WriteSourcesConfiguration(FILE *f);
-void MarkDefaultSources(void);
 
 extern cvar_group_t *cvar_groups;
 extern cmd_alias_t *cmd_alias;
@@ -679,8 +677,6 @@ static void ResetMiscCommands(void)
 	Cbuf_AddText("mapgroup clear\n");
 	Cbuf_AddText("skygroup clear\n");
 
-	MarkDefaultSources();
-
 	Info_RemoveKey(cls.userinfo, "ec");
 	Info_RemoveKey(cls.userinfo, "exec_class");
 	Info_RemoveKey(cls.userinfo, "em");
@@ -837,6 +833,8 @@ static void ResetConfigs(qbool explicit_reset, qbool read_legacy_configs)
 	ResetPlusCommands();
 	ResetTeamplayCommands();
 	ResetMiscCommands();
+	if (explicit_reset)
+		SB_BackendResetSourceSelection();
 
 	if (read_legacy_configs) {
 		Cbuf_AddText("cl_warncmd 0\n");
@@ -895,12 +893,6 @@ void DumpConfig(char *name)
 		fprintf(f, "%s", newlines);
 	}
 
-	if (cfg_save_cmds.value) {
-		Config_PrintHeading(f, "S E L E C T E D   S O U R C E S");
-		WriteSourcesConfiguration(f);
-		fprintf(f, "%s", newlines);
-	}
-
 	if (cfg_save_aliases.value) {
 		Config_PrintHeading(f, "A L I A S E S");
 		DumpAliases(f);
@@ -908,6 +900,7 @@ void DumpConfig(char *name)
 	}
 
 	if (cfg_save_cmds.value) {
+		SB_BackendWriteSourceSelection(f);
 		Config_PrintHeading(f, "Q W 2 6 2   H U D");
 		DumpHUD262(f);
 		fprintf(f, "%s", newlines);

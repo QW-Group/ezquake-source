@@ -711,7 +711,6 @@ set(client_headers
         ${SOURCE_DIR}/Ctrl_PageViewer.h
         ${SOURCE_DIR}/Ctrl_Tab.h
         ${SOURCE_DIR}/EX_FileList.h
-        ${SOURCE_DIR}/EX_browser.h
         ${SOURCE_DIR}/sb_backend.h
         ${SOURCE_DIR}/sb_list.h
         ${SOURCE_DIR}/sb_list_dns.h
@@ -794,11 +793,6 @@ set(client
         ${SOURCE_DIR}/Ctrl_ScrollBar.c
         ${SOURCE_DIR}/Ctrl_Tab.c
         ${SOURCE_DIR}/EX_FileList.c
-        ${SOURCE_DIR}/EX_browser.c
-        ${SOURCE_DIR}/EX_browser_net.c
-        ${SOURCE_DIR}/EX_browser_pathfind.c
-        ${SOURCE_DIR}/EX_browser_ping.c
-        ${SOURCE_DIR}/EX_browser_sources.c
         ${SOURCE_DIR}/sb_backend.c
         ${SOURCE_DIR}/sb_list.c
         ${SOURCE_DIR}/sb_list_dns.c
@@ -866,6 +860,7 @@ set(client
         ${SOURCE_DIR}/menu.c
         ${SOURCE_DIR}/menu_browser_servers.c
         ${SOURCE_DIR}/menu_browser_sources.c
+        ${SOURCE_DIR}/menu_create_game.c
         ${SOURCE_DIR}/menu_demo.c
         ${SOURCE_DIR}/menu_ingame.c
         ${SOURCE_DIR}/menu_multiplayer.c
