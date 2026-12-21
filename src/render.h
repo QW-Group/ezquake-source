@@ -247,4 +247,8 @@ typedef struct r_entity_scene_s {
 
 void R_RenderEntityScene(const r_entity_scene_t *scene);
 
+// Skins of alias models in other colours for entity scenes (r_aliasmodel_skins.c)
+texture_ref R_SceneSkin(struct model_s *mod, int skinnum, int top, int bottom);
+void R_SceneSkinsClear(void);
+
 void R_PushDlights(void);
