@@ -259,7 +259,7 @@ qbool R_CharAvailable(wchar num)
 // gl_statechange		= Change the gl state before drawing?
 static float Draw_CharacterBaseW(float x, float y, wchar num, float scale, qbool apply_overall_alpha, qbool bigchar, qbool gl_statechange, qbool proportional)
 {
-	int original_x = x;
+	int original_x = Q_ftoi(x);
 
 	if (FontAlterCharCoordsWide(&x, &y, num, bigchar, scale, proportional)) {
 		return R_Draw_CharacterBase(x, y, num, scale, apply_overall_alpha, bigchar, gl_statechange, proportional);
