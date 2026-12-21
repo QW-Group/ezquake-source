@@ -1146,6 +1146,8 @@ void CL_FinishDownload(void)
 					Sys_remove(cls.downloadtempname);
 				}
 
+				// file lookups must see the new file before the models waiting for it load it
+				filesystemchanged = true;
 				CSQC_Client_ModelDownloadFinished(cls.downloadname);
 			}
 		} else {
