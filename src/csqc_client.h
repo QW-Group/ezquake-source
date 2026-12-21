@@ -256,6 +256,7 @@ void CSQC_Client_BufReset(void);
 
 // 2D graphics (draw.h/r_draw*; coordinates are raw video pixels, like DrawText).
 // Helpers for csqc_builtins.c.
+void CSQC_Client_SetDrawFlag(int flag);
 void CSQC_Client_DrawFill(float x, float y, float w, float h, int r, int g, int b, float alpha);
 qbool CSQC_Client_DrawPic(float x, float y, float w, float h, const char *name, int r, int g, int b, float alpha); // returns: pic found (#322)
 void CSQC_Client_DrawSubPic(float x, float y, float w, float h, const char *name, float srcx, float srcy, float srcw, float srch, int r, int g, int b, float alpha);

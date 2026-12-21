@@ -1221,6 +1221,12 @@ static color_t CSQC_Client_Color(int r, int g, int b, float alpha)
 		(byte)bound(0, b, 255), (byte)bound(0, Q_ftoi(alpha * 255.0f + 0.5f), 255));
 }
 
+// Of the draw flag's low two bits, 1 adds the drawing to the screen; 0, 2 and 3 blend it.
+void CSQC_Client_SetDrawFlag(int flag)
+{
+	Draw_SetAdditive((flag & 3) == 1);
+}
+
 /*
 #324 drawsetcliparea / #325 drawresetcliparea - geometric clipping (GL scissor
 does not fit ezq's deferred 2D pipeline). The clip rectangle is stored in CSQC

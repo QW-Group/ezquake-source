@@ -1054,6 +1054,7 @@ static void CSQC_Drawstring(void)
 	float *g;
 	int r, gg, b;
 	float scale, alpha;
+	int flag;
 	char *s;
 	if (!vm) {
 		return;
@@ -1069,15 +1070,19 @@ static void CSQC_Drawstring(void)
 		gg = (int)(boundf(0, g[OFS_PARM0 + 10], 1) * 255.0f + 0.5f);
 		b = (int)(boundf(0, g[OFS_PARM0 + 11], 1) * 255.0f + 0.5f);
 		alpha = g[OFS_PARM0 + 12];
+		flag = Q_ftoi(g[OFS_PARM0 + 15]);
 	}
 	else {
 		// legacy DP: (pos, text, size, alpha [, flag])
 		r = gg = b = 255;
 		alpha = g[OFS_PARM0 + 9];
+		flag = (vm->argc >= 5) ? Q_ftoi(g[OFS_PARM0 + 12]) : 0;
 	}
 	// size.x over the 8px cell (0 => 1), times the drawfontscale x-multiplier.
 	scale = ((g[OFS_PARM0 + 6] > 0) ? g[OFS_PARM0 + 6] / 8.0f : 1) * CSQC_Client_DrawFontScaleX(vm);
+	CSQC_Client_SetDrawFlag(flag);
 	CSQC_Client_DrawText(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1], s, r, gg, b, alpha, scale);
+	CSQC_Client_SetDrawFlag(0);
 }
 
 /*
@@ -1168,11 +1173,13 @@ static void CSQC_Drawcharacter(void)
 	}
 	g = vm->globals;
 	scale = ((g[OFS_PARM0 + 6] > 0) ? g[OFS_PARM0 + 6] / 8.0f : 1) * CSQC_Client_DrawFontScaleX(vm);
+	CSQC_Client_SetDrawFlag((vm->argc >= 6) ? Q_ftoi(g[OFS_PARM0 + 15]) : 0);
 	CSQC_Client_DrawCharacter(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1], Q_ftoi(g[OFS_PARM0 + 3]),
 		(int)(boundf(0, g[OFS_PARM0 + 9], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 10], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 11], 1) * 255.0f + 0.5f),
 		g[OFS_PARM0 + 12], scale);
+	CSQC_Client_SetDrawFlag(0);
 	vm->globals[OFS_RETURN] = (g[OFS_PARM0 + 3] == 0) ? -1 : 1;
 }
 
@@ -1191,6 +1198,7 @@ static void CSQC_Drawpic(void)
 	}
 	g = vm->globals;
 	name = CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM0 + 3]);
+	CSQC_Client_SetDrawFlag((vm->argc >= 6) ? Q_ftoi(g[OFS_PARM0 + 15]) : 0);
 	vm->globals[OFS_RETURN] = CSQC_Client_DrawPic(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1],
 								  g[OFS_PARM0 + 6], g[OFS_PARM0 + 7], name,
 								  (int)(boundf(0, g[OFS_PARM0 + 9], 1) * 255.0f + 0.5f),
@@ -1199,6 +1207,7 @@ static void CSQC_Drawpic(void)
 								  g[OFS_PARM0 + 12])
 		? 1
 		: 0;
+	CSQC_Client_SetDrawFlag(0);
 }
 
 /*
@@ -1216,6 +1225,7 @@ static void CSQC_Drawsubpic(void)
 	}
 	g = vm->globals;
 	name = CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM0 + 6]);
+	CSQC_Client_SetDrawFlag((vm->argc >= 8) ? Q_ftoi(g[OFS_PARM0 + 21]) : 0);
 	CSQC_Client_DrawSubPic(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1],
 		g[OFS_PARM0 + 3], g[OFS_PARM0 + 4], name,
 		g[OFS_PARM0 + 9], g[OFS_PARM0 + 10], g[OFS_PARM0 + 12], g[OFS_PARM0 + 13],
@@ -1223,6 +1233,7 @@ static void CSQC_Drawsubpic(void)
 		(int)(boundf(0, g[OFS_PARM0 + 16], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 17], 1) * 255.0f + 0.5f),
 		g[OFS_PARM0 + 18]);
+	CSQC_Client_SetDrawFlag(0);
 	vm->globals[OFS_RETURN] = 1;
 }
 
@@ -1239,19 +1250,21 @@ static void CSQC_Drawfill(void)
 		return;
 	}
 	g = vm->globals;
+	CSQC_Client_SetDrawFlag((vm->argc >= 5) ? Q_ftoi(g[OFS_PARM0 + 12]) : 0);
 	CSQC_Client_DrawFill(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1],
 		g[OFS_PARM0 + 3], g[OFS_PARM0 + 4],
 		(int)(boundf(0, g[OFS_PARM0 + 6], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 7], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 8], 1) * 255.0f + 0.5f),
 		g[OFS_PARM0 + 9]);
+	CSQC_Client_SetDrawFlag(0);
 	vm->globals[OFS_RETURN] = 1;
 }
 
 /*
 void(float width, vector pos1, vector pos2, vector rgb, float alpha,
      optional float drawflag) drawline = #315
-Width is ignored (hairline).
+Width is ignored (hairline), and so is drawflag: lines always blend.
 */
 static void CSQC_Drawline(void)
 {
@@ -1387,7 +1400,9 @@ static void CSQC_Drawrawstring(void)
 	gg = (int)(boundf(0, g[OFS_PARM0 + 10], 1) * 255.0f + 0.5f);
 	b = (int)(boundf(0, g[OFS_PARM0 + 11], 1) * 255.0f + 0.5f);
 	scale = ((g[OFS_PARM0 + 6] > 0) ? g[OFS_PARM0 + 6] / 8.0f : 1) * CSQC_Client_DrawFontScaleX(vm);
+	CSQC_Client_SetDrawFlag((vm->argc >= 6) ? Q_ftoi(g[OFS_PARM0 + 15]) : 0);
 	CSQC_Client_DrawRawText(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1], s, r, gg, b, g[OFS_PARM0 + 12], scale);
+	CSQC_Client_SetDrawFlag(0);
 }
 
 /* void(float x, float y, float width, float height) drawsetcliparea = #324 */
