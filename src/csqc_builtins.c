@@ -4358,6 +4358,9 @@ static const struct {
 	} },
 	{ "FTE_QC_CHECKCOMMAND", { { 294, 294 } } },
 	{ "FTE_QC_DIGEST_SHA1", { { 639, 639 } } },
+	{ "FTE_QC_FS_SEARCH_SIZEMTIME", {
+		{ 0, MENUQC_BUILTIN_SEARCH_GETFILESIZE }, { 0, MENUQC_BUILTIN_SEARCH_GETFILEMTIME }
+	} },
 	{ "FTE_QC_HARDWARECURSORS", { { 343, 343 } } },
 	{ "FTE_QC_INFOKEY", { { 80, 0 }, { 81, 0 } } },
 	{ "FTE_STRINGS", {

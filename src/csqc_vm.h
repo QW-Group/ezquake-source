@@ -63,6 +63,8 @@ typedef struct csqcvm_rules_s {
 // CSQC_Client_GetString then reach the pool through vm->host_udata.
 void CSQC_Client_BindStringPool(pr1vm_t *vm, csqc_strpool_t *pool);
 void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool); // module load / unload
+// Stores s like PR1VM_ClientSetString, except that "" stays a non-null string.
+void PR1VM_ClientSetNonNullString(pr1vm_t *vm, int *address, char *s);
 
 // For a host_postcall hook: past the pool's threshold, marks the globals, then the
 // host's roots in markroots (may be NULL) with CSQC_Client_MarkWords, and sweeps.
@@ -98,7 +100,9 @@ enum {
 	CSQCVM_BUILTIN_HTOS,
 	CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX,
 	CSQCVM_BUILTIN_GETCURSORMODE,
-	MENUQC_BUILTIN_CLIPBOARD_SET
+	MENUQC_BUILTIN_CLIPBOARD_SET,
+	MENUQC_BUILTIN_SEARCH_GETFILESIZE,
+	MENUQC_BUILTIN_SEARCH_GETFILEMTIME
 };
 
 extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names

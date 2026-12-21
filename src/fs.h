@@ -91,6 +91,7 @@ qbool FS_FormatOSPath(char *out, size_t size, const char *format, ...);
 vfsfile_t *FS_OpenAssetWithDefaultChecksums(const char *path);
 #endif
 vfsfile_t *FS_OpenGameConfig(const char *path, const char **search_path);
+vfsfile_t *FS_OpenInstalledGameFile(const char *path, const char **search_path, qbool *refused);
 
 // TCP VFS file
 vfsfile_t *FS_OpenTCP(char *name);
@@ -208,6 +209,7 @@ void FS_SaveGameDirectory(char* buffer, int buffer_size);
 extern cvar_t mod_loadmappackages;
 void FS_MapPackage_Mount(const char *bspname);
 qbool FS_MapPackage_Unmount(void);
+qbool FS_MapPackage_IsHandle(const void *handle);
 #endif
 
 #endif // __FS_H__

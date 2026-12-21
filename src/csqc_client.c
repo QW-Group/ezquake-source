@@ -303,6 +303,18 @@ void PR1VM_ClientSetString(pr1vm_t *vm, int *address, char *s)
 	*address = CSQC_Client_AllocTemp(pool, s);
 }
 
+// As PR1VM_ClientSetString, but "" becomes a temp string that tests true.
+void PR1VM_ClientSetNonNullString(pr1vm_t *vm, int *address, char *s)
+{
+	csqc_strpool_t *pool = (csqc_strpool_t *)vm->host_udata;
+
+	if (address && s && !s[0] && pool) {
+		*address = CSQC_Client_AllocTemp(pool, s);
+		return;
+	}
+	PR1VM_ClientSetString(vm, address, s);
+}
+
 // Free every temp string of the instance pool (strzone results included). Must run
 // before the state memset on module load / disconnect.
 void CSQC_Client_FreeStringPool(void)

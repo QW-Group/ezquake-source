@@ -67,4 +67,9 @@ qbool MenuQC_KeyDestMenu(void); // getkeydest is 2
 extern const struct csqcvm_namedbuiltins_s menuqc_named_builtins;
 void MenuQC_RegisterBuiltins(struct pr1vm_s *vm);
 
+// menuqc_files.c
+void MenuQC_RegisterFileBuiltins(struct pr1vm_s *vm);
+// Writes the files open for writing, then closes every file and search.
+void MenuQC_CloseFiles(void);
+
 #endif /* MENUQC_H */

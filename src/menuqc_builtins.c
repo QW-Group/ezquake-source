@@ -28,6 +28,8 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "getcursormode", CSQCVM_BUILTIN_GETCURSORMODE },
 	{ "findkeysforcommandex", CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX },
 	{ "clipboard_set", MENUQC_BUILTIN_CLIPBOARD_SET },
+	{ "search_getfilesize", MENUQC_BUILTIN_SEARCH_GETFILESIZE },
+	{ "search_getfilemtime", MENUQC_BUILTIN_SEARCH_GETFILEMTIME },
 	{ NULL, 0 }
 };
 
@@ -441,4 +443,5 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 601, (builtin_t)MenuQC_Setkeydest); // #601 void(float dest) setkeydest
 	PR1VM_RegisterBuiltin(vm, 602, (builtin_t)MenuQC_Getkeydest); // #602 float() getkeydest
 	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_CLIPBOARD_SET, (builtin_t)MenuQC_Clipboard_Set); // #0 void(float cliptype, string text) clipboard_set
+	MenuQC_RegisterFileBuiltins(vm);
 }

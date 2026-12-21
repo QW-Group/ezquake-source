@@ -512,12 +512,8 @@ byte *FS_LoadGameHeapFile(const char *path, int *len)
 	return FS_LoadFile(FS_OpenGameAsset(path), path, FS_LOAD_HEAP, len);
 }
 
-#ifndef SERVERONLY
-static qbool FS_MapPackage_IsHandle(const void *handle);
-#endif
-
 // refused, when given, is set when the only copy found is in a map package.
-static vfsfile_t *FS_OpenInstalledGameFile(const char *path, const char **search_path, qbool *refused)
+vfsfile_t *FS_OpenInstalledGameFile(const char *path, const char **search_path, qbool *refused)
 {
 	const char *found = NULL;
 	// Configs may be added outside the engine while the file cache is active.
@@ -2757,7 +2753,7 @@ static char map_package_bsp[MAX_QPATH];
 // still reported to the caller that drops data cached from it.
 static qbool map_package_unreported;
 
-static qbool FS_MapPackage_IsHandle(const void *handle)
+qbool FS_MapPackage_IsHandle(const void *handle)
 {
 	return map_package && map_package->handle == handle;
 }
