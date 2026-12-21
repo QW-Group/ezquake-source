@@ -35,6 +35,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define DEMO_FLUSH_CACHE_IF_LESS_THAN_THIS	65536
 #define DEMO_STAGING_DIR ".recording"
 
+/* This slot has no valid player state to use as a delta base. Frame zero is valid. */
+#define MVD_NO_PLAYER_FRAME (-1)
 
 static void sv_demoDir_OnChange(cvar_t *cvar, char *value, qbool *cancel);
 static void OnChange_demo_format(cvar_t *var, char *value, qbool *cancel);
@@ -970,6 +972,17 @@ static void SV_MVDWritePausedTime(demo_frame_t *frame)
 	}
 }
 
+static const int mvd_full_player_fields =
+	(DF_ORIGIN << 0) | (DF_ORIGIN << 1) | (DF_ORIGIN << 2)
+	| (DF_ANGLES << 0) | (DF_ANGLES << 1) | (DF_ANGLES << 2)
+	| DF_EFFECTS | DF_SKINNUM | DF_WEAPONFRAME | DF_MODEL;
+
+/* After a gap the client may have discarded the previous player state. */
+static qbool SV_MVD_HasPlayerBase(int slot, int frame)
+{
+	return frame > 0 && demo.clients[slot].parsecount == frame - 1;
+}
+
 /*
 ====================
 SV_MVDWritePackets
@@ -1017,9 +1030,6 @@ static qbool SV_MVDWritePacketsEx (int num)
 		{
 			if (cl->parsecount != demo.lastwritten)
 				continue; // not valid
-
-			if (!cl->parsecount && svs.clients[i].state != cs_spawned)
-				continue; // not valid, occur on first frame
 
 			nexttime = playertime = time1 - cl->sec;
 
@@ -1069,6 +1079,8 @@ static qbool SV_MVDWritePacketsEx (int num)
 
 			// now write it to buf
 			flags = cl->flags;
+			if (!SV_MVD_HasPlayerBase(i, demo.lastwritten))
+				flags |= mvd_full_player_fields;
 
 			for (j = 0; j < 3; j++)
 				if (origin[j] != last_cl->origin[j])
@@ -1235,7 +1247,12 @@ void SV_MVD_FlushCurrentFrame(void)
 	SV_MVDWritePackets(demo.parsecount - demo.lastwritten + 1);
 	frame->paused = false;
 	frame->pause_duration = 0;
-	demo.curtime = curtime;
+	/* SV_SendDemoMessage schedules frames from demo.curtime. Resetting it on a
+	 * classic late join would delay the next world update for everyone.
+	 * RD sends a snapshot immediately on join. During a pause, advance the
+	 * clock so the next flush won't count the same pause interval twice. */
+	if (sv.paused || SV_MVD_UsesRD())
+		demo.curtime = curtime;
 	demo.time = sv.time;
 }
 
@@ -1583,19 +1600,24 @@ void MVD_PlayerReset(int player)
 		return;
 	}
 
-	memset(&(demo.clients[player]), 0, sizeof(demo.clients[0]));
+	demo.clients[player].parsecount = MVD_NO_PLAYER_FRAME;
 	demo.resend_player_stats[player] = true;
 }
 
 qbool SV_MVD_Record (mvddest_t *dest, qbool mapchange)
 {
+	const qbool joining = dest && sv.mvdrecording;
 	int i;
 
 	if (sv.demo_format < 0) {
 		Con_Printf("Cannot record: selected MVD format is unsupported for this output.\n");
 		return false;
 	}
-	if (!mapchange && dest && sv.mvdrecording && SV_MVD_UsesRD()) {
+	/* A map change reuses existing destinations. Only a new recording supplies one. */
+	if (mapchange != (dest == NULL))
+		return false;
+
+	if (joining && SV_MVD_UsesRD()) {
 		/* Bring old outputs to the new destination's snapshot base first. */
 		SV_MVD_FlushCurrentFrame();
 		if (!SV_MVD_WriteRDEntities(false)) {
@@ -1604,16 +1626,19 @@ qbool SV_MVD_Record (mvddest_t *dest, qbool mapchange)
 		}
 		DestFlush(true);
 	}
-
-	if (mapchange)
-	{
-		if (dest) // during mapchange dest must be NULL
-			return false;
-	}
-	else
-	{
-		if (!dest) // in non mapchange dest must be not NULL
-			return false;
+	else if (joining) {
+		/* Drain completed frames separately so the backlog fits in the output caches. */
+		while (sv.mvdrecording && demo.lastwritten < demo.parsecount) {
+			if (!SV_MVDWritePackets(1))
+				return false;
+			DestFlush(false);
+		}
+		/* DestFlush can drop the last output. In that case start fresh below. */
+		if (sv.mvdrecording) {
+			SV_MVD_FlushCurrentFrame();
+			/* Classic signon has no packetentities. Send a full frame next. */
+			demo.recorder.delta_sequence = -1;
+		}
 	}
 
 	// If we initialize MVD recording, then reset some data structs
@@ -1632,6 +1657,11 @@ qbool SV_MVD_Record (mvddest_t *dest, qbool mapchange)
 		SV_ClearEntityHistory(&demo.recorder);
 		SV_ClearServerinfoQueue(&demo.recorder.serverinfo_queue);
 		memset(&demo, 0, offsetof(demo_t, mem_set_point));
+		/* Frame zero is valid. Empty slots must not look like sampled players. */
+		for (i = 0; i < MAX_CLIENTS; i++) {
+			demo.frames[0].clients[i].parsecount = MVD_NO_PLAYER_FRAME;
+			demo.clients[i].parsecount = MVD_NO_PLAYER_FRAME;
+		}
 		if (sv.demo_format == 1) {
 			demo.prevtime = sv.time;
 			demo.curtime = curtime;
@@ -2129,69 +2159,63 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 		SZ_Clear (&buf);
 	}
 
-	// this set proper model origin and angles etc for players
+	// Send complete player states, including fields omitted by the last delta.
 	for (i = 0; !SV_MVD_UsesRD() && i < MAX_CLIENTS; i++)
 	{
-		vec3_t origin, angles;
+		demo_client_t state;
 		int j, flags;
 
-		player = svs.clients + i;
-		ent = player->edict;
+		/* Draining queued frames may have restored the previous occupant's state. */
+		if (demo.resend_player_stats[i])
+			demo.clients[i].parsecount = MVD_NO_PLAYER_FRAME;
 
-		if (player->state != cs_spawned)
+		player = svs.clients + i;
+		if (player->state != cs_spawned || player->spectator)
 			continue;
 
-		if (player->spectator)
-			continue; // ignore specs
-
-		flags =   (DF_ORIGIN << 0) | (DF_ORIGIN << 1) | (DF_ORIGIN << 2)
-				| (DF_ANGLES << 0) | (DF_ANGLES << 1) | (DF_ANGLES << 2)
-				| DF_EFFECTS | DF_SKINNUM 
-				| (ent->v->health <= 0 ? DF_DEAD : 0)
-				| (ent->v->mins[2] != -24 ? DF_GIB : 0)
-				| DF_WEAPONFRAME | DF_MODEL;
-
-		VectorCopy(ent->v->origin, origin);
-		VectorCopy(ent->v->angles, angles);
-		angles[0] *= -3;
-#ifdef USE_PR2
-		if( player->isBot )
-			VectorCopy(ent->v->v_angle, angles);
-#endif
-		angles[2] = 0; // no roll angle
-
-		if (ent->v->health <= 0)
-		{	// don't show the corpse looking around...
-			angles[0] = 0;
-			angles[1] = ent->v->angles[1];
-			angles[2] = 0;
+		if (SV_MVD_HasPlayerBase(i, demo.parsecount)) {
+			state = demo.clients[i];
 		}
+		else {
+			/* Live HUD values can fall to zero before the first sample. */
+			demo.resend_player_stats[i] = true;
+			ent = player->edict;
+			VectorCopy(ent->v->origin, state.origin);
+			VectorCopy(ent->v->angles, state.angles);
+			state.angles[0] *= -3;
+#ifdef USE_PR2
+			if (player->isBot)
+				VectorCopy(ent->v->v_angle, state.angles);
+#endif
+			state.angles[2] = 0;
+			if (ent->v->health <= 0) {
+				state.angles[0] = 0;
+				state.angles[1] = ent->v->angles[1];
+			}
+			state.flags = (ent->v->health <= 0 ? DF_DEAD : 0) | (ent->v->mins[2] != -24 ? DF_GIB : 0);
+			state.frame = ent->v->frame;
+			state.model = ent->v->modelindex;
+			state.skinnum = ent->v->skin;
+			state.effects = ent->v->effects;
+			state.weaponframe = ent->v->weaponframe;
+		}
+
+		flags = mvd_full_player_fields | (state.flags & (DF_DEAD | DF_GIB));
 
 		MSG_WriteByte (&buf, svc_playerinfo);
 		MSG_WriteByte (&buf, i);
 		MSG_WriteShort (&buf, flags);
+		MSG_WriteByte (&buf, state.frame);
 
-		MSG_WriteByte (&buf, ent->v->frame);
+		for (j = 0; j < 3; j++)
+			MSG_WriteCoord (&buf, state.origin[j]);
+		for (j = 0; j < 3; j++)
+			MSG_WriteAngle16 (&buf, state.angles[j]);
 
-		for (j = 0 ; j < 3 ; j++)
-			if (flags & (DF_ORIGIN << j))
-				MSG_WriteCoord (&buf, origin[j]);
-
-		for (j = 0 ; j < 3 ; j++)
-			if (flags & (DF_ANGLES << j))
-				MSG_WriteAngle16 (&buf, angles[j]);
-
-		if (flags & DF_MODEL)
-			MSG_WriteByte (&buf, ent->v->modelindex);
-
-		if (flags & DF_SKINNUM)
-			MSG_WriteByte (&buf, ent->v->skin);
-
-		if (flags & DF_EFFECTS)
-			MSG_WriteByte (&buf, ent->v->effects);
-
-		if (flags & DF_WEAPONFRAME)
-			MSG_WriteByte (&buf, ent->v->weaponframe);
+		MSG_WriteByte (&buf, state.model);
+		MSG_WriteByte (&buf, state.skinnum);
+		MSG_WriteByte (&buf, state.effects);
+		MSG_WriteByte (&buf, state.weaponframe);
 
 		if (buf.cursize > MAX_MSGLEN/2)
 		{
@@ -2227,34 +2251,43 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 		if (player->spectator)
 			continue;
 
-		memset(statsi, 0, sizeof(statsi));
+		if (!SV_MVD_UsesRD() && SV_MVD_HasPlayerBase(i, demo.parsecount)) {
+			memcpy(statsi, demo.stats[i], sizeof(statsi));
 #ifdef SV_HAS_CSQC
-		memset(statsf, 0, sizeof(statsf));
-		memset((void *)statss, 0, sizeof(statss));
+			memcpy(statsf, demo.statsf[i], sizeof(statsf));
+			memcpy((void *)statss, demo.statss[i], sizeof(statss));
 #endif
-
-		statsi[STAT_HEALTH]       = ent->v->health;
-		statsi[STAT_WEAPON]       = SV_ModelIndex(PR_GetEntityString(ent->v->weaponmodel));
-		statsi[STAT_AMMO]         = ent->v->currentammo;
-		statsi[STAT_ARMOR]        = ent->v->armorvalue;
-		statsi[STAT_SHELLS]       = ent->v->ammo_shells;
-		statsi[STAT_NAILS]        = ent->v->ammo_nails;
-		statsi[STAT_ROCKETS]      = ent->v->ammo_rockets;
-		statsi[STAT_CELLS]        = ent->v->ammo_cells;
-		statsi[STAT_ACTIVEWEAPON] = ent->v->weapon;
-
-		/* RD carries corpse/gib viewheight explicitly instead of legacy flags. */
-		if (ent->v->health > 0 || SV_MVD_UsesRD()) {
-			statsi[STAT_VIEWHEIGHT] = ent->v->view_ofs[2];
 		}
+		else {
+			memset(statsi, 0, sizeof(statsi));
+#ifdef SV_HAS_CSQC
+			memset(statsf, 0, sizeof(statsf));
+			memset((void *)statss, 0, sizeof(statss));
+#endif
 
-		statsi[STAT_ITEMS] = SV_ItemsStat(ent);
+			statsi[STAT_HEALTH]       = ent->v->health;
+			statsi[STAT_WEAPON]       = SV_ModelIndex(PR_GetEntityString(ent->v->weaponmodel));
+			statsi[STAT_AMMO]         = ent->v->currentammo;
+			statsi[STAT_ARMOR]        = ent->v->armorvalue;
+			statsi[STAT_SHELLS]       = ent->v->ammo_shells;
+			statsi[STAT_NAILS]        = ent->v->ammo_nails;
+			statsi[STAT_ROCKETS]      = ent->v->ammo_rockets;
+			statsi[STAT_CELLS]        = ent->v->ammo_cells;
+			statsi[STAT_ACTIVEWEAPON] = ent->v->weapon;
+
+			/* RD carries corpse/gib viewheight explicitly instead of legacy flags. */
+			if (ent->v->health > 0 || SV_MVD_UsesRD()) {
+				statsi[STAT_VIEWHEIGHT] = ent->v->view_ofs[2];
+			}
+
+			statsi[STAT_ITEMS] = SV_ItemsStat(ent);
 
 #ifdef SV_HAS_CSQC
-		// clientstat/pointerstat registered stats (32..255) for the recorder.
-		if (SV_WantsQCStats (&demo.recorder))
-			SV_UpdateQCStats (ent, statsi, statsf, statss);
+			// clientstat/pointerstat registered stats (32..255) for the recorder.
+			if (SV_WantsQCStats (&demo.recorder))
+				SV_UpdateQCStats (ent, statsi, statsf, statss);
 #endif
+		}
 
 		// legacy 32 stats unless the recorder is explicitly CSQC
 #ifdef SV_HAS_CSQC
@@ -2341,6 +2374,11 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 	MSG_WriteString (&buf, "skins\n");
 
 	SV_WriteRecordMVDMessage (&buf);
+
+	/* Like QTV, advance only the joining viewer past frame zero. Otherwise
+	 * a same-tick player delta can discard the player state from signon. */
+	if (dest && dest->nextdest && !SV_MVD_UsesRD())
+		MVD_WriteMessage(NULL, 5);
 
 //	SV_WriteSetMVDMessage();
 
