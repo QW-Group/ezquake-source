@@ -24,6 +24,7 @@
 #include "cl_tent.h"
 #include "r_part_script.h"
 #include "gl_model.h"
+#include "r_buffers.h"
 #include "tr_types.h"
 #include "crc.h"
 #include "sha1.h"
@@ -5006,7 +5007,8 @@ static qbool CSQC_Edict_To_Entity(pr1vm_t *vm, int e, entity_t *ent)
 			model = (midx != 0) ? CSQC_Client_ModelForIndex(midx) : NULL;
 		}
 	}
-	if (!model) {
+	// an alias model loaded after the alias model buffers were built waits for the next build
+	if (!model || (model->type == mod_alias && buffers.supported && !R_AliasModelInBuffers(model))) {
 		return false;
 	}
 

@@ -2406,6 +2406,8 @@ int CSQC_Client_ModelIndex(const char *name)
 	// "!= 0" means "registered", not "loaded". Tolerant: a found non-model file
 	// becomes a stub instead of Host_Error.
 	m = Mod_ForNameTolerant(name, false);
+	// Not in the map's model lists, which the alias model buffers are built from
+	R_KeepAliasModel(m, r_alias_keeper_csqc);
 	strlcpy(s_modelnames[s_nmodels], name, MAX_QPATH);
 	s_models[s_nmodels] = m;
 	return -(++s_nmodels);
@@ -2468,6 +2470,7 @@ void CSQC_Client_ModelReset(void)
 	memset(s_modelnames, 0, sizeof(s_modelnames));
 	memset(s_models, 0, sizeof(s_models));
 	s_nmodels = 0;
+	R_ReleaseAliasModels(r_alias_keeper_csqc);
 	CSQC_Client_PicSizeReset(); // #318 size cache (per module load)
 	s_viewmodel_type_warned = false;
 }
@@ -2508,6 +2511,7 @@ void CSQC_Client_ModelDownloadFinished(const char *downloadname)
 			continue;
 		}
 		s_models[i] = Mod_ForNameTolerant(s_modelnames[i], false);
+		R_KeepAliasModel(s_models[i], r_alias_keeper_csqc);
 	}
 
 	// Server precache (#77 / svc_precache): refill cl.model_precache for a matching
@@ -2518,6 +2522,9 @@ void CSQC_Client_ModelDownloadFinished(const char *downloadname)
 		}
 		if (!strcmp(cl.model_name[i], raw)) {
 			cl.model_precache[i] = Mod_ForNameTolerant(cl.model_name[i], false);
+			if (cl.worldmodel) {
+				R_AliasModelListedLate(cl.model_precache[i]);
+			}
 		}
 	}
 }
@@ -7371,6 +7378,10 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 				}
 			}
 			cl.model_precache[pidx] = m;
+			// Once the map is loaded, its alias model buffers were built without it
+			if (cl.worldmodel) {
+				R_AliasModelListedLate(m);
+			}
 		}
 	}
 	else if (ptype == FTEPC_SOUND) {
