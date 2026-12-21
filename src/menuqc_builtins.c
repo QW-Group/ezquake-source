@@ -461,4 +461,5 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_CLIPBOARD_GET, (builtin_t)MenuQC_Clipboard_Get); // #0 void(float cliptype) clipboard_get
 	MenuQC_RegisterFileBuiltins(vm);
 	MenuQC_RegisterServerListBuiltins(vm);
+	MenuQC_RegisterWebBuiltins(vm);
 }

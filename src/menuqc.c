@@ -91,6 +91,7 @@ static byte s_found_digest[16];
 static qbool s_gamedir_changed;
 
 static cvar_t forceqmenu = { "forceqmenu", "0", CVAR_NOTFROMSERVER };
+cvar_t pr_enable_uriget = { "pr_enable_uriget", "1", CVAR_NOTFROMSERVER };
 
 extern cvar_t in_builtinkeymap;
 
@@ -165,6 +166,7 @@ static void MenuQC_Free(void)
 {
 	MenuQC_CloseFiles();
 	MenuQC_ClearServerList();
+	MenuQC_CancelRequests();
 	MenuQC_RemoveCommands();
 	PR1VM_UnLoad(&s_menu.vm);
 	CSQC_Client_FreeTempStrings(&s_menu.strpool);
@@ -539,6 +541,7 @@ void MenuQC_Frame(void)
 	if (s_menu.paste) {
 		MenuQC_DeliverPaste();
 	}
+	MenuQC_WebFrame();
 	if (s_gamedir_changed) {
 		s_gamedir_changed = false;
 		data = FS_LoadInstalledGameFile(MENUQC_PROGS, &size, NULL);
@@ -592,6 +595,41 @@ void MenuQC_Draw(void)
 	MenuQC_Run(s_menu.func_draw, NULL);
 	s_menu.drawing = false;
 	CSQC_Client_SwapClipArea(&clip);
+}
+
+qbool MenuQC_UriGetCallback(float id, float status, char *data, int bytes, int self)
+{
+	pr1vm_t *vm = &s_menu.vm;
+	int fnum, oldself = 0;
+
+	if (!MenuQC_Ready()) {
+		return false;
+	}
+	if (!(fnum = MenuQC_FindFunction("URI_Get_Callback"))) {
+		Con_Printf("MenuQC: URI_Get_Callback missing\n");
+		return true;
+	}
+	vm->globals[OFS_PARM0] = id;
+	vm->globals[OFS_PARM1] = status;
+	if (data) {
+		PR1VM_ClientSetTempBytes(vm, (int *)&vm->globals[OFS_PARM2], data, (size_t)bytes);
+	}
+	else {
+		*(int *)&vm->globals[OFS_PARM2] = 0;
+	}
+	*(int *)&vm->globals[OFS_PARM3] = bytes;
+	if (s_menu.global_self >= 0) {
+		oldself = *(int *)&vm->globals[s_menu.global_self];
+		*(int *)&vm->globals[s_menu.global_self] = self;
+	}
+	MenuQC_Call(fnum, NULL);
+	if (!MenuQC_Ready()) {
+		return false;
+	}
+	if (s_menu.global_self >= 0) {
+		*(int *)&vm->globals[s_menu.global_self] = oldself;
+	}
+	return true;
 }
 
 void MenuQC_RendererRestarted(const char *description)
@@ -1037,6 +1075,7 @@ void MenuQC_Init(void)
 {
 	Cvar_SetCurrentGroup(CVAR_GROUP_MENU);
 	Cvar_Register(&forceqmenu);
+	Cvar_Register(&pr_enable_uriget);
 	Cvar_ResetCurrentGroup();
 
 	Cmd_AddCommand("menu_restart", MenuQC_Restart_f);

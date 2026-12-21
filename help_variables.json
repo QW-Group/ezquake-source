@@ -14907,6 +14907,22 @@
         }
       ]
     },
+    "pr_enable_uriget": {
+      "default": "1",
+      "desc": "Lets menu.dat make HTTP and HTTPS requests with uri_get and uri_post.",
+      "group-id": "17",
+      "type": "boolean",
+      "values": [
+        {
+          "description": "every request is refused",
+          "name": "false"
+        },
+        {
+          "description": "menu.dat can make requests",
+          "name": "true"
+        }
+      ]
+    },
     "qconsole_log_say": {
       "default": "0",
       "desc": "Log chat messages into the main server console log.",

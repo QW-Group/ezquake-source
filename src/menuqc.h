@@ -64,6 +64,8 @@ void MenuQC_SetKeyDest(qbool menu); // setkeydest 2 or 0
 qbool MenuQC_KeyDestMenu(void); // getkeydest is 2
 // clipboard_get: paste events at the start of the next frame, if the module has Menu_InputEvent.
 void MenuQC_QueuePaste(const char *text);
+// URI_Get_Callback(id, status, data, bytes) with self as given; false when the module is gone.
+qbool MenuQC_UriGetCallback(float id, float status, char *data, int bytes, int self);
 
 // menuqc_builtins.c
 extern const struct csqcvm_namedbuiltins_s menuqc_named_builtins;
@@ -78,5 +80,12 @@ void MenuQC_CloseFiles(void);
 void MenuQC_RegisterServerListBuiltins(struct pr1vm_s *vm);
 // Forgets the module's view, masks, sort and custom keys.
 void MenuQC_ClearServerList(void);
+
+// menuqc_web.c
+void MenuQC_RegisterWebBuiltins(struct pr1vm_s *vm);
+// Passes each finished request to the module.
+void MenuQC_WebFrame(void);
+// Drops every request, none of them calls back.
+void MenuQC_CancelRequests(void);
 
 #endif /* MENUQC_H */
