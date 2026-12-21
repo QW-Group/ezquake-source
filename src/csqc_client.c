@@ -1297,13 +1297,7 @@ qbool CSQC_Client_DrawPic(float x, float y, float w, float h, const char *name, 
 	if (w < 0 || h < 0) {
 		sx = w / (float)pic->width;
 		sy = h / (float)pic->height;
-		if (r == 255 && g == 255 && b == 255) {
-			Draw_SAlphaSubPic2(x, y, pic, 0, 0, pic->width, pic->height, sx, sy, a);
-		}
-		else {
-			Draw_SColoredSubPic2(x, y, pic, 0, 0, pic->width, pic->height, sx, sy,
-				bound(0, r, 255), bound(0, g, 255), bound(0, b, 255), a);
-		}
+		Draw_SColoredSubPicFloat(x, y, pic, 0, 0, pic->width, pic->height, sx, sy, r, g, b, a);
 		return true;
 	}
 	if (w == 0 || h == 0) {
@@ -1324,13 +1318,7 @@ qbool CSQC_Client_DrawPic(float x, float y, float w, float h, const char *name, 
 	srcy = (dy - y) / sy;
 	srcw = dw / sx;
 	srch = dh / sy;
-	if (r == 255 && g == 255 && b == 255) {
-		Draw_SAlphaSubPic2(dx, dy, pic, Q_ftoi(srcx), Q_ftoi(srcy), Q_ftoi(srcw), Q_ftoi(srch), sx, sy, a);
-	}
-	else {
-		Draw_SColoredSubPic2(dx, dy, pic, Q_ftoi(srcx), Q_ftoi(srcy), Q_ftoi(srcw), Q_ftoi(srch), sx, sy,
-			bound(0, r, 255), bound(0, g, 255), bound(0, b, 255), a);
-	}
+	Draw_SColoredSubPicFloat(dx, dy, pic, srcx, srcy, srcw, srch, sx, sy, r, g, b, a);
 	return true;
 }
 
@@ -1347,7 +1335,7 @@ void CSQC_Client_DrawSubPic(float x, float y, float w, float h, const char *name
 		return;
 	}
 	// #328: srcpos/srcsize are normalized (0..1) texture coordinates.
-	// Draw_SAlphaSubPic2 takes the source rect in pixels, so scale it up first.
+	// Draw_SColoredSubPicFloat takes the source rect in texels, so scale it up first.
 	srcx *= pic->width;
 	srcy *= pic->height;
 	srcw *= pic->width;
@@ -1356,13 +1344,7 @@ void CSQC_Client_DrawSubPic(float x, float y, float w, float h, const char *name
 	if (w < 0 || h < 0) {
 		ssx = w / srcw;
 		ssy = h / srch;
-		if (r == 255 && g == 255 && b == 255) {
-			Draw_SAlphaSubPic2(x, y, pic, Q_ftoi(srcx), Q_ftoi(srcy), Q_ftoi(srcw), Q_ftoi(srch), ssx, ssy, a);
-		}
-		else {
-			Draw_SColoredSubPic2(x, y, pic, Q_ftoi(srcx), Q_ftoi(srcy), Q_ftoi(srcw), Q_ftoi(srch), ssx, ssy,
-				bound(0, r, 255), bound(0, g, 255), bound(0, b, 255), a);
-		}
+		Draw_SColoredSubPicFloat(x, y, pic, srcx, srcy, srcw, srch, ssx, ssy, r, g, b, a);
 		return;
 	}
 	if (w == 0 || h == 0) {
@@ -1382,13 +1364,7 @@ void CSQC_Client_DrawSubPic(float x, float y, float w, float h, const char *name
 	nsy = srcy + ((dy - y) / h) * srch;
 	nsw = (dw / w) * srcw;
 	nsh = (dh / h) * srch;
-	if (r == 255 && g == 255 && b == 255) {
-		Draw_SAlphaSubPic2(dx, dy, pic, Q_ftoi(nsx), Q_ftoi(nsy), Q_ftoi(nsw), Q_ftoi(nsh), ssx, ssy, a);
-	}
-	else {
-		Draw_SColoredSubPic2(dx, dy, pic, Q_ftoi(nsx), Q_ftoi(nsy), Q_ftoi(nsw), Q_ftoi(nsh), ssx, ssy,
-			bound(0, r, 255), bound(0, g, 255), bound(0, b, 255), a);
-	}
+	Draw_SColoredSubPicFloat(dx, dy, pic, nsx, nsy, nsw, nsh, ssx, ssy, r, g, b, a);
 }
 
 void CSQC_Client_DrawCharacter(float x, float y, int ch, int r, int g, int b, float alpha, float scale)
