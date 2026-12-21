@@ -888,6 +888,9 @@ qbool SCR_UpdateScreenPrePlayerView (void)
 
 	host_screenupdatecount++;  // For HUD.
 
+	// An error that unwinds out of a draw can leave the additive mode set.
+	Draw_SetAdditive(false);
+
 	// Check for vid changes.
 	if (oldfov != scr_fov.value) 
 	{

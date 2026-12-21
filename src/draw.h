@@ -85,6 +85,7 @@ byte* COLOR_TO_RGBA_PREMULT(color_t i, byte rgba[4]);
 float* COLOR_TO_FLOATVEC_PREMULT(color_t i, float rgba[4]);
 void Draw_SetOverallAlpha(float opacity);
 float Draw_MultiplyOverallAlpha(float alpha);
+void Draw_SetAdditive(qbool additive);
 
 void Draw_Init(void);
 void Draw_Shutdown(void);

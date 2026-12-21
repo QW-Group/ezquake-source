@@ -328,6 +328,14 @@ float Draw_MultiplyOverallAlpha(float alpha)
 	return old;
 }
 
+qbool draw_additive = false;
+
+// Images and fills drawn while this is set are added to what is under them.
+void Draw_SetAdditive(qbool additive)
+{
+	draw_additive = additive;
+}
+
 void Draw_EnableScissorRectangle(float x, float y, float width, float height)
 {
 	float resdif_w = (glwidth / (float)vid.conwidth);
