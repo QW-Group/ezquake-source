@@ -1092,8 +1092,29 @@ static void CL_WriteRecordMVDStatsMessage (sizebuf_t *msg, int client)
 	CL_MVD_DemoWrite (msg->data, msg->cursize);
 }
 
+static qbool CL_BuildMVDPacketEntities(sizebuf_t *msg)
+{
+	const packet_entities_t *packet = &cl.frames[cls.netchan.incoming_sequence & UPDATE_MASK].packet_entities;
+	int i;
+
+	MSG_WriteByte(msg, svc_packetentities);
+	for (i = 0; i < packet->num_entities; ++i) {
+		// The encoder can revert a skipped entity to its baseline. Keep the playback frame intact.
+		entity_state_t state = packet->entities[i];
+		int start = msg->cursize;
+
+		MSG_WriteDeltaEntity(&cl_entities[state.number].baseline, &state, msg, true,
+			cls.fteprotocolextensions, cls.mvdprotocolextensions1);
+		if (msg->cursize == start || msg->cursize + 2 > MAX_MVD_SIZE) {
+			return false;
+		}
+	}
+	MSG_WriteShort(msg, 0);
+	return true;
+}
+
 // TODO: Split this up?
-void CL_WriteMVDStartupData(void)
+static void CL_WriteMVDStartupData(sizebuf_t *entities)
 {
 	sizebuf_t	buf;
 	unsigned char buf_data[MAX_MSGLEN * 4];
@@ -1517,29 +1538,7 @@ void CL_WriteMVDStartupData(void)
 		CL_WriteRDCurrentState(true, 0);
 	}
 	else {
-		int ent_index, ent_total;
-		entity_state_t *ent_state;
-
-		// Write the ID byte for a delta entity operation to the demo.
-		MSG_WriteByte (&buf, svc_packetentities);
-
-		// Get the entities list from the frame.
-		ent_state = cl.frames[cls.netchan.incoming_sequence & UPDATE_MASK].packet_entities.entities;
-		ent_total = cl.frames[cls.netchan.incoming_sequence & UPDATE_MASK].packet_entities.num_entities;
-
-		// Write all the entity changes since last packet entity message.
-		for (ent_index = 0; ent_index < ent_total; ent_index++, ent_state++) {
-			MSG_WriteDeltaEntity(&cl_entities[ent_state->number].baseline, ent_state, &buf, true, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
-		}
-
-		// End of packetentities.
-		MSG_WriteShort (&buf, 0);
-	}
-
-	if (buf.cursize)
-	{
-		CL_WriteRecordMVDMessage (&buf);
-		SZ_Clear (&buf);
+		CL_WriteRecordMVDMessage(entities);
 	}
 
 	// Get the client to check and download skins
@@ -1634,9 +1633,21 @@ void CL_RecordMvd_f(void)
 		// Start recording to the specified demo name.
 		//
 		{
+			byte data[MSG_BUF_SIZE];
+			sizebuf_t entities;
+
 			if (cls.state != ca_active && cls.state != ca_disconnected)
 			{
 				Com_Printf ("Cannot record whilst connecting\n");
+				return;
+			}
+
+			// Check the full snapshot before stopping a recording or truncating the output file.
+			// MSG_BUF_SIZE leaves room for the encoder's space check beyond MAX_MVD_SIZE.
+			SZ_Init(&entities, data, sizeof(data));
+			if (cls.state == ca_active && !(cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+				&& !CL_BuildMVDPacketEntities(&entities)) {
+				Com_Printf("Cannot record MVD: entity snapshot does not fit in one message\n");
 				return;
 			}
 
@@ -1674,7 +1685,7 @@ void CL_RecordMvd_f(void)
 
 			// If we're active, write startup data right away.
 			if (cls.state == ca_active)
-				CL_WriteMVDStartupData();
+				CL_WriteMVDStartupData(&entities);
 
 			Com_Printf ("Recording to %s\n", nameext);
 			break;
