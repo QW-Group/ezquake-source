@@ -3050,6 +3050,8 @@ void CL_Frame(double time)
 
 	VID_ReloadCheck();
 
+	R_AliasModelBuffersFrame();
+
 	R_ParticleFrame();
 
 	buffers.StartFrame();

@@ -217,4 +217,16 @@ void R_CSQC_ApplyModuleView(void);
 void R_NewMap(qbool vid_restart);
 void R_NewMapPreLoad(void);
 
+// Alias models loaded outside the map's model lists, kept in the alias model buffers (r_aliasmodel_mesh.c)
+typedef enum {
+	r_alias_keeper_csqc = 1
+} r_alias_keeper_t;
+qbool R_KeepAliasModel(struct model_s *mod, r_alias_keeper_t keeper);
+void R_ReleaseAliasModels(r_alias_keeper_t keeper);
+int R_KeptAliasModelCount(void);
+struct model_s *R_KeptAliasModel(int i);
+void R_AliasModelListedLate(struct model_s *mod);
+qbool R_AliasModelInBuffers(struct model_s *mod);
+void R_AliasModelBuffersFrame(void);
+
 void R_PushDlights(void);

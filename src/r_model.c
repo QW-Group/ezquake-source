@@ -205,7 +205,7 @@ void Mod_TouchModel(char *name)
 	Mod_FindName(name);
 }
 
-void Mod_ReloadModels(qbool vid_restart)
+static void Mod_ReloadListedModels(qbool crash)
 {
 	int i;
 
@@ -224,7 +224,7 @@ void Mod_ReloadModels(qbool vid_restart)
 					Q_free(mod->cached_data);
 				}
 			}
-			Mod_LoadModel(mod, true);
+			Mod_LoadModel(mod, crash);
 		}
 	}
 
@@ -238,7 +238,7 @@ void Mod_ReloadModels(qbool vid_restart)
 					Q_free(mod->cached_data);
 				}
 			}
-			Mod_LoadModel(mod, true);
+			Mod_LoadModel(mod, crash);
 		}
 	}
 
@@ -252,9 +252,30 @@ void Mod_ReloadModels(qbool vid_restart)
 					Q_free(mod->cached_data);
 				}
 			}
-			Mod_LoadModel(mod, true);
+			Mod_LoadModel(mod, crash);
 		}
 	}
+
+	// a kept model whose file went missing is left out, not an error
+	for (i = 0; i < R_KeptAliasModelCount(); i++) {
+		model_t* mod = R_KeptAliasModel(i);
+
+		if (mod && mod->vertsInVBO && !mod->temp_vbo_buffer) {
+			Q_free(mod->cached_data);
+			Mod_LoadModel(mod, false);
+		}
+	}
+}
+
+void Mod_ReloadModels(qbool vid_restart)
+{
+	Mod_ReloadListedModels(true);
+}
+
+// Leaves out a model whose file went missing
+void Mod_ReloadPresentModels(void)
+{
+	Mod_ReloadListedModels(false);
 }
 
 //Loads a model into the cache
