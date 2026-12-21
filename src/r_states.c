@@ -173,6 +173,10 @@ static void R_Initialise2DStates(void)
 	state = R_CopyRenderingState(r_state_hud_images_alphatested_glc_non_glsl, r_state_hud_images_alphatested_glc, "glcAlphaTestedImageDrawStateNonGLSL");
 	state->vao_id = vao_hud_images_non_glsl;
 
+	// The texture and colour are premultiplied, so the alpha scales the colour again
+	state = R_CopyRenderingState(r_state_hud_images_additive_glc_non_glsl, r_state_hud_images_glc_non_glsl, "glcAdditiveImageDrawStateNonGLSL");
+	state->blendFunc = r_blendfunc_src_src_alpha_dest_one;
+
 #ifdef RENDERER_OPTION_CLASSIC_OPENGL
 	state = R_InitRenderingState(r_state_postprocess_bloom1, true, "glcBloomState", postprocess_vao);
 	state->depth.test_enabled = false;

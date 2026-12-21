@@ -8,6 +8,7 @@ layout(location = 3) in int inFlags;
 out vec2 TextureCoord;
 out vec4 Colour;
 out float AlphaTest;
+out float Additive;
 #ifdef MIXED_SAMPLING
 flat out int IsNearest;
 #endif
@@ -21,4 +22,5 @@ void main()
 	IsNearest = (inFlags & IMAGEPROG_FLAGS_NEAREST) != 0 ? 1 : 0;
 #endif
 	AlphaTest = (inFlags & IMAGEPROG_FLAGS_TEXT) * r_alphatestfont + (inFlags & IMAGEPROG_FLAGS_ALPHATEST);
+	Additive = float(inFlags & IMAGEPROG_FLAGS_ADDITIVE);
 }

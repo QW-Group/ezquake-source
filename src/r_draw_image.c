@@ -65,13 +65,14 @@ void R_DrawImage(float x, float y, float width, float height, float tex_s, float
 	}
 
 	flags |= (alpha_test ? IMAGEPROG_FLAGS_ALPHATEST : 0);
+	flags |= (draw_additive ? IMAGEPROG_FLAGS_ADDITIVE : 0);
 	if (isCrosshair) {
 		if (!r_smoothcrosshair.integer) {
 			flags |= IMAGEPROG_FLAGS_NEAREST;
 		}
 	}
 	else if (isText) {
-		// Additive glyphs have zero alpha, which the text alpha test would discard.
+		// Additive glyphs are drawn without the text alpha test.
 		if (!draw_additive) {
 			flags |= IMAGEPROG_FLAGS_TEXT;
 		}

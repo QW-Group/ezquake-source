@@ -237,8 +237,8 @@ void GLC_DrawRectangle(float x, float y, float width, float height, byte* color)
 	img[0].colour[0] = img[1].colour[0] = img[2].colour[0] = img[3].colour[0] = color[0] * alpha;
 	img[0].colour[1] = img[1].colour[1] = img[2].colour[1] = img[3].colour[1] = color[1] * alpha;
 	img[0].colour[2] = img[1].colour[2] = img[2].colour[2] = img[3].colour[2] = color[2] * alpha;
-	// The colour is premultiplied, so a zero alpha makes the blend add it.
-	img[0].colour[3] = img[1].colour[3] = img[2].colour[3] = img[3].colour[3] = (draw_additive ? 0 : color[3] * overall_alpha);
+	// An additive fill counts its alpha once, and the colour already holds it.
+	img[0].colour[3] = img[1].colour[3] = img[2].colour[3] = img[3].colour[3] = (draw_additive ? 255 : color[3] * overall_alpha);
 	GLC_SetCoordinates(img, x, y, x + width, y + height, s, 0, t, 0, false, draw_additive);
 
 	++imageData.imageCount;
@@ -253,7 +253,7 @@ void GLC_DrawImage(float x, float y, float width, float height, float tex_s, flo
 	img[0].colour[0] = img[1].colour[0] = img[2].colour[0] = img[3].colour[0] = color[0] * alpha;
 	img[0].colour[1] = img[1].colour[1] = img[2].colour[1] = img[3].colour[1] = color[1] * alpha;
 	img[0].colour[2] = img[1].colour[2] = img[2].colour[2] = img[3].colour[2] = color[2] * alpha;
-	img[0].colour[3] = img[1].colour[3] = img[2].colour[3] = img[3].colour[3] = (draw_additive ? 0 : color[3] * overall_alpha);
+	img[0].colour[3] = img[1].colour[3] = img[2].colour[3] = img[3].colour[3] = color[3] * overall_alpha;
 	GLC_SetCoordinates(&imageData.images[imageIndex], x, y, x + width, y + height, tex_s, tex_width, tex_t, tex_height, flags & IMAGEPROG_FLAGS_NEAREST, draw_additive);
 
 	imageData.images[imageData.imageCount].flags = flags;
@@ -529,11 +529,11 @@ static void GLC_HudDrawImageRun(texture_ref ref, int first, int last, qbool prog
 		GLC_HudDrawImagesProgram(r_program_hud_images_glc, ref, first, last);
 	}
 	else if (vertex_array) {
-		GLC_StateBeginImageDrawNonGLSL(is_text && !additive);
+		GLC_StateBeginImageDrawNonGLSL(is_text, additive);
 		GLC_HudDrawImagesVertexArray(ref, first, last);
 	}
 	else {
-		GLC_StateBeginImageDrawNonGLSL(is_text && !additive);
+		GLC_StateBeginImageDrawNonGLSL(is_text, additive);
 		GLC_HudDrawImages_Immediate(ref, first, last);
 	}
 }
@@ -553,11 +553,12 @@ void GLC_HudDrawImages(texture_ref ref, int start, int end)
 
 	program = (buffers.supported && gl_program_hud.integer && GLC_ProgramHudImagesCompile());
 	vertex_array = (!program && R_VAOBound());
-	if (!(is_text && !gl_alphafont.integer)) {
+	if (program && !(is_text && !gl_alphafont.integer)) {
 		GLC_HudDrawImageRun(ref, start, end, program, vertex_array, is_text, false);
 	}
 	else {
-		// Additive elements are drawn without the text alpha test, which would discard them
+		// Additive runs are drawn without the text alpha test, and without
+		// the program they need a blend of their own
 		for (first = start; first <= end; first = last + 1) {
 			qbool additive = GLC_ImageIsAdditive(first);
 
