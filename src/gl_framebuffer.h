@@ -55,6 +55,7 @@ const char* GL_FramebufferZBufferString(framebuffer_id ref);
 
 void GL_FramebufferScreenDrawStart(void);
 qbool GL_Framebuffer2DSwitch(void);
+qbool GL_Framebuffer2DDepthReady(void);
 void GL_FramebufferPostProcessScreen(void);
 qbool GL_FramebufferEnabled2D(void);
 qbool GL_FramebufferEnabled3D(void);

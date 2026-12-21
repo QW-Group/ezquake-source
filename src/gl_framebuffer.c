@@ -171,6 +171,19 @@ C_ASSERT(sizeof(framebuffer_multisample_alternate) / sizeof(framebuffer_multisam
 
 static framebuffer_data_t framebuffer_data[framebuffer_count];
 
+// Set once a 3D scene is drawn among 2D drawing, which then needs a depth buffer
+static qbool framebuffer_2d_depth_wanted;
+
+static qbool GL_FramebufferWantsDepth(framebuffer_id id)
+{
+	return framebuffer_depth_buffer[id] || (framebuffer_2d_depth_wanted && id == VID_MultisampledAlternateId(framebuffer_hud));
+}
+
+static qbool GL_FramebufferHasDepth(const framebuffer_data_t *fb)
+{
+	return fb->depthBuffer || R_TextureReferenceIsValid(fb->texture[fbtex_depth]);
+}
+
 //
 GL_StaticProcedureDeclaration(glGenFramebuffers, "n=%d, ids=%p", GLsizei n, GLuint* ids)
 GL_StaticProcedureDeclaration(glDeleteFramebuffers, "n=%d, ids=%p", GLsizei n, GLuint* ids)
@@ -401,7 +414,7 @@ qbool GL_FramebufferCreate(framebuffer_id id, int width, int height)
 	GL_TraceObjectLabelSet(GL_FRAMEBUFFER, fb->glref, -1, framebuffer_names[id]);
 
 	// Depth buffer
-	if (framebuffer_depth_buffer[id]) {
+	if (GL_FramebufferWantsDepth(id)) {
 		GLenum depthFormat = glDepthFormats[bound(0, vid_framebuffer_depthformat.integer, r_depthformat_count - 1)];
 		if (depthFormat == 0) {
 			depthFormat = glConfig.reversed_depth ? GL_DEPTH_COMPONENT32F : GL_DEPTH_COMPONENT32;
@@ -834,7 +847,7 @@ static void GL_FramebufferEnsureCreated(framebuffer_id id, int width, int height
 	if (!fb->glref) {
 		GL_FramebufferCreate(id, width, height);
 	}
-	else if (fb->width != width || fb->height != height || fb->samples != expected_samples) {
+	else if (fb->width != width || fb->height != height || fb->samples != expected_samples || (GL_FramebufferWantsDepth(id) && !GL_FramebufferHasDepth(fb))) {
 		GL_FramebufferDelete(id);
 
 		GL_FramebufferCreate(id, width, height);
@@ -908,6 +921,18 @@ qbool GL_Framebuffer2DSwitch(void)
 
 	R_Viewport(glx, gly, glwidth, glheight);
 	return false;
+}
+
+// Whether the framebuffer 2D is drawn into has a depth buffer. A separate 2D framebuffer
+// without one gets it when 2D drawing next starts, and keeps it.
+qbool GL_Framebuffer2DDepthReady(void)
+{
+	if (vid_framebuffer.integer != USE_FRAMEBUFFER_3DONLY || !GL_FramebufferEnabled2D()) {
+		return true;
+	}
+
+	framebuffer_2d_depth_wanted = true;
+	return GL_FramebufferHasDepth(&framebuffer_data[VID_MultisampledAlternateId(framebuffer_hud)]);
 }
 
 void GL_FramebufferPostProcessScreen(void)
