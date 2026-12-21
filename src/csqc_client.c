@@ -1269,7 +1269,7 @@ void CSQC_Client_DrawFill(float x, float y, float w, float h, int r, int g, int 
 	if (!CSQC_Client_ClipDest(&x, &y, &w, &h)) {
 		return;
 	}
-	// The renderer takes whole pixels: keep the fill on the screen. NaN fails the test.
+	// Keep the fill on the screen, so no huge or infinite coordinate reaches the vertices. NaN fails the test.
 	if (!(x < vid.width && y < vid.height && x + w > 0 && y + h > 0)) {
 		return;
 	}
@@ -1277,7 +1277,7 @@ void CSQC_Client_DrawFill(float x, float y, float w, float h, int r, int g, int 
 	h = min(y + h, vid.height) - max(y, 0);
 	x = max(x, 0);
 	y = max(y, 0);
-	Draw_AlphaRectangleRGB(x, y, w, h, 1, true, CSQC_Client_Color(r, g, b, alpha));
+	Draw_AlphaFillRGBFloat(x, y, w, h, CSQC_Client_Color(r, g, b, alpha));
 }
 
 qbool CSQC_Client_DrawPic(float x, float y, float w, float h, const char *name, int r, int g, int b, float alpha)
