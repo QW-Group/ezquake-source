@@ -61,16 +61,32 @@ extern void PF_min(void);
 extern void PF_max(void);
 extern void PF_bound(void);
 
-// One token store shared by every tokenizer (#441/#479/#514) and every reader
-// (#442, `argc`, #515/#516): a token is an offset span into s_tok_src plus its
-// parsed text, so argv and the index builtins cannot disagree.
+// One token store per VM, shared by its tokenizers (#441/#479/#514) and readers
+// (#442, `argc`, #515/#516): a token is an offset span into src plus its parsed
+// text, so argv and the index builtins cannot disagree.
 #define CSQC_TOK_SRC 2048
 #define CSQC_TOK_MAX 128
-static char s_tok_src[CSQC_TOK_SRC];
-static int s_tokn;
-static int s_tok_start[CSQC_TOK_MAX];
-static int s_tok_end[CSQC_TOK_MAX];
-static char s_tok_text[CSQC_TOK_MAX][CSQC_TOK_SRC];
+typedef struct csqc_tokens_s {
+	char src[CSQC_TOK_SRC];
+	int n;
+	int start[CSQC_TOK_MAX];
+	int end[CSQC_TOK_MAX];
+	char text[CSQC_TOK_MAX][CSQC_TOK_SRC];
+} csqc_tokens_t;
+
+// The store of the VM's string pool, made on the first tokenize when make is set.
+static csqc_tokens_t *CSQC_Tokens(pr1vm_t *vm, qbool make)
+{
+	csqc_strpool_t *pool = (csqc_strpool_t *)vm->host_udata;
+
+	if (!pool) {
+		return NULL;
+	}
+	if (!pool->tokens && make) {
+		pool->tokens = (csqc_tokens_t *)Q_malloc(sizeof(*pool->tokens));
+	}
+	return pool->tokens;
+}
 
 // Q_ftoi for the 64-bit integer that sprintf prints.
 static long long CSQCVM_FloatToInt64(float value)
@@ -498,38 +514,42 @@ static const char *CSQC_Parse_Token(const char *data, char *token, int tokenlen,
 }
 
 /*
- Tokenize into the single shared store, skipping all bytes <= ' ' before each token.
+ Tokenize into the VM's store, skipping all bytes <= ' ' before each token.
  Limits: source 2048 bytes, 128 tokens, 2048 bytes per parsed token.
 */
-static int CSQC_Tokenize_Source(const char *s, qbool qctokenize)
+static int CSQC_Tokenize_Source(pr1vm_t *vm, const char *s, qbool qctokenize)
 {
+	csqc_tokens_t *t = CSQC_Tokens(vm, true);
 	const char *p;
 	char *start;
 
-	s_tokn = 0;
-	if (!s) {
-		s_tok_src[0] = 0;
+	if (!t) {
 		return 0;
 	}
-	strlcpy(s_tok_src, s, sizeof(s_tok_src));
-	start = s_tok_src;
+	t->n = 0;
+	if (!s) {
+		t->src[0] = 0;
+		return 0;
+	}
+	strlcpy(t->src, s, sizeof(t->src));
+	start = t->src;
 	p = start;
-	while (s_tokn < CSQC_TOK_MAX) {
+	while (t->n < CSQC_TOK_MAX) {
 		while (*p && (unsigned char)*p <= ' ') {
 			p++;
 		}
 		if (!*p) {
 			break;
 		}
-		s_tok_start[s_tokn] = (int)(p - start);
-		p = CSQC_Parse_Token(p, s_tok_text[s_tokn], CSQC_TOK_SRC, qctokenize);
+		t->start[t->n] = (int)(p - start);
+		p = CSQC_Parse_Token(p, t->text[t->n], CSQC_TOK_SRC, qctokenize);
 		if (!p) {
 			break;
 		}
-		s_tok_end[s_tokn] = (int)(p - start);
-		s_tokn++;
+		t->end[t->n] = (int)(p - start);
+		t->n++;
 	}
-	return s_tokn;
+	return t->n;
 }
 
 /*
@@ -541,7 +561,7 @@ static void CSQC_Tokenize(void)
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = CSQC_Tokenize_Source(CSQCVM_Str(OFS_PARM0), true);
+	vm->globals[OFS_RETURN] = CSQC_Tokenize_Source(vm, CSQCVM_Str(OFS_PARM0), true);
 }
 
 /*
@@ -550,15 +570,18 @@ string(float n) argv = #442
 static void CSQC_Argv(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int n;
+	csqc_tokens_t *t;
+	int n, count;
 	if (!vm) {
 		return;
 	}
+	t = CSQC_Tokens(vm, false);
+	count = t ? t->n : 0;
 	n = Q_ftoi(vm->globals[OFS_PARM0]);
 	if (n < 0) {
-		n += s_tokn;
+		n += count;
 	}
-	CSQCVM_SetRetStr((n < 0 || n >= s_tokn) ? "" : s_tok_text[n]);
+	CSQCVM_SetRetStr((n < 0 || n >= count) ? "" : t->text[n]);
 }
 
 /*
@@ -567,10 +590,12 @@ float() argc = #0 (name-mapped only)
 static void CSQC_Argc(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	const csqc_tokens_t *t;
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = s_tokn;
+	t = CSQC_Tokens(vm, false);
+	vm->globals[OFS_RETURN] = t ? t->n : 0;
 }
 
 /*
@@ -6504,14 +6529,15 @@ static void CSQC_Movetogoal(void)
 {
 }
 
-// tokenizebyseparator: split by any of up to 7 separators (empty tokens are kept),
-// tokens are the raw substrings.
-static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
+// tokenizebyseparator: split t->src by any of up to 7 separators (empty tokens are
+// kept), tokens are the raw substrings.
+static void CSQC_Tok_Sep_Fill(csqc_tokens_t *t, const char *sep[], int nsep)
 {
+	const char *s = t->src;
 	int i, len, tokstart, n, si;
 	int seplen[7];
 
-	s_tokn = 0;
+	t->n = 0;
 	if (!s || !*s) {
 		return;
 	}
@@ -6539,8 +6565,8 @@ static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
 		}
 		if (found >= 0) {
 			if (n < CSQC_TOK_MAX) {
-				s_tok_start[n] = tokstart;
-				s_tok_end[n] = i;
+				t->start[n] = tokstart;
+				t->end[n] = i;
 				n++;
 			}
 			i += seplen[found];
@@ -6551,8 +6577,8 @@ static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
 		}
 		else if (found == -2) {
 			if (n < CSQC_TOK_MAX) {
-				s_tok_start[n] = tokstart;
-				s_tok_end[n] = len;
+				t->start[n] = tokstart;
+				t->end[n] = len;
 				n++;
 			}
 			break;
@@ -6561,9 +6587,9 @@ static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
 			i++;
 		}
 	}
-	s_tokn = n;
-	for (i = 0; i < s_tokn; i++) {
-		int tlen = s_tok_end[i] - s_tok_start[i];
+	t->n = n;
+	for (i = 0; i < t->n; i++) {
+		int tlen = t->end[i] - t->start[i];
 
 		if (tlen < 0) {
 			tlen = 0;
@@ -6571,8 +6597,8 @@ static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
 		if (tlen > CSQC_TOK_SRC - 1) {
 			tlen = CSQC_TOK_SRC - 1;
 		}
-		memcpy(s_tok_text[i], s + s_tok_start[i], tlen);
-		s_tok_text[i][tlen] = 0;
+		memcpy(t->text[i], s + t->start[i], tlen);
+		t->text[i][tlen] = 0;
 	}
 }
 
@@ -6678,63 +6704,75 @@ static void CSQC_Tokenize_Console(void)
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = CSQC_Tokenize_Source(CSQCVM_Str(OFS_PARM0), false);
+	vm->globals[OFS_RETURN] = CSQC_Tokenize_Source(vm, CSQCVM_Str(OFS_PARM0), false);
 }
 
 /* float(string s, string sep1, ...) tokenizebyseparator = #479 */
 static void CSQC_Tokenizebyseparator(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	csqc_tokens_t *t;
 	char *s;
 	const char *sep[7];
 	int nsep = 0, i;
 	if (!vm) {
 		return;
 	}
+	t = CSQC_Tokens(vm, true);
+	if (!t) {
+		vm->globals[OFS_RETURN] = 0;
+		return;
+	}
 	s = CSQCVM_Str(OFS_PARM0);
 	for (i = 1; i < vm->argc && nsep < 7; i++) {
 		sep[nsep++] = CSQCVM_Str(OFS_PARM0 + i * 3);
 	}
-	strlcpy(s_tok_src, s ? s : "", sizeof(s_tok_src));
-	CSQC_Tok_Sep_Fill(s_tok_src, sep, nsep);
-	vm->globals[OFS_RETURN] = s_tokn;
+	strlcpy(t->src, s ? s : "", sizeof(t->src));
+	CSQC_Tok_Sep_Fill(t, sep, nsep);
+	vm->globals[OFS_RETURN] = t->n;
 }
 
 /* float(float idx) argv_start_index = #515 / argv_end_index = #516 */
 static void CSQC_Argv_Start_Index(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int idx;
+	const csqc_tokens_t *t;
+	int idx, count;
 	if (!vm) {
 		return;
 	}
+	t = CSQC_Tokens(vm, false);
+	count = t ? t->n : 0;
 	idx = Q_ftoi(vm->globals[OFS_PARM0]);
 	if (idx < 0) {
-		idx += s_tokn;
+		idx += count;
 	}
-	if ((unsigned int)idx >= (unsigned int)s_tokn) {
+	if ((unsigned int)idx >= (unsigned int)count) {
 		vm->globals[OFS_RETURN] = -1;
 	}
 	else {
-		vm->globals[OFS_RETURN] = s_tok_start[idx];
+		vm->globals[OFS_RETURN] = t->start[idx];
 	}
 }
 static void CSQC_Argv_End_Index(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int idx;
+	const csqc_tokens_t *t;
+	int idx, count;
 	if (!vm) {
 		return;
 	}
+	t = CSQC_Tokens(vm, false);
+	count = t ? t->n : 0;
 	idx = Q_ftoi(vm->globals[OFS_PARM0]);
 	if (idx < 0) {
-		idx += s_tokn;
+		idx += count;
 	}
-	if ((unsigned int)idx >= (unsigned int)s_tokn) {
+	if ((unsigned int)idx >= (unsigned int)count) {
 		vm->globals[OFS_RETURN] = -1;
 	}
 	else {
-		vm->globals[OFS_RETURN] = s_tok_end[idx];
+		vm->globals[OFS_RETURN] = t->end[idx];
 	}
 }
 

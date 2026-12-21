@@ -26,6 +26,7 @@ typedef struct csqc_strpool_s {
 	int maxtmp;   // allocated capacity of tmp/tmpmark/tmpfree
 	int numtmp;   // live temp strings
 	int gc_threshold; // collect when numtmp exceeds this
+	struct csqc_tokens_s *tokens; // this instance's tokenizer store, made on first use
 } csqc_strpool_t;
 
 // After the loader (PR1VM_UnLoad clears the binding); PR1VM_ClientSetString and

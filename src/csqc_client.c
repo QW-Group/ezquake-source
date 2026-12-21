@@ -248,6 +248,9 @@ void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool)
 	pool->tmpfree = NULL;
 	pool->numtmpfree = pool->tmphigh = pool->maxtmp = pool->numtmp = 0;
 	pool->gc_threshold = 0;
+	// The next module starts without the tokens of this one.
+	Q_free(pool->tokens);
+	pool->tokens = NULL;
 }
 
 void CSQC_Client_BindStringPool(pr1vm_t *vm, csqc_strpool_t *pool)
