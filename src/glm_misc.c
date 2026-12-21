@@ -199,6 +199,33 @@ void GLM_UploadFrameConstants(void)
 	}
 }
 
+static uniform_block_frame_constants_t sceneSavedConstants;
+
+// An entity scene has the frame's constants with its own view and fog, and no dynamic lights.
+// Called in place of GLM_SetupGL.
+void GLM_BeginEntityScene(void)
+{
+	sceneSavedConstants = frameConstants;
+	frameConstants.lightsActive = 0;
+	frameConstants.fogDensity = r_refdef2.fog_density;
+	frameConstants.fogMinZ = r_refdef2.fog_linear_start;
+	frameConstants.fogMaxZ = r_refdef2.fog_linear_end;
+	GLM_SetupGL();
+	GLM_InitialiseAliasModelBatches();
+}
+
+void GLM_EndEntityScene(void)
+{
+	GLM_UploadFrameConstants();
+	GLM_PrepareAliasModelBatches();
+	GLM_DrawAliasModelBatches();
+	GLM_DrawAliasModelPostSceneBatches();
+
+	// Uploading again would overwrite constants the scene's draws still read. The upload
+	// stays bound for the rest of the frame: it differs only in fields 2D drawing doesn't read.
+	frameConstants = sceneSavedConstants;
+}
+
 void GLM_ScreenDrawStart(void)
 {
 	GL_FramebufferScreenDrawStart();

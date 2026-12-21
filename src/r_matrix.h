@@ -34,6 +34,7 @@ void R_ScaleModelview(float xScale, float yScale, float zScale);
 void R_TranslateModelview(float x, float y, float z);
 void R_Frustum(double left, double right, double bottom, double top, double zNear, double zFar);
 void R_OrthographicProjection(float left, float right, float top, float bottom, float zNear, float zFar);
+void R_Orthographic3D(float left, float right, float bottom, float top, float zNear, float zFar);
 
 void R_PushModelviewMatrix(float* matrix);
 void R_PopModelviewMatrix(const float* matrix);

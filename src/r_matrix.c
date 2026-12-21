@@ -409,6 +409,25 @@ void R_Frustum(double left, double right, double bottom, double top, double zNea
 #endif
 }
 
+// An orthographic projection for 3D drawing, with depth in the range R_Frustum gives
+void R_Orthographic3D(float left, float right, float bottom, float top, float zNear, float zFar)
+{
+	float ortho[16];
+
+	memcpy(ortho, R_OrthoMatrix(left, right, top, bottom, zNear, zFar), sizeof(ortho));
+	if (glConfig.reversed_depth) {
+		ortho[10] = 1 / (zFar - zNear);
+		ortho[14] = zFar / (zFar - zNear);
+	}
+	R_SetMatrix(projectionMatrix, ortho);
+
+#ifdef RENDERER_OPTION_CLASSIC_OPENGL
+	if (R_UseImmediateOpenGL()) {
+		GLC_PopProjectionMatrix(projectionMatrix);
+	}
+#endif
+}
+
 void GLM_MultiplyMatrixVector(float* matrix, vec3_t vector, float* result)
 {
 	result[0] = matrix[0] * vector[0] + matrix[4] * vector[1] + matrix[8] * vector[2] + matrix[12] * vector[3];

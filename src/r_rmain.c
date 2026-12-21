@@ -42,6 +42,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_lightmaps.h"
 #include "r_trace.h"
 #include "r_renderer.h"
+#include "gl_framebuffer.h"
 
 #define R_FogAvailable() (!COM_CheckParm(cmdline_param_client_nomultitexturing))
 
@@ -57,6 +58,8 @@ void GLC_DrawSpriteModel(entity_t *e);
 void GLM_PolyBlend(float v_blend[4]);
 void GLC_PolyBlend(float v_blend[4]);
 void GLM_InitialiseAliasModelBatches(void);
+void GLM_BeginEntityScene(void);
+void GLM_EndEntityScene(void);
 
 void R_TimeRefresh_f(void);
 static void R_DrawEntities(void);
@@ -1041,6 +1044,120 @@ void R_RenderView(void)
 	R_Render3DHud();
 
 	renderer.RenderView();
+}
+
+// Fog of an entity scene starts this far away, out of any scene's reach
+#define R_SCENE_NOFOG_DISTANCE 1e8f
+
+// The scene's rectangle in window pixels, mapped as 2D drawing maps it
+static void R_EntitySceneRectangle(const r_entity_scene_t *scene, const int *viewport, int *rect)
+{
+	extern float cachedMatrix[16];
+	float a[4], b[4];
+	int x0, x1, y0, y1;
+
+	VectorSet(a, scene->x, scene->y, 0);
+	VectorSet(b, scene->x + scene->width, scene->y + scene->height, 0);
+	a[3] = b[3] = 1;
+	R_MultiplyVector(cachedMatrix, a, a);
+	R_MultiplyVector(cachedMatrix, b, b);
+	x0 = Q_rint(viewport[0] + (a[0] + 1) * 0.5f * viewport[2]);
+	x1 = Q_rint(viewport[0] + (b[0] + 1) * 0.5f * viewport[2]);
+	y0 = Q_rint(viewport[1] + (a[1] + 1) * 0.5f * viewport[3]);
+	y1 = Q_rint(viewport[1] + (b[1] + 1) * 0.5f * viewport[3]);
+
+	rect[0] = min(x0, x1);
+	rect[1] = min(y0, y1);
+	rect[2] = abs(x1 - x0);
+	rect[3] = abs(y1 - y0);
+}
+
+// Called among 2D drawing. 2D drawing so far is drawn first, and the scene and the 2D drawing
+// after it take the next part of the per-frame buffers, as the parts in use can't be written.
+void R_RenderEntityScene(const r_entity_scene_t *scene)
+{
+	float projection[16], modelview[16];
+	refdef_t saved_refdef;
+	refdef2_t saved_refdef2;
+	int viewport[4], rect[4], clip[4];
+	float near_clip, far_clip;
+	int i;
+
+	if (!(R_UseModernOpenGL() || R_UseImmediateOpenGL()) || !buffers.supported || scene->count <= 0 || scene->width <= 0 || scene->height <= 0) {
+		return;
+	}
+
+	// The projection uses the whole rectangle, drawing is limited to its visible part
+	R_GetViewport(viewport);
+	R_EntitySceneRectangle(scene, viewport, rect);
+	clip[0] = max(rect[0], viewport[0]);
+	clip[1] = max(rect[1], viewport[1]);
+	clip[2] = min(rect[0] + rect[2], viewport[0] + viewport[2]) - clip[0];
+	clip[3] = min(rect[1] + rect[3], viewport[1] + viewport[3]) - clip[1];
+	if (clip[2] <= 0 || clip[3] <= 0 || !GL_Framebuffer2DDepthReady()) {
+		return;
+	}
+
+	R_PushProjectionMatrix(projection);
+	R_PushModelviewMatrix(modelview);
+	R_FlushImageDraw();
+	buffers.EndFrame();
+	buffers.StartFrame();
+
+	saved_refdef = r_refdef;
+	saved_refdef2 = r_refdef2;
+	VectorCopy(scene->origin, r_refdef.vieworg);
+	VectorCopy(scene->angles, r_refdef.viewangles);
+	r_refdef.fov_x = scene->fov_x;
+	r_refdef.fov_y = scene->fov_y;
+	r_refdef.noworld = true;
+	r_refdef2.time = scene->time;
+	r_refdef2.fog_render = false;
+	r_refdef2.fog_density = 0;
+	r_refdef2.fog_linear_start = R_SCENE_NOFOG_DISTANCE;
+	r_refdef2.fog_linear_end = 2 * R_SCENE_NOFOG_DISTANCE;
+
+	R_Viewport(rect[0], rect[1], rect[2], rect[3]);
+	R_EnableScissorTest(clip[0], clip[1], clip[2], clip[3]);
+	renderer.ClearRenderingSurface(false);
+	near_clip = scene->near_clip;
+	far_clip = scene->far_clip > near_clip ? scene->far_clip : max(R_FarPlaneZ(), near_clip + 1);
+	R_IdentityProjectionView();
+	if (scene->orthographic) {
+		R_Orthographic3D(-scene->fov_x / 2, scene->fov_x / 2, -scene->fov_y / 2, scene->fov_y / 2, near_clip, far_clip);
+	}
+	else {
+		double xmax = near_clip * tan(scene->fov_x * M_PI / 360.0);
+		double ymax = near_clip * tan(scene->fov_y * M_PI / 360.0);
+
+		R_Frustum(-xmax, xmax, -ymax, ymax, near_clip, far_clip);
+	}
+	R_StateDefault3D();
+
+#ifdef RENDERER_OPTION_MODERN_OPENGL
+	if (R_UseModernOpenGL()) {
+		GLM_BeginEntityScene();
+	}
+#endif
+	for (i = 0; i < scene->count; ++i) {
+		entity_t *ent = &scene->entities[i];
+
+		if (R_AliasModelInBuffers(ent->model)) {
+			R_DrawSceneAliasModel(ent, scene->skins ? scene->skins[i] : null_texture_reference);
+		}
+	}
+#ifdef RENDERER_OPTION_MODERN_OPENGL
+	if (R_UseModernOpenGL()) {
+		GLM_EndEntityScene();
+	}
+#endif
+	R_DisableScissorTest();
+
+	r_refdef = saved_refdef;
+	r_refdef2 = saved_refdef2;
+	R_Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+	R_PopProjectionMatrix(projection);
+	R_PopModelviewMatrix(modelview);
 }
 
 qbool R_PointIsUnderwater(vec3_t point)

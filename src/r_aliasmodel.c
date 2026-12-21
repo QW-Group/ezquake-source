@@ -370,6 +370,53 @@ void R_DrawAliasModel(entity_t *ent, qbool outline)
 	return;
 }
 
+// Light of an entity scene, which has no world to take it from
+#define R_SCENE_LIGHT_LEVEL 128
+
+// An entity of an entity scene has a fixed light and none of the game's model overrides.
+// A valid skin is drawn in place of the model's own.
+void R_DrawSceneAliasModel(entity_t *ent, texture_ref skin)
+{
+	aliashdr_t *paliashdr = (aliashdr_t *)Mod_Extradata(ent->model);
+	maliasframedesc_t *oldframe, *frame;
+	texture_ref texture, fb_texture;
+	float oldMatrix[16];
+	int anim, skinnum;
+
+	ent->frame = bound(0, ent->frame, paliashdr->numframes - 1);
+	ent->oldframe = bound(0, ent->oldframe, paliashdr->numframes - 1);
+	frame = &paliashdr->frames[ent->frame];
+	oldframe = &paliashdr->frames[ent->oldframe];
+
+	r_framelerp = 1.0;
+	if (ent->framelerp >= 0 && ent->oldframe != ent->frame) {
+		r_framelerp = min(ent->framelerp, 1);
+	}
+
+	R_PushModelviewMatrix(oldMatrix);
+	R_StateBeginDrawAliasModel(ent, paliashdr);
+
+	ent->custom_model = NULL;
+	ent->bestlight = -1;
+	ent->full_light = (ent->model->modhint == MOD_FLAME || ent->model->modhint == MOD_FLAME2);
+	ent->ambientlight = (ent->full_light ? 255 : R_SCENE_LIGHT_LEVEL);
+	ent->shadelight = (ent->full_light ? 0 : R_SCENE_LIGHT_LEVEL);
+	VectorSet(ent->lightcolor, R_SCENE_LIGHT_LEVEL, R_SCENE_LIGHT_LEVEL, R_SCENE_LIGHT_LEVEL);
+	shadedots = r_avertexnormal_dots[((int)(ent->angles[1] * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1)];
+	ent->r_modelalpha = (ent->alpha ? ent->alpha : 1);
+
+	anim = (int)(r_refdef2.time * 10) & 3;
+	skinnum = (ent->skinnum >= 0 && ent->skinnum < paliashdr->numskins ? ent->skinnum : 0);
+	texture = R_TextureReferenceIsValid(skin) ? skin : paliashdr->gl_texturenum[skinnum][anim];
+	fb_texture = paliashdr->glc_fb_texturenum[skinnum][anim];
+	if (ent->full_light || !gl_fb_models.integer) {
+		fb_texture = null_texture_reference;
+	}
+
+	R_RenderAliasModelEntity(ent, paliashdr, NULL, texture, fb_texture, oldframe, frame, false, 0);
+	R_PopModelviewMatrix(oldMatrix);
+}
+
 int R_AliasFramePose(const maliasframedesc_t* frame)
 {
 	int pose, numposes;
