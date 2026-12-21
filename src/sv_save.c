@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "vfs.h"
 #include "server.h"
 #include "sv_world.h"
+#include "menuqc.h"
 #endif
 
 extern cvar_t maxclients;
@@ -184,6 +185,10 @@ void SV_LoadGame_f(void)
 		Con_Printf ("ERROR: couldn't open.\n");
 		return;
 	}
+
+#ifndef SERVERONLY
+	MenuQC_Close(false);
+#endif
 
 	if (fscanf (f, "%i\n", &version) != 1) {
 		fclose (f);

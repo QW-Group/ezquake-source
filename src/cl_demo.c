@@ -41,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_trace.h"
 #include "r_part_script.h"
 #include "sha3.h"
+#include "menuqc.h"
 #ifndef CLIENTONLY
 #include "server.h"
 #endif
@@ -2070,6 +2071,7 @@ static qbool CL_DemoShouldWeReadNextMessage(double demotime)
 			cls.td_starttime = Sys_DoubleTime();
 			cls.td_startframe = cls.framecount;
 			R_TraceAPI("[timedemo] first-frame");
+			MenuQC_Close(true);
 			key_dest = key_game;
 		}
 

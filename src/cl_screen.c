@@ -632,7 +632,7 @@ static void SCR_DrawCursor(void)
 	}
 
 	// Always draw the cursor if fullscreen
-	if (IN_QuakeMouseCursorRequired()) {
+	if (IN_QuakeMouseCursorRequired() && !MenuQC_DrawCursor()) {
 		float x_coord = scr_pointer_state.x;
 		float y_coord = scr_pointer_state.y;
 

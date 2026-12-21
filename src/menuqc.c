@@ -11,6 +11,7 @@ module and the built-in menu stays in use.
 #include "pr1vm.h"
 #include "csqc_client.h"
 #include "csqc_vm.h"
+#include "menu.h"
 #include "menuqc.h"
 
 #define MENUQC_PROGS "menu.dat"
@@ -54,6 +55,10 @@ typedef struct menuqc_s {
 
 	const char *limits_told[MENUQC_LIMIT_MESSAGES]; // formats MenuQC_LimitMessage printed
 	int numlimits_told;
+
+	qbool linked; // took the menu with setkeydest(2)
+	byte keysdown[256]; // engine keys whose key-down the module got
+	float mouse_last_x, mouse_last_y; // pointer at the last frame
 } menuqc_t;
 
 static menuqc_t s_menu;
@@ -65,6 +70,8 @@ static byte s_found_digest[16];
 static qbool s_gamedir_changed;
 
 static cvar_t forceqmenu = { "forceqmenu", "0", CVAR_NOTFROMSERVER };
+
+extern cvar_t in_builtinkeymap;
 
 static void MenuQC_HostPrint(pr1vm_t *vm, const char *msg)
 {
@@ -139,6 +146,64 @@ void MenuQC_LimitMessage(const char *fmt, ...)
 
 static qbool MenuQC_Call(int fnum, float *ret);
 
+static void MenuQC_Unlink(void)
+{
+	s_menu.linked = false;
+	s_menu.strpool.mouse.absolute = false;
+	memset(s_menu.keysdown, 0, sizeof(s_menu.keysdown));
+}
+
+// Without a built-in page only the module can serve key_menu: send those keys where
+// M_LeaveMenus does, also for a console or chat line open over it.
+static void MenuQC_ReleaseKeys(void)
+{
+	if (m_state != m_none) {
+		return;
+	}
+	if (key_dest == key_menu) {
+		M_LeaveMenus();
+	}
+	if (key_dest_beforecon == key_menu) {
+		key_dest_beforecon = key_game;
+	}
+	if (key_dest_beforemm == key_menu) {
+		key_dest_beforemm = key_game;
+	}
+}
+
+// Hides the console as opening a built-in menu does, and leaves any built-in page.
+static void MenuQC_TakeKeys(void)
+{
+	if ((key_dest == key_menu && m_state == m_none) || key_dest == key_hudeditor || key_dest == key_demo_controls) {
+		return; // the HUD editor and demo controls hand the keys back when they close
+	}
+	if (key_dest != key_menu) {
+		Con_ClearNotify();
+		scr_conlines = 0;
+		scr_con_current = 0;
+	}
+	M_LeaveMenus();
+	key_dest = key_menu;
+}
+
+static qbool MenuQC_Ready(void)
+{
+	return s_menu.loaded && !s_menu.failed && !s_menu.executing;
+}
+
+qbool MenuQC_HasKeys(void)
+{
+	return s_menu.loaded && !s_menu.failed && s_menu.linked && key_dest == key_menu && m_state == m_none;
+}
+
+// While the module is linked the game never has the keys: they come back to it.
+void MenuQC_SyncKeyDest(void)
+{
+	if (s_menu.linked && key_dest == key_game) {
+		key_dest = key_menu;
+	}
+}
+
 // Runs m_shutdown unless the module failed or is running, then frees it.
 static void MenuQC_Unload(void)
 {
@@ -147,15 +212,17 @@ static void MenuQC_Unload(void)
 	if (!s_menu.loaded) {
 		return;
 	}
+	MenuQC_Unlink();
 	fnum = s_menu.func_shutdown;
 	s_menu.func_shutdown = 0;
 	if (fnum && !s_menu.failed && !s_menu.executing) {
 		MenuQC_Call(fnum, NULL);
-		if (!s_menu.loaded) {
-			return; // m_shutdown failed and the error path freed the module
-		}
 	}
-	MenuQC_Free();
+	// A failed m_shutdown has freed the module already.
+	if (s_menu.loaded) {
+		MenuQC_Free();
+	}
+	MenuQC_ReleaseKeys();
 }
 
 /*
@@ -269,6 +336,11 @@ static void MenuQC_LoadData(byte *data, int size)
 	s_menu.global_self = PR1VM_FindGlobal(vm, "self");
 	s_menu.global_drawfontscale = PR1VM_FindGlobal(vm, "drawfontscale");
 
+	// An absolute pointer without a cursor until the module names an image.
+	s_menu.strpool.mouse.absolute = true;
+	CSQCVM_SetCursor(&s_menu.strpool.mouse, "none", 0, 0, 1);
+	CSQC_Client_GetCursorPos(&s_menu.mouse_last_x, &s_menu.mouse_last_y);
+
 	s_menu.loaded = true;
 
 	// World takes its initial values in m_init and is read-only afterwards.
@@ -348,22 +420,66 @@ void MenuQC_GamedirChanged(void)
 	s_gamedir_changed = true;
 }
 
+static void MenuQC_SendInput(float evtype, float a, float b)
+{
+	pr1vm_t *vm = &s_menu.vm;
+
+	vm->globals[OFS_PARM0] = evtype;
+	vm->globals[OFS_PARM1] = a;
+	vm->globals[OFS_PARM2] = b;
+	vm->globals[OFS_PARM3] = 0;
+	MenuQC_Call(s_menu.func_inputevent, NULL);
+}
+
+static void MenuQC_SendKey(qbool down, int key, int unichar)
+{
+	pr1vm_t *vm = &s_menu.vm;
+	int fnum = down ? s_menu.func_keydown : s_menu.func_keyup;
+
+	if (s_menu.func_inputevent) {
+		MenuQC_SendInput(down ? IE_KEYDOWN : IE_KEYUP, CSQC_Client_KeynumToQC(key), unichar);
+	}
+	else if (fnum) {
+		vm->globals[OFS_PARM0] = CSQC_Client_KeynumToQC(key);
+		vm->globals[OFS_PARM1] = unichar;
+		MenuQC_Call(fnum, NULL);
+	}
+}
+
+// An absolute position is sent only when the pointer moved.
+static void MenuQC_SendPointer(void)
+{
+	float x, y;
+	qbool moved;
+
+	CSQC_Client_GetCursorPos(&x, &y);
+	moved = x != s_menu.mouse_last_x || y != s_menu.mouse_last_y;
+	s_menu.mouse_last_x = x;
+	s_menu.mouse_last_y = y;
+	if (moved && s_menu.strpool.mouse.absolute && s_menu.func_inputevent && MenuQC_HasKeys()) {
+		MenuQC_SendInput(IE_MOUSEABS, x, y);
+	}
+}
+
 void MenuQC_Frame(void)
 {
 	byte *data;
 	int size = 0;
 	qbool same;
 
-	if (!s_gamedir_changed) {
-		return;
+	if (s_gamedir_changed) {
+		s_gamedir_changed = false;
+		data = FS_LoadInstalledGameFile(MENUQC_PROGS, &size, NULL);
+		same = MenuQC_SameAsFound(data, size);
+		Q_free(data);
+		if (!same) {
+			MenuQC_Unload();
+			MenuQC_Load();
+		}
 	}
-	s_gamedir_changed = false;
-	data = FS_LoadInstalledGameFile(MENUQC_PROGS, &size, NULL);
-	same = MenuQC_SameAsFound(data, size);
-	Q_free(data);
-	if (!same) {
-		MenuQC_Unload();
-		MenuQC_Load();
+	if (MenuQC_Ready()) {
+		MenuQC_SyncKeyDest();
+		MenuQC_SendPointer();
 	}
 }
 
@@ -392,6 +508,11 @@ void MenuQC_Draw(void)
 		vm->globals[OFS_PARM1 + 2] = 0;
 	}
 
+	// Disconnected, the console under the module is covered as under a built-in page.
+	if (MenuQC_HasKeys() && SCR_NEED_CONSOLE_BACKGROUND) {
+		Draw_ConsoleBackground(scr_con_current);
+	}
+
 	// m_draw starts without a clip area, and the one it leaves is dropped.
 	memset(&clip, 0, sizeof(clip));
 	CSQC_Client_SwapClipArea(&clip);
@@ -415,6 +536,222 @@ void MenuQC_RendererRestarted(const char *description)
 qbool MenuQC_DrawBlocked(void)
 {
 	return PR1VM_Active() == &s_menu.vm && !s_menu.drawing;
+}
+
+static void MenuQC_CallToggle(float mode)
+{
+	if (s_menu.func_toggle) {
+		s_menu.vm.globals[OFS_PARM0] = mode;
+		MenuQC_Call(s_menu.func_toggle, NULL);
+	}
+}
+
+qbool MenuQC_ToggleMenu(void)
+{
+	if (!s_menu.loaded || s_menu.failed) {
+		return false;
+	}
+	// A built-in page open over the module's menu stays as it is.
+	if (key_dest == key_menu && m_state != m_none) {
+		return s_menu.linked;
+	}
+	if (s_menu.executing) {
+		return true;
+	}
+	MenuQC_SyncKeyDest();
+	if (MenuQC_HasKeys()) {
+		// The module decides what togglemenu does to its menu.
+		MenuQC_CallToggle(1);
+		return s_menu.loaded;
+	}
+	if (s_menu.linked) {
+		// A console opened over the module stays, unless it fills the screen.
+		if (key_dest != key_console || SCR_NEED_CONSOLE_BACKGROUND) {
+			MenuQC_TakeKeys();
+		}
+		return true;
+	}
+	MenuQC_CallToggle(1);
+	if (!s_menu.loaded) {
+		return false; // m_toggle failed: the built-in menu opens instead
+	}
+	// The console closes even when the module does not take the keys.
+	if (!s_menu.linked && (key_dest == key_console || KeyDestStartupDemo(key_dest))) {
+		key_dest = key_game;
+	}
+	return true;
+}
+
+void MenuQC_Close(qbool force)
+{
+	if (!MenuQC_Ready()) {
+		return;
+	}
+	if (!force) {
+		if (s_menu.linked || key_dest == key_menu) {
+			MenuQC_CallToggle(0);
+		}
+		return;
+	}
+	if (!s_menu.linked) {
+		return;
+	}
+	MenuQC_Unlink();
+	MenuQC_CallToggle(0);
+	if (s_menu.linked) {
+		Con_Printf("MenuQC: menu.dat kept the keys when told to close, unloading it\n");
+		MenuQC_Unload();
+	}
+	MenuQC_ReleaseKeys();
+}
+
+void MenuQC_SetKeyDest(qbool menu)
+{
+	if (!s_menu.loaded) {
+		return;
+	}
+	if (!menu) {
+		if (s_menu.linked) {
+			MenuQC_Unlink();
+		}
+		// Also inside a forced close, which unlinked the module already.
+		MenuQC_ReleaseKeys();
+		return;
+	}
+	if (!s_menu.linked) {
+		s_menu.linked = true;
+		MenuQC_TakeKeys();
+	}
+	else if (key_dest == key_message || key_dest == key_game) {
+		key_dest = key_menu;
+	}
+	s_menu.strpool.mouse.absolute = true;
+}
+
+qbool MenuQC_KeyDestMenu(void)
+{
+	return s_menu.linked || key_dest == key_menu;
+}
+
+qbool MenuQC_KeyEvent(int key, int unichar, qbool down)
+{
+	if (!MenuQC_Ready() || key <= 0 || key >= (int)sizeof(s_menu.keysdown)) {
+		return false;
+	}
+	MenuQC_SyncKeyDest();
+	if (!down) {
+		// Never used up, so the release half of a +command binding still runs.
+		if (s_menu.keysdown[key]) {
+			s_menu.keysdown[key] = 0;
+			MenuQC_SendKey(false, key, 0);
+		}
+		return false;
+	}
+	if (!MenuQC_HasKeys() || Key_IsFunctionKey(key)) {
+		return false;
+	}
+	if (Key_IsConsoleToggle(key)) {
+		Con_ToggleConsole_f();
+		return true;
+	}
+	s_menu.keysdown[key] = 1;
+	MenuQC_SendKey(true, key, in_builtinkeymap.value ? unichar : 0);
+	return true;
+}
+
+// One code point, 0 for a malformed sequence; never reads past the terminator.
+static int MenuQC_DecodeUTF8(const unsigned char **text)
+{
+	const unsigned char *s = *text;
+	int c = *s++, more, min;
+
+	if (c < 0x80) {
+		more = 0;
+		min = 0;
+	}
+	else if (c >= 0xc2 && c <= 0xdf) {
+		more = 1;
+		min = 0x80;
+		c &= 0x1f;
+	}
+	else if (c >= 0xe0 && c <= 0xef) {
+		more = 2;
+		min = 0x800;
+		c &= 0x0f;
+	}
+	else if (c >= 0xf0 && c <= 0xf4) {
+		more = 3;
+		min = 0x10000;
+		c &= 0x07;
+	}
+	else {
+		*text = s;
+		return 0;
+	}
+	while (more--) {
+		if ((*s & 0xc0) != 0x80) {
+			*text = s;
+			return 0;
+		}
+		c = (c << 6) | (*s++ & 0x3f);
+	}
+	*text = s;
+	if (c < min || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) {
+		return 0;
+	}
+	return c;
+}
+
+qbool MenuQC_TextInput(const char *text)
+{
+	const unsigned char *s = (const unsigned char *)text;
+	int c;
+
+	if (!MenuQC_HasKeys()) {
+		return false;
+	}
+	// With the built-in keymap the character came with the key-down.
+	if (in_builtinkeymap.value) {
+		return true;
+	}
+	while (*s && MenuQC_HasKeys()) {
+		c = MenuQC_DecodeUTF8(&s);
+		if (c) {
+			MenuQC_SendKey(true, 0, c);
+			if (s_menu.linked) {
+				MenuQC_SendKey(false, 0, c);
+			}
+		}
+	}
+	return true;
+}
+
+void MenuQC_MouseMove(float dx, float dy)
+{
+	if (!MenuQC_Ready()) {
+		return;
+	}
+	MenuQC_SyncKeyDest();
+	s_menu.strpool.mouse.move_x += dx;
+	s_menu.strpool.mouse.move_y += dy;
+	if ((dx || dy) && !s_menu.strpool.mouse.absolute && s_menu.func_inputevent && MenuQC_HasKeys()) {
+		CSQC_Client_ScaleCursorDelta(&dx, &dy);
+		MenuQC_SendInput(IE_MOUSEDELTA, dx, dy);
+	}
+}
+
+qbool MenuQC_DrawCursor(void)
+{
+	if (!MenuQC_HasKeys()) {
+		return false;
+	}
+	// An image that does not load falls back to the engine cursor.
+	return !s_menu.strpool.mouse.absolute || CSQCVM_DrawCursor(&s_menu.strpool.mouse);
+}
+
+qbool MenuQC_MouseAbsolute(void)
+{
+	return s_menu.strpool.mouse.absolute;
 }
 
 static void MenuQC_Restart_f(void)

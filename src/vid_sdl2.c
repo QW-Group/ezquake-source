@@ -620,6 +620,10 @@ byte Key_ScancodeToQuakeCode(int scancode)
 	else if (scancode >= 224 && scancode < 224 + 8)
 		quakeCode = scantokey[scancode - 104];
 
+	if (cl_keypad.integer == 1 && MenuQC_HasKeys()) {
+		return quakeCode; // the menu module gets the keypad as the game does
+	}
+
 	if (cl_keypad.integer == 0 || key_dest == key_menu || (cl_keypad.integer == 2 && !(key_dest == key_console || key_dest == key_message))) {
 		// compatibility mode without knowledge about keypad-keys:
 		switch (quakeCode)
@@ -679,7 +683,7 @@ static void keyb_textinputevent(const char* text)
 	wchar unichar = 0;
 
 	// Only process text input messages here
-	if (key_dest != key_console && key_dest != key_message)
+	if (key_dest != key_console && key_dest != key_message && !MenuQC_HasKeys())
 		return;
 
 	if (!*text)
@@ -697,6 +701,10 @@ static void keyb_textinputevent(const char* text)
 		return;
 	}
 #endif
+
+	if (MenuQC_TextInput(text)) {
+		return;
+	}
 
 	len = strlen(text);
 	for (i = 0; i < len; ++i)

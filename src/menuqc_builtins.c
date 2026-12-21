@@ -24,6 +24,7 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "itos", CSQCVM_BUILTIN_ITOS },
 	{ "stoh", CSQCVM_BUILTIN_STOH },
 	{ "htos", CSQCVM_BUILTIN_HTOS },
+	{ "getcursormode", CSQCVM_BUILTIN_GETCURSORMODE },
 	{ NULL, 0 }
 };
 
@@ -181,6 +182,37 @@ static void MenuQC_Isdemo(void)
 	}
 }
 
+/* void(float dest) setkeydest = #601 - 2 takes the keys, 0 gives them up */
+static void MenuQC_Setkeydest(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	float dest;
+
+	if (!vm) {
+		return;
+	}
+	dest = vm->globals[OFS_PARM0];
+	if (dest > -1 && dest < 1) {
+		MenuQC_SetKeyDest(false);
+	}
+	else if (dest >= 2 && dest < 3) {
+		MenuQC_SetKeyDest(true);
+	}
+	else {
+		PR_RunError("setkeydest: wrong destination %g", dest);
+	}
+}
+
+/* float() getkeydest = #602 - 2 while the module or a built-in page has the menu, else 0 */
+static void MenuQC_Getkeydest(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+
+	if (vm) {
+		vm->globals[OFS_RETURN] = MenuQC_KeyDestMenu() ? 2 : 0;
+	}
+}
+
 void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 {
 	CSQCVM_RegisterMenuBuiltins(vm);
@@ -195,4 +227,6 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 62, (builtin_t)MenuQC_Clientstate); // #62 float() clientstate
 	PR1VM_RegisterBuiltin(vm, 81, (builtin_t)MenuQC_Validstring); // #81 float(string s) validstring
 	PR1VM_RegisterBuiltin(vm, 349, (builtin_t)MenuQC_Isdemo); // #349 float() isdemo
+	PR1VM_RegisterBuiltin(vm, 601, (builtin_t)MenuQC_Setkeydest); // #601 void(float dest) setkeydest
+	PR1VM_RegisterBuiltin(vm, 602, (builtin_t)MenuQC_Getkeydest); // #602 float() getkeydest
 }

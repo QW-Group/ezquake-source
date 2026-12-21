@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "server.h"
 #endif
 #include "menu.h"
+#include "menuqc.h"
 #include "Ctrl_Tab.h"
 #include "menu_demo.h"
 #include "menu_proxy.h"
@@ -321,6 +322,9 @@ static void M_ToggleHeadMenus(int type)
 }
 
 void M_ToggleMenu_f (void) {
+	if (MenuQC_ToggleMenu()) {
+		return;
+	}
 	if (cls.state == ca_active) {
 		M_ToggleHeadMenus(m_ingame);
 	}
@@ -1408,6 +1412,11 @@ void M_Draw(void)
 
 // Return true if the system should execute the key, false if we want it to pass to M_Keydown
 qbool Menu_ExecuteKey (int key) {
+	// The keys the menu module is not given run their bindings
+	if (MenuQC_HasKeys()) {
+		return true;
+	}
+
 	// This always turns into /togglemenu anyway
 	if (key == K_ESCAPE) {
 		return true;
@@ -1424,7 +1433,7 @@ qbool Menu_ExecuteKey (int key) {
 	}
 
 	// Other function keys should execute
-	if (key >= K_F1 && key <= K_F12)
+	if (Key_IsFunctionKey(key))
 		return true;
 
 	// Capture everything else

@@ -25,9 +25,30 @@ void MenuQC_RendererRestarted(const char *description); // Menu_RendererRestarte
 // True while the module runs anything but m_draw: its 2D draws do nothing then.
 qbool MenuQC_DrawBlocked(void);
 
+// The module has the keys: it took the menu and no console or built-in page is over it.
+qbool MenuQC_HasKeys(void);
+// togglemenu: false when the built-in menu should handle it.
+qbool MenuQC_ToggleMenu(void);
+// The engine takes the menu away: m_toggle(0), and with force the module loses the keys.
+void MenuQC_Close(qbool force);
+// From Key_Event: true when the event is used up.
+qbool MenuQC_KeyEvent(int key, int unichar, qbool down);
+// A built-in page closed over the module's menu gives the keys back to it, not to the game.
+void MenuQC_SyncKeyDest(void);
+// SDL text input in UTF-8: true when it is the module's.
+qbool MenuQC_TextInput(const char *text);
+// Mouse motion in render-2D pixels, before it can turn the view.
+void MenuQC_MouseMove(float dx, float dy);
+// The mouse is a pointer to the module, not motion.
+qbool MenuQC_MouseAbsolute(void);
+// From SCR_DrawCursor: false when the engine cursor should be drawn.
+qbool MenuQC_DrawCursor(void);
+
 // For the builtins.
 // A limit of ours was hit: printed once for each fmt pointer until the module loads again.
 void MenuQC_LimitMessage(const char *fmt, ...);
+void MenuQC_SetKeyDest(qbool menu); // setkeydest 2 or 0
+qbool MenuQC_KeyDestMenu(void); // getkeydest is 2
 
 // menuqc_builtins.c
 extern const struct csqcvm_namedbuiltins_s menuqc_named_builtins;

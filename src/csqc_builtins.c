@@ -8277,6 +8277,7 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 59, (builtin_t)CSQC_Argv); // #59 string(float n) argv
 	PR1VM_RegisterBuiltin(vm, 60, (builtin_t)CSQC_Isserver); // #60 float() isserver
 	PR1VM_RegisterBuiltin(vm, 65, (builtin_t)CSQC_Localsound); // #65 void(string sample, optional float channel, optional float volume) localsound
+	PR1VM_RegisterBuiltin(vm, 66, (builtin_t)CSQC_Getmousepos); // #66 vector() getmousepos
 	PR1VM_RegisterBuiltin(vm, 67, (builtin_t)CSQC_Gettimef); // #67 float(optional float timer) gettime
 	PR1VM_RegisterBuiltin(vm, 70, (builtin_t)CSQC_Mod); // #70 float(float a, float n) mod
 	PR1VM_RegisterBuiltin(vm, 78, (builtin_t)CSQC_Chr2str); // #78 string(float chr, ...) chr2str
@@ -8292,6 +8293,7 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 230, (builtin_t)CSQC_Strncasecmp); // #230 float(string s1, string s2, float len) strncasecmp
 	PR1VM_RegisterBuiltin(vm, 295, (builtin_t)CSQC_Argescape); // #295 string(string s) argescape
 	PR1VM_RegisterBuiltin(vm, 339, (builtin_t)CSQC_Print); // #339 void(string s, ...) print
+	PR1VM_RegisterBuiltin(vm, 343, (builtin_t)CSQC_Setcursormode); // #343 void(float usecursor, optional string cursorimage, optional vector hotspot) setcursormode
 	PR1VM_RegisterBuiltin(vm, 354, (builtin_t)CSQC_Serverkey); // #354 string(string key) serverkey
 	PR1VM_RegisterBuiltin(vm, 451, (builtin_t)CSQC_Iscachedpic); // #451 float(string name) iscachedpic
 	PR1VM_RegisterBuiltin(vm, 452, (builtin_t)CSQC_Precache_Pic); // #452 string(string name, optional float flags) precache_pic
@@ -8326,6 +8328,8 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
 	PR1VM_RegisterBuiltin(vm, 532, (builtin_t)CSQC_Log); // #532 float(float v, optional float base) log
 	PR1VM_RegisterBuiltin(vm, 534, (builtin_t)CSQC_Soundlength); // #534 float(string sample) soundlength
+	PR1VM_RegisterBuiltin(vm, 603, (builtin_t)CSQC_Setmousetarget); // #603 void(float trg) setmousetarget
+	PR1VM_RegisterBuiltin(vm, 604, (builtin_t)CSQC_Getmousetarget); // #604 float() getmousetarget
 	PR1VM_RegisterBuiltin(vm, 607, (builtin_t)CSQC_Isfunction); // #607 float(string name) isfunction
 	PR1VM_RegisterBuiltin(vm, 608, (builtin_t)CSQC_Getresolution); // #608 vector(float vidmode, optional float forfullscreen) getresolution
 	PR1VM_RegisterBuiltin(vm, 627, (builtin_t)CSQC_Sprintf); // #627 string(string fmt, ...) sprintf
@@ -8339,4 +8343,5 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_ITOS, (builtin_t)CSQC_Itos); // #0 string(int i) itos
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_STOH, (builtin_t)CSQC_Stoh); // #0 int(string s) stoh
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_HTOS, (builtin_t)CSQC_Htos); // #0 string(int i) htos
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
 }

@@ -1702,7 +1702,7 @@ qbool CSQC_Client_CSQCCursor(void)
 
 qbool CSQC_Client_MouseFree(void)
 {
-	return IN_MouseTrackingRequired();
+	return MenuQC_HasKeys() ? MenuQC_MouseAbsolute() : IN_MouseTrackingRequired();
 }
 
 // The mouse position and IE_MOUSEDELTA are in vid.conwidth units (as Draw_* and
