@@ -31,6 +31,18 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "search_getfilesize", MENUQC_BUILTIN_SEARCH_GETFILESIZE },
 	{ "search_getfilemtime", MENUQC_BUILTIN_SEARCH_GETFILEMTIME },
 	{ "clipboard_get", MENUQC_BUILTIN_CLIPBOARD_GET },
+	{ "json_parse", MENUQC_BUILTIN_JSON_PARSE },
+	{ "json_free", MENUQC_BUILTIN_JSON_FREE },
+	{ "json_get_value_type", MENUQC_BUILTIN_JSON_GET_VALUE_TYPE },
+	{ "json_get_integer", MENUQC_BUILTIN_JSON_GET_INTEGER },
+	{ "json_get_float", MENUQC_BUILTIN_JSON_GET_FLOAT },
+	{ "json_get_string", MENUQC_BUILTIN_JSON_GET_STRING },
+	{ "json_find_object_child", MENUQC_BUILTIN_JSON_FIND_OBJECT_CHILD },
+	{ "json_get_length", MENUQC_BUILTIN_JSON_GET_LENGTH },
+	{ "json_get_child_at_index", MENUQC_BUILTIN_JSON_GET_CHILD_AT_INDEX },
+	{ "json_get_name", MENUQC_BUILTIN_JSON_GET_NAME },
+	{ "itof", CSQCVM_BUILTIN_ITOF },
+	{ "ftoi", CSQCVM_BUILTIN_FTOI },
 	{ NULL, 0 }
 };
 
@@ -462,4 +474,5 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	MenuQC_RegisterFileBuiltins(vm);
 	MenuQC_RegisterServerListBuiltins(vm);
 	MenuQC_RegisterWebBuiltins(vm);
+	MenuQC_RegisterJsonBuiltins(vm);
 }

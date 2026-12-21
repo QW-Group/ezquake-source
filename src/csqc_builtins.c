@@ -3614,6 +3614,55 @@ static void CSQC_Stoh(void)
 	*(int *)&vm->globals[OFS_RETURN] = (int)strtoul(s ? s : "", NULL, 16);
 }
 
+int CSQCVM_DoubleToInt(double d)
+{
+	return d > -2147483649.0 && d < 2147483648.0 ? (int)d : INT_MIN;
+}
+
+/*
+int(float f) ftoi = #0
+*/
+static void CSQC_Ftoi(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	if (!vm) {
+		return;
+	}
+	*(int *)&vm->globals[OFS_RETURN] = CSQCVM_DoubleToInt(vm->globals[OFS_PARM0]);
+}
+
+// The low 32 bits of a 64-bit conversion, as an x86 conversion to unsigned does.
+static unsigned int CSQC_FloatToUnsigned(float f)
+{
+	return f >= -9223372036854775808.0f && f < 9223372036854775808.0f ? (unsigned int)(long long)f : 0;
+}
+
+/*
+float(int i, optional float shift, optional float bits) itof = #0
+With more than one argument, the unsigned bits of i from shift on; shift and bits
+count modulo 32, as an x86 shift does, and 32 bits leave the value whole.
+*/
+static void CSQC_Itof(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	unsigned int value, shift, bits;
+	if (!vm) {
+		return;
+	}
+	if (vm->argc <= 1) {
+		vm->globals[OFS_RETURN] = (float)*(int *)&vm->globals[OFS_PARM0];
+		return;
+	}
+	value = *(unsigned int *)&vm->globals[OFS_PARM0];
+	shift = CSQC_FloatToUnsigned(vm->globals[OFS_PARM1]);
+	bits = CSQC_FloatToUnsigned(vm->globals[OFS_PARM2]);
+	value >>= shift & 31;
+	if (bits != 32) {
+		value &= (1u << (bits & 31)) - 1u;
+	}
+	vm->globals[OFS_RETURN] = (float)value;
+}
+
 static qbool CSQCVM_CvarReadGuarded(pr1vm_t *vm, const cvar_t *v)
 {
 	return (v->flags & CVAR_NOUNSAFEEXPAND) || (v->teamplay && CSQCVM_Rules(vm)->hide_teamplay_cvars);
@@ -4444,6 +4493,10 @@ static const struct {
 	} },
 	{ "FTE_QC_HARDWARECURSORS", { { 343, 343 } } },
 	{ "FTE_QC_INFOKEY", { { 80, 0 }, { 81, 0 } } },
+	{ "FTE_QC_INTCONV", {
+		{ 0, CSQCVM_BUILTIN_STOI }, { 0, CSQCVM_BUILTIN_ITOS }, { 0, CSQCVM_BUILTIN_STOH },
+		{ 0, CSQCVM_BUILTIN_HTOS }, { 0, CSQCVM_BUILTIN_ITOF }, { 0, CSQCVM_BUILTIN_FTOI }
+	} },
 	{ "FTE_STRINGS", {
 		{ 81, 21 }, { 114, 52 }, { 115, 53 }, { 116, 54 }, { 117, 55 }, { 118, 56 }, { 119, 57 },
 		{ 221, 221 }, { 222, 222 }, { 223, 223 }, { 224, 224 }, { 225, 225 }, { 226, 226 }, { 227, 227 },
@@ -8450,4 +8503,6 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_HTOS, (builtin_t)CSQC_Htos); // #0 string(int i) htos
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_ITOF, (builtin_t)CSQC_Itof); // #0 float(int i, optional float shift, optional float bits) itof
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FTOI, (builtin_t)CSQC_Ftoi); // #0 int(float f) ftoi
 }

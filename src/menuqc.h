@@ -88,4 +88,9 @@ void MenuQC_WebFrame(void);
 // Drops every request, none of them calls back.
 void MenuQC_CancelRequests(void);
 
+// menuqc_json.c
+void MenuQC_RegisterJsonBuiltins(struct pr1vm_s *vm);
+// Frees every document.
+void MenuQC_CloseJson(void);
+
 #endif /* MENUQC_H */

@@ -167,6 +167,7 @@ static void MenuQC_Free(void)
 	MenuQC_CloseFiles();
 	MenuQC_ClearServerList();
 	MenuQC_CancelRequests();
+	MenuQC_CloseJson();
 	MenuQC_RemoveCommands();
 	PR1VM_UnLoad(&s_menu.vm);
 	CSQC_Client_FreeTempStrings(&s_menu.strpool);

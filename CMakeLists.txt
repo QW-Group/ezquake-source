@@ -873,6 +873,7 @@ set(client
         ${SOURCE_DIR}/menuqc.c
         ${SOURCE_DIR}/menuqc_builtins.c
         ${SOURCE_DIR}/menuqc_files.c
+        ${SOURCE_DIR}/menuqc_json.c
         ${SOURCE_DIR}/menuqc_slist.c
         ${SOURCE_DIR}/menuqc_web.c
         ${SOURCE_DIR}/movie.c
