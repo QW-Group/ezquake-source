@@ -470,4 +470,5 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	MenuQC_RegisterWebBuiltins(vm);
 	MenuQC_RegisterJsonBuiltins(vm);
 	MenuQC_RegisterEntBuiltins(vm);
+	MenuQC_RegisterSceneBuiltins(vm);
 }

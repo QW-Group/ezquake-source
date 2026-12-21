@@ -107,4 +107,10 @@ float *MenuQC_EntFields(int entnum);
 // Entity number of the entity argument at a globals offset (OFS_PARM0, ...); 0 for a bad value.
 int MenuQC_EntOf(int ofs);
 
+// menuqc_scene.c
+void MenuQC_RegisterSceneBuiltins(struct pr1vm_s *vm);
+// After MenuQC_InitEnts: the fields the model builtins use.
+void MenuQC_InitScene(void);
+void MenuQC_FreeScene(void);
+
 #endif /* MENUQC_H */

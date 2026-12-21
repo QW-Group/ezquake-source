@@ -163,6 +163,7 @@ static void MenuQC_Free(void)
 	PR1VM_UnLoad(&s_menu.vm);
 	CSQC_Client_FreeTempStrings(&s_menu.strpool);
 	Q_free(s_menu.globals_owned);
+	MenuQC_FreeScene();
 	MenuQC_FreeEnts();
 	Q_free(s_menu.module_data);
 	Q_free(s_menu.paste);
@@ -369,6 +370,7 @@ static void MenuQC_LoadData(byte *data, int size)
 	CSQC_Client_BindStringPool(vm, &s_menu.strpool);
 	MenuQC_RegisterBuiltins(vm);
 	MenuQC_InitEnts(vm);
+	MenuQC_InitScene();
 
 	s_menu.func_init = MenuQC_FindFunction("m_init");
 	s_menu.func_shutdown = MenuQC_FindFunction("m_shutdown");

@@ -875,6 +875,7 @@ set(client
         ${SOURCE_DIR}/menuqc_ents.c
         ${SOURCE_DIR}/menuqc_files.c
         ${SOURCE_DIR}/menuqc_json.c
+        ${SOURCE_DIR}/menuqc_scene.c
         ${SOURCE_DIR}/menuqc_slist.c
         ${SOURCE_DIR}/menuqc_web.c
         ${SOURCE_DIR}/movie.c
