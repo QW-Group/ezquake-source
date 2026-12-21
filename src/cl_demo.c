@@ -524,6 +524,25 @@ static int CL_WriteSoundListChunk(sizebuf_t *buf, int cursor)
 	return next;
 }
 
+static qbool CL_WriteDemoSpawnDelta(sizebuf_t *buf, int command, entity_state_t *state)
+{
+	entity_state_t from = { 0 };
+	int start = buf->cursize;
+
+	if (!(cls.fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2)) {
+		return false;
+	}
+
+	MSG_WriteByte(buf, command);
+	MSG_WriteDeltaEntity(&from, state, buf, true, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
+	// Missing extensions can make the encoder skip the entity. Undo the command too.
+	if (buf->cursize == start + 1) {
+		buf->cursize = start;
+		return false;
+	}
+	return true;
+}
+
 static void CL_WriteDemoStaticEntity(sizebuf_t *buf, const entity_t *ent, int modelindex, int index)
 {
 	int j;
@@ -539,20 +558,19 @@ static void CL_WriteDemoStaticEntity(sizebuf_t *buf, const entity_t *ent, int mo
 		return;
 	}
 
-	if (modelindex > 255) {
-		entity_state_t from = { 0 }, to = { 0 };
-		if ((cls.fteprotocolextensions & (FTE_PEXT_SPAWNSTATIC2 | FTE_PEXT_MODELDBL))
-				!= (FTE_PEXT_SPAWNSTATIC2 | FTE_PEXT_MODELDBL))
-			return;
+	if (modelindex > 255 || ent->alpha != 0) {
+		entity_state_t to = { 0 };
 		to.number = 1;
 		to.modelindex = modelindex;
 		to.frame = ent->frame;
 		to.skinnum = ent->skinnum;
+		// Invert CL_ParseStatic's conversion from the legacy transparency byte.
+		to.trans = Q_rint(ent->alpha * 254.0f);
 		VectorCopy(ent->origin, to.origin);
 		VectorCopy(ent->angles, to.angles);
-		MSG_WriteByte(buf, svc_fte_spawnstatic2);
-		MSG_WriteDeltaEntity(&from, &to, buf, true, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
-		return;
+		if (CL_WriteDemoSpawnDelta(buf, svc_fte_spawnstatic2, &to) || modelindex > 255) {
+			return;
+		}
 	}
 
 	MSG_WriteByte(buf, svc_spawnstatic);
@@ -583,18 +601,16 @@ static void CL_WriteDemoBaseline(sizebuf_t *buf, int entity, const entity_state_
 
 	if ((unsigned)state->modelindex >= MAX_MODELS)
 		return;
-	if (state->modelindex > 255) {
-		entity_state_t from = { 0 }, to;
-		if (!entity)
+	// Packet entities can inherit transparency from the baseline without sending it again.
+	if (state->modelindex > 255 || state->trans) {
+		entity_state_t to = *state;
+		if (!entity) {
 			return;
-		if ((cls.fteprotocolextensions & (FTE_PEXT_SPAWNSTATIC2 | FTE_PEXT_MODELDBL))
-				!= (FTE_PEXT_SPAWNSTATIC2 | FTE_PEXT_MODELDBL))
-			return;
-		to = *state;
+		}
 		to.number = entity;
-		MSG_WriteByte(buf, svc_fte_spawnbaseline2);
-		MSG_WriteDeltaEntity(&from, &to, buf, true, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
-		return;
+		if (CL_WriteDemoSpawnDelta(buf, svc_fte_spawnbaseline2, &to) || state->modelindex > 255) {
+			return;
+		}
 	}
 
 	MSG_WriteByte(buf, svc_spawnbaseline);
