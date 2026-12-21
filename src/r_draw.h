@@ -8,6 +8,7 @@ void R_Draw_AlphaPieSliceRGB(float x, float y, float radius, float startangle, f
 void R_Draw_LineRGB(float thickness, byte* color, float x_start, float y_start, float x_end, float y_end);
 void R_DrawImage(float x, float y, float width, float height, float tex_s, float tex_t, float tex_width, float tex_height, byte* color, qbool alpha_test, texture_ref texnum, qbool isText, qbool isCrosshair);
 void R_DrawAlphaRectangleRGB(int x, int y, int w, int h, float thickness, qbool fill, byte* bytecolor);
+void R_DrawRectangle(float x, float y, float width, float height, byte* color);
 void R_Draw_FadeScreen(float alpha);
 float R_Draw_CharacterBase(float x, float y, wchar num, float scale, qbool apply_overall_alpha, qbool bigchar, qbool gl_statechange, qbool proportional);
 void R_Draw_ResetCharGLState(void);

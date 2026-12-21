@@ -879,6 +879,19 @@ void Draw_AlphaFillRGB(float x, float y, float w, float h, color_t color)
 	Draw_AlphaRectangleRGB(x, y, w, h, 1, true, color);
 }
 
+// Unlike Draw_AlphaFillRGB, keeps the fractions of the position and size.
+void Draw_AlphaFillRGBFloat(float x, float y, float w, float h, color_t color)
+{
+	byte bytecolor[4];
+
+	if ((byte)(color >> 24 & 0xFF) == 0) {
+		return;
+	}
+
+	COLOR_TO_RGBA(color, bytecolor);
+	R_DrawRectangle(x, y, w, h, bytecolor);
+}
+
 void Draw_AlphaFill(float x, float y, float w, float h, byte c, float alpha)
 {
 	Draw_AlphaRectangle(x, y, w, h, c, 1, true, alpha);

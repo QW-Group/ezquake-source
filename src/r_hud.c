@@ -95,8 +95,6 @@ static void R_PrepareImageDraw(void)
 	R_IdentityProjectionView();
 }
 
-void R_DrawRectangle(float x, float y, float width, float height, byte* color);
-
 void R_DrawAlphaRectangleRGB(int x, int y, int w, int h, float thickness, qbool fill, byte* bytecolor)
 {
 	if (fill) {
