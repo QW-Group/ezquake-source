@@ -50,9 +50,9 @@ PR1VM_UnLoad and removal of the commands.
 #define CSQC_MAX_ENTITYFIELDS	1024
 #define CSQC_PROGS_LABEL		"CSQC: csprogs.dat" // loader rejection messages
 
-// Temp strings are garbage-collected: every string result is an exact-size heap
-// copy in a growable table, encoded as -(CSQC_TEMP_BASE + index) - a range the
-// shared PR1VM_GetString never resolves (it returns NULL for num <= -2*MAX_PRSTR),
+// Temp strings are garbage-collected: every string result is a heap copy padded to
+// a multiple of 4 bytes in a growable table, encoded as -(CSQC_TEMP_BASE + index) - a
+// range the shared PR1VM_GetString never resolves (NULL for num <= -2*MAX_PRSTR),
 // so only CSQC_Client_GetString decodes it. Strings are not overwritten by later
 // results; unreferenced ones are freed by CSQC_Client_StringGC after an outermost
 // VM call (conservative scan of the globals and the edict arena). strtbl/numstr
@@ -60,6 +60,7 @@ PR1VM_UnLoad and removal of the commands.
 #define CSQC_TEMP_BASE			(2 * MAX_PRSTR)
 #define CSQC_TEMP_MAX			(1 << 20)	// hard cap on live temp strings (allocation failure -> null string)
 #define CSQC_TEMP_GC_MIN		4096		// do not collect below this many live strings
+#define CSQC_TEMP_GC_MINBYTES	(16 << 20)	// unless they hold more bytes than this
 
 typedef struct csqc_client_state_s {
 	pr1vm_t vm;
@@ -181,13 +182,15 @@ static void CSQC_Client_DlCheck_f(void);
 =================
 CSQC_Client_AllocTemp
 
-Copy s into a free temp-table slot and return its encoded string_t, or 0 (null
-string) when the table is at CSQC_TEMP_MAX.
+Copy len bytes of s into a free temp-table slot and return its encoded string_t,
+or 0 (null string) when the table is at CSQC_TEMP_MAX.
 =================
 */
-static int CSQC_Client_AllocTemp(csqc_strpool_t *pool, const char *s)
+static int CSQC_Client_AllocTemp(csqc_strpool_t *pool, const char *s, size_t len)
 {
-	size_t len = strlen(s) + 1;
+	// Q_malloc zero-fills the NUL and the padding to a multiple of 4 bytes, which a
+	// read by size may cover.
+	size_t size = (len + 4) & ~(size_t)3;
 	int idx;
 
 	if (pool->numtmpfree > 0) {
@@ -205,6 +208,7 @@ static int CSQC_Client_AllocTemp(csqc_strpool_t *pool, const char *s)
 				newmax = CSQC_TEMP_MAX;
 			}
 			pool->tmp = (char **)Q_realloc(pool->tmp, (size_t)newmax * sizeof(*pool->tmp));
+			pool->tmpsize = (size_t *)Q_realloc(pool->tmpsize, (size_t)newmax * sizeof(*pool->tmpsize));
 			pool->tmpmark = (byte *)Q_realloc(pool->tmpmark, (size_t)newmax);
 			pool->tmpfree = (int *)Q_realloc(pool->tmpfree, (size_t)newmax * sizeof(*pool->tmpfree));
 			pool->maxtmp = newmax;
@@ -212,8 +216,10 @@ static int CSQC_Client_AllocTemp(csqc_strpool_t *pool, const char *s)
 		idx = pool->tmphigh++;
 	}
 
-	pool->tmp[idx] = (char *)Q_malloc(len);
+	pool->tmp[idx] = (char *)Q_malloc(size);
 	memcpy(pool->tmp[idx], s, len);
+	pool->tmpsize[idx] = size;
+	pool->tmpbytes += size;
 	pool->numtmp++;
 	return -(CSQC_TEMP_BASE + idx);
 }
@@ -242,13 +248,16 @@ void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool)
 		Q_free(pool->tmp[i]);
 	}
 	Q_free(pool->tmp);
+	Q_free(pool->tmpsize);
 	Q_free(pool->tmpmark);
 	Q_free(pool->tmpfree);
 	pool->tmp = NULL;
+	pool->tmpsize = NULL;
 	pool->tmpmark = NULL;
 	pool->tmpfree = NULL;
 	pool->numtmpfree = pool->tmphigh = pool->maxtmp = pool->numtmp = 0;
 	pool->gc_threshold = 0;
+	pool->tmpbytes = pool->gc_bytes = 0;
 	// The next module starts without the tokens of this one.
 	Q_free(pool->tokens);
 	pool->tokens = NULL;
@@ -300,7 +309,7 @@ void PR1VM_ClientSetString(pr1vm_t *vm, int *address, char *s)
 	}
 
 	// Lives until the GC finds no reference to it (CSQC_Client_StringGC).
-	*address = CSQC_Client_AllocTemp(pool, s);
+	*address = CSQC_Client_AllocTemp(pool, s, strlen(s));
 }
 
 // As PR1VM_ClientSetString, but "" becomes a temp string that tests true.
@@ -309,10 +318,20 @@ void PR1VM_ClientSetNonNullString(pr1vm_t *vm, int *address, char *s)
 	csqc_strpool_t *pool = (csqc_strpool_t *)vm->host_udata;
 
 	if (address && s && !s[0] && pool) {
-		*address = CSQC_Client_AllocTemp(pool, s);
+		*address = CSQC_Client_AllocTemp(pool, s, 0);
 		return;
 	}
 	PR1VM_ClientSetString(vm, address, s);
+}
+
+void PR1VM_ClientSetTempBytes(pr1vm_t *vm, int *address, const char *data, size_t len)
+{
+	csqc_strpool_t *pool = (csqc_strpool_t *)vm->host_udata;
+
+	if (!address) {
+		return;
+	}
+	*address = pool && data ? CSQC_Client_AllocTemp(pool, data, len) : 0;
 }
 
 // Free every temp string of the instance pool (strzone results included). Must run
@@ -1972,6 +1991,29 @@ char *CSQC_Client_GetString(pr1vm_t *vm, int num)
 	return PR1VM_GetString(vm, num);
 }
 
+const char *CSQC_Client_GetStringBytes(pr1vm_t *vm, int num, size_t *count)
+{
+	const csqc_strpool_t *pool;
+	const char *s;
+
+	if (!vm) {
+		return NULL;
+	}
+	if (num <= -CSQC_TEMP_BASE) {
+		pool = (const csqc_strpool_t *)vm->host_udata;
+		if (!(s = CSQC_Client_TempString(pool, num))) {
+			return NULL;
+		}
+		*count = pool->tmpsize[-(num + CSQC_TEMP_BASE)];
+		return s;
+	}
+	if (num <= 0 || !vm->progs || !vm->strings || num >= vm->progs->numstrings) {
+		return NULL;
+	}
+	*count = (size_t)(vm->progs->numstrings - num);
+	return vm->strings + num;
+}
+
 // Client map-uptime and previous cl.time, for frametime =
 // bound(0, cl.time - prev, 0.1) and cltime = realtime - mapstarttime.
 static double s_mapstarttime;
@@ -3077,7 +3119,8 @@ like one just keeps that string alive (negative floats decode to indices far pas
 the table). Slots that were ever allocated are scanned, freed ones included: a
 stale entity reference may still read their fields until the slot is reused.
 Runs only once the live count exceeds twice the survivors of the previous pass
-(at least CSQC_TEMP_GC_MIN), so the scan is rare.
+(at least CSQC_TEMP_GC_MIN), or their bytes twice the bytes of the survivors (at
+least CSQC_TEMP_GC_MINBYTES), so the scan is rare.
 =================
 */
 void CSQC_Client_MarkWords(csqc_strpool_t *pool, const int *w, size_t n)
@@ -3109,8 +3152,10 @@ static void CSQC_Client_SweepTemp(csqc_strpool_t *pool)
 		Q_free(pool->tmp[i]);
 		pool->tmpfree[pool->numtmpfree++] = i;
 		pool->numtmp--;
+		pool->tmpbytes -= pool->tmpsize[i];
 	}
 	pool->gc_threshold = 2 * pool->numtmp;
+	pool->gc_bytes = 2 * pool->tmpbytes;
 }
 
 void CSQC_Client_CollectTemp(pr1vm_t *vm, void (*markroots)(pr1vm_t *vm, csqc_strpool_t *pool))
@@ -3121,7 +3166,7 @@ void CSQC_Client_CollectTemp(pr1vm_t *vm, void (*markroots)(pr1vm_t *vm, csqc_st
 		return;
 	}
 	pool = (csqc_strpool_t *)vm->host_udata;
-	if (!pool || pool->numtmp <= max(CSQC_TEMP_GC_MIN, pool->gc_threshold)) {
+	if (!pool || (pool->numtmp <= max(CSQC_TEMP_GC_MIN, pool->gc_threshold) && pool->tmpbytes <= max(CSQC_TEMP_GC_MINBYTES, pool->gc_bytes))) {
 		return;
 	}
 

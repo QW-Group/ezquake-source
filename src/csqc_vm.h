@@ -33,6 +33,7 @@ typedef struct csqc_strpool_s {
 	int numstr;
 	// Temp-string table: tmp[0..tmphigh) slots, NULL = free (index on tmpfree).
 	char **tmp;
+	size_t *tmpsize; // bytes held per slot, NUL and padding included (sized maxtmp)
 	byte *tmpmark;  // GC mark per slot (sized maxtmp)
 	int *tmpfree;  // free-slot stack below tmphigh
 	int numtmpfree;
@@ -40,6 +41,8 @@ typedef struct csqc_strpool_s {
 	int maxtmp;   // allocated capacity of tmp/tmpmark/tmpfree
 	int numtmp;   // live temp strings
 	int gc_threshold; // collect when numtmp exceeds this
+	size_t tmpbytes; // bytes held by the live temp strings
+	size_t gc_bytes; // or when tmpbytes exceeds this
 	struct csqc_tokens_s *tokens; // this instance's tokenizer store, made on first use
 	const struct csqcvm_rules_s *rules; // set before the module runs
 	csqcvm_mouse_t mouse;
@@ -65,6 +68,11 @@ void CSQC_Client_BindStringPool(pr1vm_t *vm, csqc_strpool_t *pool);
 void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool); // module load / unload
 // Stores s like PR1VM_ClientSetString, except that "" stays a non-null string.
 void PR1VM_ClientSetNonNullString(pr1vm_t *vm, int *address, char *s);
+// Stores len bytes of data, NULs included, as a non-null temp string.
+void PR1VM_ClientSetTempBytes(pr1vm_t *vm, int *address, const char *data, size_t len);
+// The bytes from a string word on and in *count how many may be read: a temp
+// string with its padding or the rest of the string area; NULL for anything else.
+const char *CSQC_Client_GetStringBytes(pr1vm_t *vm, int num, size_t *count);
 
 // For a host_postcall hook: past the pool's threshold, marks the globals, then the
 // host's roots in markroots (may be NULL) with CSQC_Client_MarkWords, and sweeps.
