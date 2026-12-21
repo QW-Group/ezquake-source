@@ -141,6 +141,18 @@ static void Mod_ClearVisBuffers(model_t *mod)
 	mod->vis_rowbytes = 0;
 }
 
+// The model whose loader runs, so that a load an error cuts off can start over.
+static model_t *mod_loading;
+
+void Mod_ResetCutOffLoad(void)
+{
+	if (mod_loading) {
+		mod_loading->needload = true;
+		Mod_ClearVisBuffers(mod_loading);
+		mod_loading = NULL;
+	}
+}
+
 void Mod_ClearAll(void)
 {
 	int i;
@@ -287,6 +299,7 @@ static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 	int namelen;
 	int filesize;
 	int ident;
+	model_t *outer;
 
 	if (!mod->needload) {
 		if (mod->type == mod_alias || mod->type == mod_alias3 || mod->type == mod_sprite) {
@@ -332,6 +345,8 @@ static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 
 	// call the apropriate loader
 	mod->needload = false;
+	outer = mod_loading;
+	mod_loading = mod;
 
 	ident = LittleLong(*((unsigned *)buf));
 	switch (ident) {
@@ -362,6 +377,7 @@ static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 		Mod_LoadBrushModel(mod, buf, filesize);
 		break;
 	}
+	mod_loading = outer;
 
 	PScript_UpdateModelEffects(mod);
 

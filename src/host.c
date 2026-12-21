@@ -487,6 +487,8 @@ void Host_Error (char *error, ...)
 	vsnprintf (string, sizeof(string), error, argptr);
 	va_end (argptr);
 
+	Mod_ResetCutOffLoad();
+
 	// An error inside a call of menu.dat fails the module, not the game.
 	MenuQC_HostErrorInCall(string);
 
