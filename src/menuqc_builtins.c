@@ -30,6 +30,7 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "clipboard_set", MENUQC_BUILTIN_CLIPBOARD_SET },
 	{ "search_getfilesize", MENUQC_BUILTIN_SEARCH_GETFILESIZE },
 	{ "search_getfilemtime", MENUQC_BUILTIN_SEARCH_GETFILEMTIME },
+	{ "clipboard_get", MENUQC_BUILTIN_CLIPBOARD_GET },
 	{ NULL, 0 }
 };
 
@@ -341,6 +342,20 @@ static void MenuQC_Clipboard_Set(void)
 	}
 }
 
+/* void(float cliptype) clipboard_get = #0 - the text comes as paste events */
+static void MenuQC_Clipboard_Get(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	char *text;
+
+	if (!vm) {
+		return;
+	}
+	text = Q_ftoi(vm->globals[OFS_PARM0]) == 1 ? SDL_GetPrimarySelectionText() : SDL_GetClipboardText();
+	MenuQC_QueuePaste(text);
+	SDL_free(text);
+}
+
 /*
  string(string sample) precache_sound = #29
  Loads the sound from the game's search path, which includes the sounds of a mounted
@@ -443,5 +458,6 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 601, (builtin_t)MenuQC_Setkeydest); // #601 void(float dest) setkeydest
 	PR1VM_RegisterBuiltin(vm, 602, (builtin_t)MenuQC_Getkeydest); // #602 float() getkeydest
 	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_CLIPBOARD_SET, (builtin_t)MenuQC_Clipboard_Set); // #0 void(float cliptype, string text) clipboard_set
+	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_CLIPBOARD_GET, (builtin_t)MenuQC_Clipboard_Get); // #0 void(float cliptype) clipboard_get
 	MenuQC_RegisterFileBuiltins(vm);
 }

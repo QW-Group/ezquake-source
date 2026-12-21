@@ -62,6 +62,8 @@ void MenuQC_RegisterCommand(const char *name); // registercommand
 struct cvar_s *MenuQC_CreateModCvar(const char *name, const char *value);
 void MenuQC_SetKeyDest(qbool menu); // setkeydest 2 or 0
 qbool MenuQC_KeyDestMenu(void); // getkeydest is 2
+// clipboard_get: paste events at the start of the next frame, if the module has Menu_InputEvent.
+void MenuQC_QueuePaste(const char *text);
 
 // menuqc_builtins.c
 extern const struct csqcvm_namedbuiltins_s menuqc_named_builtins;

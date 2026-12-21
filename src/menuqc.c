@@ -24,6 +24,9 @@ module and the built-in menu stays in use.
 #define MENUQC_LIMIT_MESSAGES 32
 #define MENUQC_RULESET_RELOADS 4
 
+// Our limit on clipboard text waiting for its paste events; the rest is dropped.
+#define MENUQC_PASTE_MAX (64 * 1024)
+
 typedef struct menuqc_s {
 	pr1vm_t vm;
 	csqc_strpool_t strpool;
@@ -66,6 +69,9 @@ typedef struct menuqc_s {
 	int numcommands;
 
 	int ruleset_reloads; // after calls in this frame
+
+	char *paste; // clipboard text for the next frame, UTF-8
+	size_t paste_len;
 } menuqc_t;
 
 static menuqc_t s_menu;
@@ -164,6 +170,7 @@ static void MenuQC_Free(void)
 	Q_free(s_menu.globals_owned);
 	Q_free(s_menu.world_fields);
 	Q_free(s_menu.module_data);
+	Q_free(s_menu.paste);
 	memset(&s_menu, 0, sizeof(s_menu));
 	// The next module in this VM has its drawfontscale elsewhere.
 	CSQC_Client_DrawFontScaleReset();
@@ -519,6 +526,8 @@ static void MenuQC_SendPointer(void)
 	}
 }
 
+static void MenuQC_DeliverPaste(void);
+
 void MenuQC_Frame(void)
 {
 	byte *data;
@@ -526,6 +535,9 @@ void MenuQC_Frame(void)
 	qbool same;
 
 	s_menu.ruleset_reloads = 0;
+	if (s_menu.paste) {
+		MenuQC_DeliverPaste();
+	}
 	if (s_gamedir_changed) {
 		s_gamedir_changed = false;
 		data = FS_LoadInstalledGameFile(MENUQC_PROGS, &size, NULL);
@@ -789,6 +801,55 @@ qbool MenuQC_TextInput(const char *text)
 		}
 	}
 	return true;
+}
+
+void MenuQC_QueuePaste(const char *text)
+{
+	size_t start = s_menu.paste_len, o = start;
+	const char *s = text;
+
+	if (!s_menu.loaded || !s_menu.func_inputevent || !s || !*s) {
+		return;
+	}
+	if (!s_menu.paste) {
+		s_menu.paste = (char *)Q_malloc(MENUQC_PASTE_MAX + 1);
+	}
+	for (; *s && o < MENUQC_PASTE_MAX; s++) {
+		if (s[0] != '\r' || s[1] != '\n') {
+			s_menu.paste[o++] = *s;
+		}
+	}
+	if (*s) {
+		// The text ends before a sequence the limit cut in two.
+		if (((byte)*s & 0xc0) == 0x80) {
+			while (o > start && ((byte)s_menu.paste[o - 1] & 0xc0) == 0x80) {
+				o--;
+			}
+			if (o > start && (byte)s_menu.paste[o - 1] >= 0xc0) {
+				o--;
+			}
+		}
+		MenuQC_LimitMessage("MenuQC: clipboard text past %d bytes dropped\n", MENUQC_PASTE_MAX);
+	}
+	s_menu.paste[o] = 0;
+	s_menu.paste_len = o;
+}
+
+// One pass over the text queued before this frame; text queued meanwhile waits a frame.
+static void MenuQC_DeliverPaste(void)
+{
+	char *text = s_menu.paste;
+	const unsigned char *s = (const unsigned char *)text;
+	int c;
+
+	s_menu.paste = NULL;
+	s_menu.paste_len = 0;
+	// An error in the module unloads it and ends the pass.
+	while (*s && s_menu.loaded) {
+		c = MenuQC_DecodeUTF8(&s);
+		MenuQC_SendInput(IE_PASTE, 0, c ? c : 0xfffd);
+	}
+	Q_free(text);
 }
 
 void MenuQC_MouseMove(float dx, float dy)
