@@ -871,6 +871,7 @@ set(client
         ${SOURCE_DIR}/menuqc.c
         ${SOURCE_DIR}/menuqc_builtins.c
         ${SOURCE_DIR}/menuqc_files.c
+        ${SOURCE_DIR}/menuqc_slist.c
         ${SOURCE_DIR}/movie.c
         ${SOURCE_DIR}/mvd_autotrack.c
         ${SOURCE_DIR}/mvd_utils.c

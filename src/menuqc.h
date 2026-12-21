@@ -74,4 +74,9 @@ void MenuQC_RegisterFileBuiltins(struct pr1vm_s *vm);
 // Writes the files open for writing, then closes every file and search.
 void MenuQC_CloseFiles(void);
 
+// menuqc_slist.c
+void MenuQC_RegisterServerListBuiltins(struct pr1vm_s *vm);
+// Forgets the module's view, masks, sort and custom keys.
+void MenuQC_ClearServerList(void);
+
 #endif /* MENUQC_H */
