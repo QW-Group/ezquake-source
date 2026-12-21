@@ -872,6 +872,7 @@ set(client
         ${SOURCE_DIR}/menu_proxy.c
         ${SOURCE_DIR}/menuqc.c
         ${SOURCE_DIR}/menuqc_builtins.c
+        ${SOURCE_DIR}/menuqc_ents.c
         ${SOURCE_DIR}/menuqc_files.c
         ${SOURCE_DIR}/menuqc_json.c
         ${SOURCE_DIR}/menuqc_slist.c

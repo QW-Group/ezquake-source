@@ -32,8 +32,6 @@ typedef struct menuqc_s {
 	csqc_strpool_t strpool;
 	byte *module_data; // the VM's lumps point into it
 	float *globals_owned; // numglobals plus two zero words
-	byte *world_fields;
-	edict_t world;
 
 	qbool loaded;
 	qbool failed; // a runtime error ended the current call
@@ -124,7 +122,7 @@ static void MenuQC_SetBind(int key, const char *binding)
 // The user installed the module: it sees and sets their binds, not one csprogs.dat put over them.
 static const csqcvm_rules_t s_menu_rules = { "MenuQC", MenuQC_CreateModCvar, NULL, true, Key_UserBinding, MenuQC_SetBind };
 
-// Without entities there are no state frames: fail as on an unknown opcode.
+// The menu has no state frames: fail as on an unknown opcode.
 static void MenuQC_StateOp(pr1vm_t *vm, float frame, func_t func)
 {
 	(void)vm;
@@ -133,16 +131,9 @@ static void MenuQC_StateOp(pr1vm_t *vm, float frame, func_t func)
 	PR_RunError("Bad opcode %i", OP_STATE);
 }
 
-static void MenuQC_MarkWorld(pr1vm_t *vm, csqc_strpool_t *pool)
-{
-	if (s_menu.world_fields && vm->edict_size > 0) {
-		CSQC_Client_MarkWords(pool, (const int *)s_menu.world_fields, (size_t)vm->edict_size / sizeof(int));
-	}
-}
-
 static void MenuQC_PostCall(pr1vm_t *vm)
 {
-	CSQC_Client_CollectTemp(vm, MenuQC_MarkWorld);
+	CSQC_Client_CollectTemp(vm, CSQCVM_MarkEnts);
 }
 
 static void MenuQC_ModuleCommand_f(void);
@@ -172,7 +163,7 @@ static void MenuQC_Free(void)
 	PR1VM_UnLoad(&s_menu.vm);
 	CSQC_Client_FreeTempStrings(&s_menu.strpool);
 	Q_free(s_menu.globals_owned);
-	Q_free(s_menu.world_fields);
+	MenuQC_FreeEnts();
 	Q_free(s_menu.module_data);
 	Q_free(s_menu.paste);
 	memset(&s_menu, 0, sizeof(s_menu));
@@ -377,14 +368,7 @@ static void MenuQC_LoadData(byte *data, int size)
 	s_menu.strpool.rules = &s_menu_rules;
 	CSQC_Client_BindStringPool(vm, &s_menu.strpool);
 	MenuQC_RegisterBuiltins(vm);
-
-	// World is the only entity; a module without fields has no storage for it.
-	s_menu.world_fields = (byte *)Q_malloc(vm->edict_size > 0 ? (size_t)vm->edict_size : sizeof(int));
-	s_menu.world.v = (entvars_t *)s_menu.world_fields;
-	vm->edicts = &s_menu.world;
-	vm->game_edicts = s_menu.world_fields;
-	vm->num_edicts = 1;
-	vm->max_edicts = 1;
+	MenuQC_InitEnts(vm);
 
 	s_menu.func_init = MenuQC_FindFunction("m_init");
 	s_menu.func_shutdown = MenuQC_FindFunction("m_shutdown");

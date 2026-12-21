@@ -44,6 +44,9 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "itof", CSQCVM_BUILTIN_ITOF },
 	{ "ftoi", CSQCVM_BUILTIN_FTOI },
 	{ "fwrite", MENUQC_BUILTIN_FWRITE },
+	{ "removeinstant", MENUQC_BUILTIN_REMOVEINSTANT },
+	{ "findentityfield", MENUQC_BUILTIN_FINDENTITYFIELD },
+	{ "entityfieldref", MENUQC_BUILTIN_ENTITYFIELDREF },
 	{ NULL, 0 }
 };
 
@@ -112,15 +115,6 @@ static void MenuQC_Validstring(void)
 	if (vm) {
 		vm->globals[OFS_RETURN] = *(int *)&vm->globals[OFS_PARM0] != 0;
 	}
-}
-
-/*
- void(string e, ...) objerror = #3
- Not fatal; self can only be world, which is never freed.
-*/
-static void MenuQC_Objerror(void)
-{
-	Con_Printf("======OBJECT ERROR======\n%s\n", CSQCVM_VarString(0));
 }
 
 /*
@@ -456,7 +450,6 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 1, (builtin_t)MenuQC_Checkextension); // #1 float(string ext) checkextension
 	PR1VM_RegisterBuiltin(vm, 5, (builtin_t)MenuQC_Bprint); // #5 void(string s, ...) bprint
 	PR1VM_RegisterBuiltin(vm, 6, (builtin_t)MenuQC_Msprint); // #6 void(float clientnum, string s, ...) msprint
-	PR1VM_RegisterBuiltin(vm, 3, (builtin_t)MenuQC_Objerror); // #3 void(string e, ...) objerror
 	PR1VM_RegisterBuiltin(vm, 13, (builtin_t)MenuQC_Localcmd); // #13 void(string cmd, ...) localcmd
 	PR1VM_RegisterBuiltin(vm, 14, (builtin_t)MenuQC_Cvar); // #14 float(string name) cvar
 	PR1VM_RegisterBuiltin(vm, 15, (builtin_t)MenuQC_Cvar_Set); // #15 void(string name, string value) cvar_set
@@ -476,4 +469,5 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	MenuQC_RegisterServerListBuiltins(vm);
 	MenuQC_RegisterWebBuiltins(vm);
 	MenuQC_RegisterJsonBuiltins(vm);
+	MenuQC_RegisterEntBuiltins(vm);
 }

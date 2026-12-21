@@ -7438,7 +7438,7 @@ static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, const char *s)
 				s += 7; // the text of etos
 			}
 			i = atoi(s);
-			v[0] = (i > 0 && i < vm->max_edicts) ? i * vm->edict_size : 0;
+			v[0] = (i > 0 && i < CSQCVM_EntLimit(vm)) ? i * vm->edict_size : 0;
 			return true;
 		case ev_float:
 			f[0] = (float)atof(s);
@@ -7498,19 +7498,15 @@ static void CSQC_Getentityfieldstring(void)
 	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], CSQC_Entfield_String(vm, f->type, (const int *)&slot[f->ofs], buf, sizeof(buf)));
 }
 
-/* void(entity e) eprint = #31 - every field with a value, vector components only as their vector */
-static void CSQC_Eprint(void)
+// Every field with a value, vector components only as their vector.
+void CSQCVM_EntPrint(pr1vm_t *vm, int e)
 {
-	pr1vm_t *vm = CSQCVM_Active();
 	const csqcvm_entfield_t *fields;
 	char buf[CSQC_ENTFIELD_TEXT];
 	const int *slot;
-	int e, i, count;
+	int i, count;
 	size_t len;
-	if (!vm) {
-		return;
-	}
-	e = CSQC_Ent_Of(vm, OFS_PARM0);
+
 	slot = (const int *)CSQC_Ent_Slot(vm, e);
 	if (!slot) {
 		return;
@@ -7527,6 +7523,16 @@ static void CSQC_Eprint(void)
 		}
 	}
 	Con_Printf("}\n\n");
+}
+
+/* void(entity e) eprint = #31 */
+static void CSQC_Eprint(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	if (!vm) {
+		return;
+	}
+	CSQCVM_EntPrint(vm, CSQC_Ent_Of(vm, OFS_PARM0));
 }
 
 /* float(float fieldnum, entity ent, string s) putentityfieldstring = #500 */
@@ -8470,11 +8476,16 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 19, (builtin_t)CSQC_Vtos); // #19 string(vector v) vtos
 	PR1VM_RegisterBuiltin(vm, 20, (builtin_t)CSQC_Etos); // #20 string(entity ent) etos
 	PR1VM_RegisterBuiltin(vm, 21, (builtin_t)CSQC_Stof); // #21 float(string s) stof
+	PR1VM_RegisterBuiltin(vm, 24, (builtin_t)CSQC_Find); // #24 entity(entity start, .string field, string match) find
+	PR1VM_RegisterBuiltin(vm, 25, (builtin_t)CSQC_Findfloat); // #25 entity(entity start, .float field, float match) findfloat
+	PR1VM_RegisterBuiltin(vm, 30, (builtin_t)CSQC_Coredump); // #30 void() coredump
 	PR1VM_RegisterBuiltin(vm, 31, (builtin_t)CSQC_Traceon); // #31 void() traceon
 	PR1VM_RegisterBuiltin(vm, 32, (builtin_t)CSQC_Traceoff); // #32 void() traceoff
+	PR1VM_RegisterBuiltin(vm, 33, (builtin_t)CSQC_Eprint); // #33 void(entity e) eprint
 	PR1VM_RegisterBuiltin(vm, 34, (builtin_t)PF_rint); // #34 float(float f) rint
 	PR1VM_RegisterBuiltin(vm, 35, (builtin_t)PF_floor); // #35 float(float f) floor
 	PR1VM_RegisterBuiltin(vm, 36, (builtin_t)PF_ceil); // #36 float(float f) ceil
+	PR1VM_RegisterBuiltin(vm, 37, (builtin_t)CSQC_Nextent); // #37 entity(entity e) nextent
 	PR1VM_RegisterBuiltin(vm, 38, (builtin_t)PF_sin); // #38 float(float f) sin
 	PR1VM_RegisterBuiltin(vm, 39, (builtin_t)PF_cos); // #39 float(float f) cos
 	PR1VM_RegisterBuiltin(vm, 40, (builtin_t)PF_sqrt); // #40 float(float f) sqrt
@@ -8497,6 +8508,8 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 67, (builtin_t)CSQC_Gettimef); // #67 float(optional float timer) gettime
 	PR1VM_RegisterBuiltin(vm, 70, (builtin_t)CSQC_Mod); // #70 float(float a, float n) mod
 	PR1VM_RegisterBuiltin(vm, 78, (builtin_t)CSQC_Chr2str); // #78 string(float chr, ...) chr2str
+	PR1VM_RegisterBuiltin(vm, 79, (builtin_t)CSQC_Num_For_Edict); // #79 float(entity e) etof
+	PR1VM_RegisterBuiltin(vm, 87, (builtin_t)CSQC_Findflags); // #87 entity(entity start, .float field, float match) findflags
 	PR1VM_RegisterBuiltin(vm, 89, (builtin_t)CSQC_Cvar_Defstring); // #89 string(string name) cvar_defstring
 	PR1VM_RegisterBuiltin(vm, 221, (builtin_t)CSQC_Strstrofs); // #221 float(string s1, string sub, optional float startpos) strstrofs
 	PR1VM_RegisterBuiltin(vm, 222, (builtin_t)CSQC_Str2chr); // #222 float(string str, float index) str2chr
@@ -8515,6 +8528,7 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 341, (builtin_t)CSQC_Stringtokeynum); // #341 float(string keyname) stringtokeynum_csqc
 	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum, optional float bindmap, optional float modifier) getkeybind
 	PR1VM_RegisterBuiltin(vm, 343, (builtin_t)CSQC_Setcursormode); // #343 void(float usecursor, optional string cursorimage, optional vector hotspot) setcursormode
+	PR1VM_RegisterBuiltin(vm, 353, (builtin_t)CSQC_Wasfreed); // #353 float(entity e) wasfreed
 	PR1VM_RegisterBuiltin(vm, 354, (builtin_t)CSQC_Serverkey); // #354 string(string key) serverkey
 	PR1VM_RegisterBuiltin(vm, 451, (builtin_t)CSQC_Iscachedpic); // #451 float(string name) iscachedpic
 	PR1VM_RegisterBuiltin(vm, 452, (builtin_t)CSQC_Precache_Pic); // #452 string(string name, optional float flags) precache_pic
@@ -8546,8 +8560,14 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 485, (builtin_t)CSQC_Strireplace); // #485 string(string search, string replace, string subject) strireplace
 	PR1VM_RegisterBuiltin(vm, 494, (builtin_t)CSQC_Crc16); // #494 float(float insensitive, string s, ...) crc16
 	PR1VM_RegisterBuiltin(vm, 495, (builtin_t)CSQC_Cvar_Type); // #495 float(string name) cvar_type
+	PR1VM_RegisterBuiltin(vm, 496, (builtin_t)CSQC_Numentityfields); // #496 float() numentityfields
+	PR1VM_RegisterBuiltin(vm, 497, (builtin_t)CSQC_Entityfieldname); // #497 string(float fieldnum) entityfieldname
+	PR1VM_RegisterBuiltin(vm, 498, (builtin_t)CSQC_Entityfieldtype); // #498 float(float fieldnum) entityfieldtype
+	PR1VM_RegisterBuiltin(vm, 499, (builtin_t)CSQC_Getentityfieldstring); // #499 string(float fieldnum, entity e) getentityfieldstring
+	PR1VM_RegisterBuiltin(vm, 500, (builtin_t)CSQC_Putentityfieldstring); // #500 float(float fieldnum, entity e, string s) putentityfieldstring
 	PR1VM_RegisterBuiltin(vm, 510, (builtin_t)CSQC_Uri_Escape); // #510 string(string in) uri_escape
 	PR1VM_RegisterBuiltin(vm, 511, (builtin_t)CSQC_Uri_Unescape); // #511 string(string in) uri_unescape
+	PR1VM_RegisterBuiltin(vm, 512, (builtin_t)CSQC_Num_For_Edict); // #512 float(entity e) num_for_edict
 	PR1VM_RegisterBuiltin(vm, 514, (builtin_t)CSQC_Tokenize_Console); // #514 float(string str) tokenize_console
 	PR1VM_RegisterBuiltin(vm, 515, (builtin_t)CSQC_Argv_Start_Index); // #515 float(float idx) argv_start_index
 	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index

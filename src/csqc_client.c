@@ -3069,24 +3069,44 @@ void CSQCVM_InitEntFields(pr1vm_t *vm, csqcvm_ents_t *ents)
 	}
 }
 
-void CSQCVM_InitEnts(pr1vm_t *vm, csqcvm_ents_t *ents, int limit, double (*clock)(void))
+// The interpreter reads vm->edicts and vm->game_edicts afresh for every statement.
+static void CSQCVM_BindEnts(pr1vm_t *vm, csqcvm_ents_t *ents, int room)
 {
 	int i;
 
-	ents->data = (byte *)Q_malloc((size_t)limit * vm->edict_size);
-	ents->edicts = (edict_t *)Q_malloc((size_t)limit * sizeof(edict_t));
-	ents->state = (csqcvm_entstate_t *)Q_malloc((size_t)limit * sizeof(csqcvm_entstate_t));
-	for (i = 0; i < limit; i++) {
+	for (i = 0; i < room; i++) {
 		ents->edicts[i].v = (entvars_t *)(ents->data + (size_t)i * vm->edict_size);
 	}
-	ents->state[0].used = true;
-	ents->count = 1;
-	ents->clock = clock;
-	((csqc_strpool_t *)vm->host_udata)->ents = ents;
 	vm->edicts = ents->edicts;
 	vm->game_edicts = ents->data;
-	vm->num_edicts = limit;
-	vm->max_edicts = limit;
+	vm->num_edicts = room;
+	vm->max_edicts = room;
+}
+
+void CSQCVM_InitEnts(pr1vm_t *vm, csqcvm_ents_t *ents, int room, int limit, double (*clock)(void))
+{
+	ents->data = (byte *)Q_malloc((size_t)room * vm->edict_size);
+	ents->edicts = (edict_t *)Q_malloc((size_t)room * sizeof(edict_t));
+	ents->state = (csqcvm_entstate_t *)Q_malloc((size_t)room * sizeof(csqcvm_entstate_t));
+	ents->state[0].used = true;
+	ents->count = 1;
+	ents->limit = limit;
+	ents->clock = clock;
+	((csqc_strpool_t *)vm->host_udata)->ents = ents;
+	CSQCVM_BindEnts(vm, ents, room);
+}
+
+static void CSQCVM_GrowEnts(pr1vm_t *vm, csqcvm_ents_t *ents)
+{
+	size_t size = (size_t)vm->edict_size, old = vm->max_edicts, room = min(2 * vm->max_edicts, ents->limit);
+
+	ents->data = (byte *)Q_realloc(ents->data, room * size);
+	memset(ents->data + old * size, 0, (room - old) * size);
+	ents->edicts = (edict_t *)Q_realloc(ents->edicts, room * sizeof(edict_t));
+	memset(ents->edicts + old, 0, (room - old) * sizeof(edict_t));
+	ents->state = (csqcvm_entstate_t *)Q_realloc(ents->state, room * sizeof(csqcvm_entstate_t));
+	memset(ents->state + old, 0, (room - old) * sizeof(csqcvm_entstate_t));
+	CSQCVM_BindEnts(vm, ents, (int)room);
 }
 
 void CSQCVM_FreeEnts(csqcvm_ents_t *ents)
@@ -3123,7 +3143,10 @@ int CSQCVM_EntAlloc(pr1vm_t *vm)
 			return CSQCVM_EntUse(vm, ents, e);
 		}
 	}
-	if (ents->count < vm->max_edicts) {
+	if (ents->count < ents->limit) {
+		if (ents->count == vm->max_edicts) {
+			CSQCVM_GrowEnts(vm, ents);
+		}
 		return CSQCVM_EntUse(vm, ents, ents->count);
 	}
 	for (e = 1; e < ents->count; e++) {
@@ -3151,6 +3174,13 @@ qbool CSQCVM_EntUsed(pr1vm_t *vm, int e)
 	const csqcvm_ents_t *ents = CSQCVM_Ents(vm);
 
 	return ents && e >= 0 && e < ents->count && ents->state[e].used;
+}
+
+int CSQCVM_EntLimit(pr1vm_t *vm)
+{
+	const csqcvm_ents_t *ents = CSQCVM_Ents(vm);
+
+	return ents ? ents->limit : 0;
 }
 
 const csqcvm_entfield_t *CSQCVM_EntFields(pr1vm_t *vm, int *count)
@@ -3221,7 +3251,7 @@ static void CSQC_Client_AllocArena(pr1vm_t *vm)
 	memset(s_allocseq, 0, sizeof(s_allocseq));
 
 	CSQCVM_InitEntFields(vm, &s_csqc.ents);
-	CSQCVM_InitEnts(vm, &s_csqc.ents, CSQC_MAX_EDICTS, CSQC_Client_TimeNow);
+	CSQCVM_InitEnts(vm, &s_csqc.ents, CSQC_MAX_EDICTS, CSQC_MAX_EDICTS, CSQC_Client_TimeNow);
 	vm->state = 0; // client instance; world writes are gated by world_writable
 	vm->fieldofs_patch = NULL; // csprogs uses raw field offsets.
 }
@@ -3919,6 +3949,7 @@ num_edicts == max_edicts (see CSQCVM_InitEnts).
 int CSQC_Client_EntNum(struct pr1vm_s *v, int raw)
 {
 	pr1vm_t *vm = (pr1vm_t *)v;
+	const csqc_strpool_t *pool;
 	int idx;
 
 	if (!vm || vm->edict_size <= 0) {
@@ -3926,7 +3957,8 @@ int CSQC_Client_EntNum(struct pr1vm_s *v, int raw)
 	}
 	idx = raw / vm->edict_size;
 	if (raw < 0 || idx >= vm->max_edicts) {
-		Con_DPrintf("CSQC: bad entity value %d\n", raw);
+		pool = (const csqc_strpool_t *)vm->host_udata;
+		Con_DPrintf("%s: bad entity value %d\n", pool && pool->rules ? pool->rules->label : "CSQC", raw);
 		return 0; // world
 	}
 	return idx;

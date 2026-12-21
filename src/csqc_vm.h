@@ -105,24 +105,27 @@ typedef struct csqcvm_ents_s {
 	edict_t *edicts;
 	csqcvm_entstate_t *state;
 	int count; // entities 0 to count - 1 have been in use, no other has
+	int limit; // vm->max_edicts, what there is room for, grows up to it
 	double (*clock)(void); // what the reuse delay runs on
 	csqcvm_entfield_t *fields; // what the module may ask about by number
 	int numfields;
 } csqcvm_ents_t;
 
 // After the loader and CSQC_Client_BindStringPool: the field table, which the host may
-// add to together with vm->edict_size, then the entities.
+// add to together with vm->edict_size, then the entities, room for that many at first.
 void CSQCVM_InitEntFields(pr1vm_t *vm, csqcvm_ents_t *ents);
-void CSQCVM_InitEnts(pr1vm_t *vm, csqcvm_ents_t *ents, int limit, double (*clock)(void));
+void CSQCVM_InitEnts(pr1vm_t *vm, csqcvm_ents_t *ents, int room, int limit, double (*clock)(void));
 void CSQCVM_FreeEnts(csqcvm_ents_t *ents);
-// The new entity with every field zero, 0 when the table is full.
+// The new entity with every field zero, 0 when the table is full. May move the fields.
 int CSQCVM_EntAlloc(pr1vm_t *vm);
 // Leaves the fields alone; false for the world and an entity not in use.
 qbool CSQCVM_EntFree(pr1vm_t *vm, int e, qbool instant);
 qbool CSQCVM_EntUsed(pr1vm_t *vm, int e);
 const csqcvm_entfield_t *CSQCVM_EntFields(pr1vm_t *vm, int *count);
+int CSQCVM_EntLimit(pr1vm_t *vm);
 // The next entity in use after e, 0 after the last.
 int CSQCVM_EntNext(pr1vm_t *vm, int e);
+void CSQCVM_EntPrint(pr1vm_t *vm, int e); // the text of eprint
 void CSQCVM_MarkEnts(pr1vm_t *vm, csqc_strpool_t *pool); // roots for CSQC_Client_CollectTemp
 
 // `#0` name table of a client VM: listed names get their slot, any other name
@@ -170,7 +173,10 @@ enum {
 	MENUQC_BUILTIN_JSON_GET_NAME,
 	CSQCVM_BUILTIN_ITOF,
 	CSQCVM_BUILTIN_FTOI,
-	MENUQC_BUILTIN_FWRITE
+	MENUQC_BUILTIN_FWRITE,
+	MENUQC_BUILTIN_REMOVEINSTANT,
+	MENUQC_BUILTIN_FINDENTITYFIELD,
+	MENUQC_BUILTIN_ENTITYFIELDREF
 };
 
 extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names

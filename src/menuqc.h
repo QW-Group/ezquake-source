@@ -93,4 +93,18 @@ void MenuQC_RegisterJsonBuiltins(struct pr1vm_s *vm);
 // Frees every document.
 void MenuQC_CloseJson(void);
 
+// menuqc_ents.c: entity 0 is the world.
+void MenuQC_RegisterEntBuiltins(struct pr1vm_s *vm);
+// After the loader, before m_init: the field table, the entity size and the world.
+void MenuQC_InitEnts(struct pr1vm_s *vm);
+void MenuQC_FreeEnts(void);
+// Word offset of the first field of that name, -1 unless it has the type (ev_void: any).
+// Look it up once after MenuQC_InitEnts; it holds until the module unloads.
+int MenuQC_EntFieldOfs(const char *name, int type);
+qbool MenuQC_EntIsFree(int entnum); // also for a number no entity has
+// An entity's field words, NULL for a number no entity has had; valid until the next spawn.
+float *MenuQC_EntFields(int entnum);
+// Entity number of the entity argument at a globals offset (OFS_PARM0, ...); 0 for a bad value.
+int MenuQC_EntOf(int ofs);
+
 #endif /* MENUQC_H */
