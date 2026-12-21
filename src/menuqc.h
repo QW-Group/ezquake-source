@@ -109,7 +109,7 @@ int MenuQC_EntOf(int ofs);
 
 // menuqc_scene.c
 void MenuQC_RegisterSceneBuiltins(struct pr1vm_s *vm);
-// After MenuQC_InitEnts: the fields the model builtins use.
+// After MenuQC_InitEnts: the fields the model and scene builtins use.
 void MenuQC_InitScene(void);
 void MenuQC_FreeScene(void);
 
