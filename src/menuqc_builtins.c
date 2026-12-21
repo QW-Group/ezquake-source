@@ -11,6 +11,7 @@ menuqc_named_builtins.
 #include "server.h"
 #endif
 #include "tr_types.h"
+#include "qsound.h"
 #include "pr1vm.h"
 #include "csqc_client.h"
 #include "csqc_vm.h"
@@ -132,6 +133,28 @@ static void MenuQC_Cvar(void)
 	}
 }
 
+/*
+ string(string sample) precache_sound = #29
+ Loads the sound from the game's search path, which includes the sounds of a mounted
+ map package. The name, or null when the sound system cannot take it.
+*/
+static void MenuQC_Precache_Sound(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	char *name;
+
+	if (!vm) {
+		return;
+	}
+	name = CSQCVM_Str(OFS_PARM0);
+	if (name && S_PrecacheSound(name)) {
+		*(int *)&vm->globals[OFS_RETURN] = *(int *)&vm->globals[OFS_PARM0];
+	}
+	else {
+		*(int *)&vm->globals[OFS_RETURN] = 0;
+	}
+}
+
 /* float() clientstate = #62 - 2 when connected, connecting or a local map loads, else 1 */
 static void MenuQC_Clientstate(void)
 {
@@ -168,6 +191,7 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 3, (builtin_t)MenuQC_Objerror); // #3 void(string e, ...) objerror
 	PR1VM_RegisterBuiltin(vm, 14, (builtin_t)MenuQC_Cvar); // #14 float(string name) cvar
 	PR1VM_RegisterBuiltin(vm, 28, (builtin_t)MenuQC_Precache_File); // #28 string(string name) precache_file
+	PR1VM_RegisterBuiltin(vm, 29, (builtin_t)MenuQC_Precache_Sound); // #29 string(string sample) precache_sound
 	PR1VM_RegisterBuiltin(vm, 62, (builtin_t)MenuQC_Clientstate); // #62 float() clientstate
 	PR1VM_RegisterBuiltin(vm, 81, (builtin_t)MenuQC_Validstring); // #81 float(string s) validstring
 	PR1VM_RegisterBuiltin(vm, 349, (builtin_t)MenuQC_Isdemo); // #349 float() isdemo

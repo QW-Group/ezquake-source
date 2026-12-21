@@ -8176,6 +8176,7 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 58, (builtin_t)CSQC_Tokenize); // #58 float(string s) tokenize
 	PR1VM_RegisterBuiltin(vm, 59, (builtin_t)CSQC_Argv); // #59 string(float n) argv
 	PR1VM_RegisterBuiltin(vm, 60, (builtin_t)CSQC_Isserver); // #60 float() isserver
+	PR1VM_RegisterBuiltin(vm, 65, (builtin_t)CSQC_Localsound); // #65 void(string sample, optional float channel, optional float volume) localsound
 	PR1VM_RegisterBuiltin(vm, 67, (builtin_t)CSQC_Gettimef); // #67 float(optional float timer) gettime
 	PR1VM_RegisterBuiltin(vm, 70, (builtin_t)CSQC_Mod); // #70 float(float a, float n) mod
 	PR1VM_RegisterBuiltin(vm, 78, (builtin_t)CSQC_Chr2str); // #78 string(float chr, ...) chr2str
@@ -8192,6 +8193,20 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 295, (builtin_t)CSQC_Argescape); // #295 string(string s) argescape
 	PR1VM_RegisterBuiltin(vm, 339, (builtin_t)CSQC_Print); // #339 void(string s, ...) print
 	PR1VM_RegisterBuiltin(vm, 354, (builtin_t)CSQC_Serverkey); // #354 string(string key) serverkey
+	PR1VM_RegisterBuiltin(vm, 451, (builtin_t)CSQC_Iscachedpic); // #451 float(string name) iscachedpic
+	PR1VM_RegisterBuiltin(vm, 452, (builtin_t)CSQC_Precache_Pic); // #452 string(string name, optional float flags) precache_pic
+	PR1VM_RegisterBuiltin(vm, 453, (builtin_t)CSQC_Freepic); // #453 void(string name) free_pic
+	PR1VM_RegisterBuiltin(vm, 454, (builtin_t)CSQC_Drawcharacter); // #454 float(vector position, float character, vector scale, vector rgb, float alpha, optional float flag) drawcharacter
+	PR1VM_RegisterBuiltin(vm, 455, (builtin_t)CSQC_Drawrawstring); // #455 float(vector position, string text, vector scale, vector rgb, float alpha, optional float flag) drawrawstring
+	PR1VM_RegisterBuiltin(vm, 456, (builtin_t)CSQC_Drawpic); // #456 float(vector position, string pic, vector size, vector rgb, float alpha, optional float flag) drawpic
+	PR1VM_RegisterBuiltin(vm, 457, (builtin_t)CSQC_Drawfill); // #457 float(vector position, vector size, vector rgb, float alpha, optional float flag) drawfill
+	PR1VM_RegisterBuiltin(vm, 458, (builtin_t)CSQC_Drawsetcliparea); // #458 void(float x, float y, float width, float height) drawsetcliparea
+	PR1VM_RegisterBuiltin(vm, 459, (builtin_t)CSQC_Drawresetcliparea); // #459 void() drawresetcliparea
+	PR1VM_RegisterBuiltin(vm, 460, (builtin_t)CSQC_Drawgetimagesize); // #460 vector(string picname) drawgetimagesize
+	PR1VM_RegisterBuiltin(vm, 466, (builtin_t)CSQC_Drawline); // #466 void(float width, vector pos1, vector pos2, vector rgb, float alpha, optional float flag) drawline
+	PR1VM_RegisterBuiltin(vm, 467, (builtin_t)CSQC_Drawstring); // #467 float(vector position, string text, vector scale, vector rgb, float alpha, float flag) drawstring
+	PR1VM_RegisterBuiltin(vm, 468, (builtin_t)CSQC_Stringwidth); // #468 float(string text, float usecolours, optional vector fontsize) stringwidth
+	PR1VM_RegisterBuiltin(vm, 469, (builtin_t)CSQC_Drawsubpic); // #469 void(vector pos, vector sz, string pic, vector srcpos, vector srcsz, vector rgb, float alpha, float flag) drawsubpic
 	PR1VM_RegisterBuiltin(vm, 471, (builtin_t)CSQC_Asin); // #471 float(float s) asin
 	PR1VM_RegisterBuiltin(vm, 472, (builtin_t)CSQC_Acos); // #472 float(float c) acos
 	PR1VM_RegisterBuiltin(vm, 473, (builtin_t)CSQC_Atan); // #473 float(float t) atan
@@ -8210,7 +8225,9 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 515, (builtin_t)CSQC_Argv_Start_Index); // #515 float(float idx) argv_start_index
 	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
 	PR1VM_RegisterBuiltin(vm, 532, (builtin_t)CSQC_Log); // #532 float(float v, optional float base) log
+	PR1VM_RegisterBuiltin(vm, 534, (builtin_t)CSQC_Soundlength); // #534 float(string sample) soundlength
 	PR1VM_RegisterBuiltin(vm, 607, (builtin_t)CSQC_Isfunction); // #607 float(string name) isfunction
+	PR1VM_RegisterBuiltin(vm, 608, (builtin_t)CSQC_Getresolution); // #608 vector(float vidmode, optional float forfullscreen) getresolution
 	PR1VM_RegisterBuiltin(vm, 627, (builtin_t)CSQC_Sprintf); // #627 string(string fmt, ...) sprintf
 	PR1VM_RegisterBuiltin(vm, 639, (builtin_t)CSQC_Digest_Hex); // #639 string(string digest, string data, ...) digest_hex
 

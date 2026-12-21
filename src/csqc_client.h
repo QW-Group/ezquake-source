@@ -267,12 +267,19 @@ qbool CSQC_Client_IsCachedPic(const char *name);  // #316 iscachedpic
 qbool CSQC_Client_PicSize(const char *name, float *w, float *h); // #318 drawgetimagesize
 void CSQC_Client_SetClipArea(float x, float y, float w, float h); // #324
 void CSQC_Client_ResetClipArea(void);    // #325
+typedef struct csqc_cliparea_s {
+	qbool on;
+	float x, y, w, h;
+} csqc_cliparea_t;
+// Exchanges *area with the clip area in effect, for a module that keeps its own.
+void CSQC_Client_SwapClipArea(csqc_cliparea_t *area);
 float CSQC_Client_StringWidth(const char *text, qbool usecolours, float fontsize_x);
 // The active VM's `drawfontscale` (vector): the x component scales text for the
 // draw/measure handlers. No global -> 1.0; guard `x==0 && y==0` (both zero =
 // "scale disabled") -> 1.0. The y component is not applied (ezquake fonts are
 // uniform).
 float CSQC_Client_DrawFontScaleX(struct pr1vm_s *vm);
+void CSQC_Client_DrawFontScaleReset(void); // after a module in either VM is freed
 qbool CSQC_Client_PrecachePic(const char *name);
 qbool CSQC_Client_PicSafe(const char *name); // .lmp header/size pre-check
 

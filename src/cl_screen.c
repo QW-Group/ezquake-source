@@ -43,6 +43,7 @@ $Id: cl_screen.c,v 1.156 2007-10-29 00:56:47 qqshka Exp $
 #include "qtv.h"
 #include "demo_controls.h"
 #include "csqc_client.h"
+#include "menuqc.h"
 #include "r_trace.h"
 #include "r_lightmaps.h"
 #include "r_local.h"
@@ -842,9 +843,17 @@ static void SCR_DrawElements(void)
 		}
 
 		if (!SCR_TakingAutoScreenshot()) {
-			SCR_DrawConsole();
+			// A console that has the keys is drawn over the menu module.
+			if (key_dest != key_console) {
+				SCR_DrawConsole();
+			}
 
+			MenuQC_Draw();
 			M_Draw();
+
+			if (key_dest == key_console) {
+				SCR_DrawConsole();
+			}
 		}
 
 		SCR_DrawCursor();

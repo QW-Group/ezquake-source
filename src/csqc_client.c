@@ -14,6 +14,7 @@ PR1VM_UnLoad and removal of the commands.
 #include "pr1vm.h"
 #include "csqc_client.h"
 #include "csqc_vm.h"
+#include "menuqc.h"
 #include "r_part_script.h"
 #include "pmove.h"
 #include "qsound.h"
@@ -1200,7 +1201,7 @@ void CSQC_Client_DrawText(float x, float y, const char *text, int r, int g, int 
 	static char buf[16384];
 	static clrinfo_t colors[CSQC_TEXT_MAX_COLORS];
 	int numcolors = 1;
-	if (!text) {
+	if (!text || MenuQC_DrawBlocked()) {
 		return;
 	}
 	// scale is size.x/8 (0 => 1). The text starts in the module's color; its
@@ -1268,7 +1269,7 @@ scale = size / native size.
 */
 void CSQC_Client_DrawFill(float x, float y, float w, float h, int r, int g, int b, float alpha)
 {
-	if (w <= 0 || h <= 0) {
+	if (w <= 0 || h <= 0 || MenuQC_DrawBlocked()) {
 		return;
 	}
 	if (!CSQC_Client_ClipDest(&x, &y, &w, &h)) {
@@ -1296,6 +1297,9 @@ qbool CSQC_Client_DrawPic(float x, float y, float w, float h, const char *name, 
 	pic = Draw_CachePicSafe(name, false, false);
 	if (!pic) {
 		return false;
+	}
+	if (MenuQC_DrawBlocked()) {
+		return true;
 	}
 	// #322: a negative size means mirroring. Signed scale_x/y flips the texture;
 	// clip is not applied (a negative dest breaks the intersection).
@@ -1332,7 +1336,7 @@ void CSQC_Client_DrawSubPic(float x, float y, float w, float h, const char *name
 	mpic_t *pic;
 	float a = boundf(0, alpha, 1);
 	float dx, dy, dw, dh, nsx, nsy, nsw, nsh, ssx, ssy;
-	if (!name || !name[0] || srcw <= 0 || srch <= 0 || !CSQC_Client_PicSafe(name)) {
+	if (!name || !name[0] || srcw <= 0 || srch <= 0 || MenuQC_DrawBlocked() || !CSQC_Client_PicSafe(name)) {
 		return;
 	}
 	pic = Draw_CachePicSafe(name, false, false);
@@ -1377,7 +1381,7 @@ void CSQC_Client_DrawCharacter(float x, float y, int ch, int r, int g, int b, fl
 	char buf[2];
 	clrinfo_t color;
 	int c = ch & 0xff;
-	if (c <= 0) {
+	if (c <= 0 || MenuQC_DrawBlocked()) {
 		return;
 	}
 	// One default-font character in the given color (as DrawText).
@@ -1390,7 +1394,7 @@ void CSQC_Client_DrawCharacter(float x, float y, int ch, int r, int g, int b, fl
 
 void CSQC_Client_DrawLine(float x1, float y1, float x2, float y2, float width, int r, int g, int b, float alpha)
 {
-	if (width <= 0) {
+	if (width <= 0 || MenuQC_DrawBlocked()) {
 		return;
 	}
 	Draw_AlphaLineRGB(x1, y1, x2, y2, width, CSQC_Client_Color(r, g, b, alpha));
@@ -1431,7 +1435,7 @@ static int s_drawfontscale_ofs = -1;
 // Invalidate the per-VM drawfontscale offset cache. The client VM address is stable
 // across module reloads, so a cached offset from a previous module would read a
 // foreign/out-of-range global; re-resolve on the next text call.
-static void CSQC_Client_DrawFontScaleReset(void)
+void CSQC_Client_DrawFontScaleReset(void)
 {
 	s_drawfontscale_vm = NULL;
 	s_drawfontscale_ofs = -1;
@@ -1628,7 +1632,7 @@ void CSQC_Client_DrawRawText(float x, float y, const char *text, int r, int g, i
 	char one[2];
 	const char *p;
 	float xx;
-	if (!text) {
+	if (!text || MenuQC_DrawBlocked()) {
 		return;
 	}
 	// Each character is drawn as a single colored glyph; no markup is interpreted.
@@ -1647,6 +1651,9 @@ state is per frame: CSQC_Client_Update clears it before the module runs.
 */
 void CSQC_Client_SetClipArea(float x, float y, float w, float h)
 {
+	if (MenuQC_DrawBlocked()) {
+		return;
+	}
 	s_clip_x = x;
 	s_clip_y = y;
 	s_clip_w = (w > 0) ? w : 0;
@@ -1656,7 +1663,27 @@ void CSQC_Client_SetClipArea(float x, float y, float w, float h)
 
 void CSQC_Client_ResetClipArea(void)
 {
+	if (MenuQC_DrawBlocked()) {
+		return;
+	}
 	s_clip_on = false;
+}
+
+void CSQC_Client_SwapClipArea(csqc_cliparea_t *area)
+{
+	csqc_cliparea_t active;
+
+	active.on = s_clip_on;
+	active.x = s_clip_x;
+	active.y = s_clip_y;
+	active.w = s_clip_w;
+	active.h = s_clip_h;
+	s_clip_on = area->on;
+	s_clip_x = area->x;
+	s_clip_y = area->y;
+	s_clip_w = area->w;
+	s_clip_h = area->h;
+	*area = active;
 }
 
 void CSQC_Client_SetCursorMode(qbool usecursor, const char *image, float hotspot_x, float hotspot_y, float scale)

@@ -7,6 +7,7 @@ module and the built-in menu stays in use.
 */
 
 #include "quakedef.h"
+#include "tr_types.h"
 #include "pr1vm.h"
 #include "csqc_client.h"
 #include "csqc_vm.h"
@@ -31,6 +32,7 @@ typedef struct menuqc_s {
 	qbool loaded;
 	qbool failed; // a runtime error ended the current call
 	qbool executing;
+	qbool drawing; // m_draw is running
 
 	// Function numbers, 0 when the module has none.
 	int func_init;
@@ -111,6 +113,8 @@ static void MenuQC_Free(void)
 	Q_free(s_menu.world_fields);
 	Q_free(s_menu.module_data);
 	memset(&s_menu, 0, sizeof(s_menu));
+	// The next module in this VM has its drawfontscale elsewhere.
+	CSQC_Client_DrawFontScaleReset();
 }
 
 void MenuQC_LimitMessage(const char *fmt, ...)
@@ -361,6 +365,56 @@ void MenuQC_Frame(void)
 		MenuQC_Unload();
 		MenuQC_Load();
 	}
+}
+
+void MenuQC_Draw(void)
+{
+	pr1vm_t *vm = &s_menu.vm;
+	csqc_cliparea_t clip;
+
+	if (!s_menu.loaded || s_menu.failed || s_menu.executing || !s_menu.func_draw) {
+		return;
+	}
+	if (s_menu.draw_pixel_sizes) {
+		vm->globals[OFS_PARM0 + 0] = glConfig.vidWidth;
+		vm->globals[OFS_PARM0 + 1] = 0;
+		vm->globals[OFS_PARM0 + 2] = 0;
+		vm->globals[OFS_PARM1 + 0] = glConfig.vidHeight;
+		vm->globals[OFS_PARM1 + 1] = 0;
+		vm->globals[OFS_PARM1 + 2] = 0;
+	}
+	else {
+		vm->globals[OFS_PARM0 + 0] = vid.width;
+		vm->globals[OFS_PARM0 + 1] = vid.height;
+		vm->globals[OFS_PARM0 + 2] = 0;
+		vm->globals[OFS_PARM1 + 0] = glConfig.vidWidth;
+		vm->globals[OFS_PARM1 + 1] = glConfig.vidHeight;
+		vm->globals[OFS_PARM1 + 2] = 0;
+	}
+
+	// m_draw starts without a clip area, and the one it leaves is dropped.
+	memset(&clip, 0, sizeof(clip));
+	CSQC_Client_SwapClipArea(&clip);
+	s_menu.drawing = true;
+	MenuQC_Call(s_menu.func_draw, NULL);
+	s_menu.drawing = false;
+	CSQC_Client_SwapClipArea(&clip);
+}
+
+void MenuQC_RendererRestarted(const char *description)
+{
+	pr1vm_t *vm = &s_menu.vm;
+
+	if (!s_menu.loaded || s_menu.failed || s_menu.executing || !s_menu.func_rendererrestarted) {
+		return;
+	}
+	PR1VM_ClientSetString(vm, (int *)&vm->globals[OFS_PARM0], (char *)(description ? description : ""));
+	MenuQC_Call(s_menu.func_rendererrestarted, NULL);
+}
+
+qbool MenuQC_DrawBlocked(void)
+{
+	return PR1VM_Active() == &s_menu.vm && !s_menu.drawing;
 }
 
 static void MenuQC_Restart_f(void)

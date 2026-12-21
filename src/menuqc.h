@@ -20,6 +20,10 @@ void MenuQC_HostErrorInCall(const char *msg);
 // From FS_SetGamedir: the next MenuQC_Frame reloads when menu.dat changed.
 void MenuQC_GamedirChanged(void);
 void MenuQC_Frame(void);
+void MenuQC_Draw(void); // m_draw, every frame, under a built-in menu page
+void MenuQC_RendererRestarted(const char *description); // Menu_RendererRestarted
+// True while the module runs anything but m_draw: its 2D draws do nothing then.
+qbool MenuQC_DrawBlocked(void);
 
 // For the builtins.
 // A limit of ours was hit: printed once for each fmt pointer until the module loads again.

@@ -25,6 +25,7 @@
 #include "sb_backend.h"
 
 #include "csqc_client.h"
+#include "menuqc.h"
 
 #include <SDL3/SDL.h>
 
@@ -1836,6 +1837,7 @@ static void VID_Startup(void)
 
 	// Common tail of vid_restart and vid_reload.
 	CSQC_Client_RendererRestarted(R_RendererDescription());
+	MenuQC_RendererRestarted(R_RendererDescription());
 }
 
 void VID_ReloadCvarChanged(cvar_t* var)
