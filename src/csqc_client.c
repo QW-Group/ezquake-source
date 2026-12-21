@@ -1211,7 +1211,7 @@ void CSQC_Client_DrawText(float x, float y, const char *text, int r, int g, int 
 	colors[0].c = RGBA_TO_COLOR(bound(0, r, 255), bound(0, g, 255), bound(0, b, 255), 255);
 	colors[0].i = 0;
 	CSQC_Client_TranslateMarkup(text, buf, sizeof(buf), colors, CSQC_TEXT_MAX_COLORS, &numcolors);
-	Draw_SForceColoredAlphaString(x, y, buf, colors, numcolors, (scale > 0) ? scale : 1, bound(0, alpha, 1), true);
+	Draw_SForceColoredAlphaString(x, y, buf, colors, numcolors, (scale > 0) ? scale : 1, boundf(0, alpha, 1), true);
 }
 
 // Color for the 2D draw helpers (rgb 0..255 bytes, alpha 0..1).
@@ -1283,7 +1283,7 @@ void CSQC_Client_DrawFill(float x, float y, float w, float h, int r, int g, int 
 qbool CSQC_Client_DrawPic(float x, float y, float w, float h, const char *name, int r, int g, int b, float alpha)
 {
 	mpic_t *pic;
-	float sx, sy, a = bound(0, alpha, 1);
+	float sx, sy, a = boundf(0, alpha, 1);
 	float dx, dy, dw, dh, srcx, srcy, srcw, srch;
 	if (!name || !name[0] || !CSQC_Client_PicSafe(name)) {
 		return false;
@@ -1337,7 +1337,7 @@ qbool CSQC_Client_DrawPic(float x, float y, float w, float h, const char *name, 
 void CSQC_Client_DrawSubPic(float x, float y, float w, float h, const char *name, float srcx, float srcy, float srcw, float srch, int r, int g, int b, float alpha)
 {
 	mpic_t *pic;
-	float a = bound(0, alpha, 1);
+	float a = boundf(0, alpha, 1);
 	float dx, dy, dw, dh, nsx, nsy, nsw, nsh, ssx, ssy;
 	if (!name || !name[0] || srcw <= 0 || srch <= 0 || !CSQC_Client_PicSafe(name)) {
 		return;
@@ -1404,7 +1404,7 @@ void CSQC_Client_DrawCharacter(float x, float y, int ch, int r, int g, int b, fl
 	buf[1] = 0;
 	color.c = RGBA_TO_COLOR(bound(0, r, 255), bound(0, g, 255), bound(0, b, 255), 255);
 	color.i = 0;
-	Draw_SForceColoredAlphaString(x, y, buf, &color, 1, (scale > 0) ? scale : 1, bound(0, alpha, 1), true);
+	Draw_SForceColoredAlphaString(x, y, buf, &color, 1, (scale > 0) ? scale : 1, boundf(0, alpha, 1), true);
 }
 
 void CSQC_Client_DrawLine(float x1, float y1, float x2, float y2, float width, int r, int g, int b, float alpha)
