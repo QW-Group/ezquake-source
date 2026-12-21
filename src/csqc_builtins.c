@@ -3614,6 +3614,11 @@ static void CSQC_Stoh(void)
 	*(int *)&vm->globals[OFS_RETURN] = (int)strtoul(s ? s : "", NULL, 16);
 }
 
+static qbool CSQCVM_CvarReadGuarded(pr1vm_t *vm, const cvar_t *v)
+{
+	return (v->flags & CVAR_NOUNSAFEEXPAND) || (v->teamplay && CSQCVM_Rules(vm)->hide_teamplay_cvars);
+}
+
 // The cvar a module reads, made without a value when missing; NULL when its name is
 // refused or reads of it are guarded.
 static cvar_t *CSQCVM_FindOrCreateCvar(pr1vm_t *vm, const char *name)
@@ -3627,7 +3632,7 @@ static cvar_t *CSQCVM_FindOrCreateCvar(pr1vm_t *vm, const char *name)
 	if (!v) {
 		v = CSQCVM_Rules(vm)->create_cvar(name, "");
 	}
-	return v && !(v->flags & CVAR_NOUNSAFEEXPAND) ? v : NULL;
+	return v && !CSQCVM_CvarReadGuarded(vm, v) ? v : NULL;
 }
 
 /*
@@ -3677,7 +3682,7 @@ static void CSQC_Cvar_Type(void)
 		if (CSQCVM_CvarSaved(v)) {
 			ret |= 2;
 		}
-		if (v->flags & (CVAR_NOTFROMSERVER | CVAR_NOUNSAFEEXPAND)) {
+		if ((v->flags & CVAR_NOTFROMSERVER) || CSQCVM_CvarReadGuarded(vm, v)) {
 			ret |= 4;
 		}
 		if (!(v->flags & CVAR_USER_CREATED)) {
@@ -8281,6 +8286,7 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 67, (builtin_t)CSQC_Gettimef); // #67 float(optional float timer) gettime
 	PR1VM_RegisterBuiltin(vm, 70, (builtin_t)CSQC_Mod); // #70 float(float a, float n) mod
 	PR1VM_RegisterBuiltin(vm, 78, (builtin_t)CSQC_Chr2str); // #78 string(float chr, ...) chr2str
+	PR1VM_RegisterBuiltin(vm, 89, (builtin_t)CSQC_Cvar_Defstring); // #89 string(string name) cvar_defstring
 	PR1VM_RegisterBuiltin(vm, 221, (builtin_t)CSQC_Strstrofs); // #221 float(string s1, string sub, optional float startpos) strstrofs
 	PR1VM_RegisterBuiltin(vm, 222, (builtin_t)CSQC_Str2chr); // #222 float(string str, float index) str2chr
 	PR1VM_RegisterBuiltin(vm, 223, (builtin_t)CSQC_Chr2str); // #223 string(float chr, ...) chr2str
@@ -8291,8 +8297,12 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 228, (builtin_t)CSQC_Strncmp); // #228 float(string s1, string s2, optional float len) strcmp
 	PR1VM_RegisterBuiltin(vm, 229, (builtin_t)CSQC_Strncasecmp); // #229 float(string s1, string s2) strcasecmp
 	PR1VM_RegisterBuiltin(vm, 230, (builtin_t)CSQC_Strncasecmp); // #230 float(string s1, string s2, float len) strncasecmp
+	PR1VM_RegisterBuiltin(vm, 294, (builtin_t)CSQC_Checkcommand); // #294 float(string name) checkcommand
 	PR1VM_RegisterBuiltin(vm, 295, (builtin_t)CSQC_Argescape); // #295 string(string s) argescape
 	PR1VM_RegisterBuiltin(vm, 339, (builtin_t)CSQC_Print); // #339 void(string s, ...) print
+	PR1VM_RegisterBuiltin(vm, 340, (builtin_t)CSQC_Keynumtostring); // #340 string(float keynum) keynumtostring_csqc
+	PR1VM_RegisterBuiltin(vm, 341, (builtin_t)CSQC_Stringtokeynum); // #341 float(string keyname) stringtokeynum_csqc
+	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum, optional float bindmap, optional float modifier) getkeybind
 	PR1VM_RegisterBuiltin(vm, 343, (builtin_t)CSQC_Setcursormode); // #343 void(float usecursor, optional string cursorimage, optional vector hotspot) setcursormode
 	PR1VM_RegisterBuiltin(vm, 354, (builtin_t)CSQC_Serverkey); // #354 string(string key) serverkey
 	PR1VM_RegisterBuiltin(vm, 451, (builtin_t)CSQC_Iscachedpic); // #451 float(string name) iscachedpic
@@ -8320,19 +8330,28 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 479, (builtin_t)CSQC_Tokenizebyseparator); // #479 float(string s, string separator1, ...) tokenizebyseparator
 	PR1VM_RegisterBuiltin(vm, 480, (builtin_t)CSQC_Strtolower); // #480 string(string s) strtolower
 	PR1VM_RegisterBuiltin(vm, 481, (builtin_t)CSQC_Strtoupper); // #481 string(string s) strtoupper
+	PR1VM_RegisterBuiltin(vm, 482, (builtin_t)CSQC_Cvar_Defstring); // #482 string(string name) csqc_cvar_defstring
 	PR1VM_RegisterBuiltin(vm, 484, (builtin_t)CSQC_Strreplace); // #484 string(string search, string replace, string subject) strreplace
 	PR1VM_RegisterBuiltin(vm, 485, (builtin_t)CSQC_Strireplace); // #485 string(string search, string replace, string subject) strireplace
 	PR1VM_RegisterBuiltin(vm, 494, (builtin_t)CSQC_Crc16); // #494 float(float insensitive, string s, ...) crc16
+	PR1VM_RegisterBuiltin(vm, 495, (builtin_t)CSQC_Cvar_Type); // #495 float(string name) cvar_type
 	PR1VM_RegisterBuiltin(vm, 514, (builtin_t)CSQC_Tokenize_Console); // #514 float(string str) tokenize_console
 	PR1VM_RegisterBuiltin(vm, 515, (builtin_t)CSQC_Argv_Start_Index); // #515 float(float idx) argv_start_index
 	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
+	PR1VM_RegisterBuiltin(vm, 518, (builtin_t)CSQC_Cvar_Description); // #518 string(string name) cvar_description
 	PR1VM_RegisterBuiltin(vm, 532, (builtin_t)CSQC_Log); // #532 float(float v, optional float base) log
 	PR1VM_RegisterBuiltin(vm, 534, (builtin_t)CSQC_Soundlength); // #534 float(string sample) soundlength
 	PR1VM_RegisterBuiltin(vm, 603, (builtin_t)CSQC_Setmousetarget); // #603 void(float trg) setmousetarget
 	PR1VM_RegisterBuiltin(vm, 604, (builtin_t)CSQC_Getmousetarget); // #604 float() getmousetarget
 	PR1VM_RegisterBuiltin(vm, 607, (builtin_t)CSQC_Isfunction); // #607 float(string name) isfunction
 	PR1VM_RegisterBuiltin(vm, 608, (builtin_t)CSQC_Getresolution); // #608 vector(float vidmode, optional float forfullscreen) getresolution
+	PR1VM_RegisterBuiltin(vm, 609, (builtin_t)CSQC_Keynumtostring); // #609 string(float keynum) keynumtostring
+	PR1VM_RegisterBuiltin(vm, 610, (builtin_t)CSQC_Findkeysforcommand); // #610 string(string command, optional float bindmap) findkeysforcommand
+	PR1VM_RegisterBuiltin(vm, 614, (builtin_t)CSQC_Stringtokeynum); // #614 float(string keyname) stringtokeynum
 	PR1VM_RegisterBuiltin(vm, 627, (builtin_t)CSQC_Sprintf); // #627 string(string fmt, ...) sprintf
+	PR1VM_RegisterBuiltin(vm, 630, (builtin_t)CSQC_Setkeybind); // #630 void(float keynum, string binding, optional float bindmap, optional float modifier) setkeybind
+	PR1VM_RegisterBuiltin(vm, 631, (builtin_t)CSQC_Getbindmaps); // #631 vector() getbindmaps
+	PR1VM_MarkBuiltinStub(vm, 631); // setbindmaps is missing
 	PR1VM_RegisterBuiltin(vm, 639, (builtin_t)CSQC_Digest_Hex); // #639 string(string digest, string data, ...) digest_hex
 
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
@@ -8343,5 +8362,6 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_ITOS, (builtin_t)CSQC_Itos); // #0 string(int i) itos
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_STOH, (builtin_t)CSQC_Stoh); // #0 int(string s) stoh
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_HTOS, (builtin_t)CSQC_Htos); // #0 string(int i) htos
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
 }

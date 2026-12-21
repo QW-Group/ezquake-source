@@ -13,6 +13,7 @@ module and the built-in menu stays in use.
 #include "csqc_vm.h"
 #include "menu.h"
 #include "menuqc.h"
+#include "rulesets.h"
 
 #define MENUQC_PROGS "menu.dat"
 #define MENUQC_LABEL "MenuQC: menu.dat"
@@ -21,6 +22,7 @@ module and the built-in menu stays in use.
 #define MENUQC_CRC_MISORDERED 12776
 // Different limit messages remembered as printed; past that they repeat.
 #define MENUQC_LIMIT_MESSAGES 32
+#define MENUQC_RULESET_RELOADS 4
 
 typedef struct menuqc_s {
 	pr1vm_t vm;
@@ -59,9 +61,22 @@ typedef struct menuqc_s {
 	qbool linked; // took the menu with setkeydest(2)
 	byte keysdown[256]; // engine keys whose key-down the module got
 	float mouse_last_x, mouse_last_y; // pointer at the last frame
+
+	char *commands[CSQCVM_MAX_COMMANDS]; // registered by the module
+	int numcommands;
+
+	int ruleset_reloads; // after calls in this frame
 } menuqc_t;
 
 static menuqc_t s_menu;
+
+typedef struct menuqc_page_s {
+	char *name;
+	xcommand_t open;
+	struct menuqc_page_s *next;
+} menuqc_page_t;
+
+static menuqc_page_t *s_pages; // built-in menu commands
 
 // What the last load found, for the check after a game directory change.
 static qbool s_found;
@@ -89,7 +104,18 @@ static void MenuQC_HostError(pr1vm_t *vm, const char *msg)
 	}
 }
 
-static const csqcvm_rules_t s_menu_rules = { "MenuQC" };
+// Not for a key without a name ("<UNKNOWN KEYNUM>"): a saved config could not bind it.
+static void MenuQC_SetBind(int key, const char *binding)
+{
+	const char *name = Key_KeynumToString(key);
+
+	if (name[0] != '<' || !name[1]) {
+		Key_SetBinding(key, binding);
+	}
+}
+
+// The user installed the module: it sees and sets their binds, not one csprogs.dat put over them.
+static const csqcvm_rules_t s_menu_rules = { "MenuQC", MenuQC_CreateModCvar, NULL, true, Key_UserBinding, MenuQC_SetBind };
 
 // Without entities there are no state frames: fail as on an unknown opcode.
 static void MenuQC_StateOp(pr1vm_t *vm, float frame, func_t func)
@@ -112,8 +138,26 @@ static void MenuQC_PostCall(pr1vm_t *vm)
 	CSQC_Client_CollectTemp(vm, MenuQC_MarkWorld);
 }
 
+static void MenuQC_ModuleCommand_f(void);
+
+static void MenuQC_RemoveCommands(void)
+{
+	cmd_function_t *cmd;
+	int i;
+
+	for (i = 0; i < s_menu.numcommands; i++) {
+		cmd = Cmd_FindCommand(s_menu.commands[i]);
+		if (cmd && cmd->function == MenuQC_ModuleCommand_f) {
+			Cmd_RemoveCommand(s_menu.commands[i]);
+		}
+		Q_free(s_menu.commands[i]);
+	}
+	s_menu.numcommands = 0;
+}
+
 static void MenuQC_Free(void)
 {
+	MenuQC_RemoveCommands();
 	PR1VM_UnLoad(&s_menu.vm);
 	CSQC_Client_FreeTempStrings(&s_menu.strpool);
 	Q_free(s_menu.globals_owned);
@@ -144,7 +188,7 @@ void MenuQC_LimitMessage(const char *fmt, ...)
 	Con_Printf("%s", msg);
 }
 
-static qbool MenuQC_Call(int fnum, float *ret);
+static qbool MenuQC_Run(int fnum, float *ret);
 
 static void MenuQC_Unlink(void)
 {
@@ -216,7 +260,7 @@ static void MenuQC_Unload(void)
 	fnum = s_menu.func_shutdown;
 	s_menu.func_shutdown = 0;
 	if (fnum && !s_menu.failed && !s_menu.executing) {
-		MenuQC_Call(fnum, NULL);
+		MenuQC_Run(fnum, NULL);
 	}
 	// A failed m_shutdown has freed the module already.
 	if (s_menu.loaded) {
@@ -230,7 +274,7 @@ static void MenuQC_Unload(void)
  while it runs. ret, when given, receives the float result. A runtime error
  unloads the module without m_shutdown.
 */
-static qbool MenuQC_Call(int fnum, float *ret)
+static qbool MenuQC_Run(int fnum, float *ret)
 {
 	pr1vm_t *vm = &s_menu.vm;
 
@@ -260,6 +304,19 @@ static qbool MenuQC_Call(int fnum, float *ret)
 		*ret = vm->globals[OFS_RETURN];
 	}
 	return true;
+}
+
+// Any call but m_draw and m_shutdown: assets of a ruleset it changed are reloaded before a command
+// it queued runs. Menu_RendererRestarted may change it again on each reload, so a frame has a limit.
+static qbool MenuQC_Call(int fnum, float *ret)
+{
+	qbool ok = MenuQC_Run(fnum, ret);
+
+	if (Rulesets_ReloadPending() && s_menu.ruleset_reloads < MENUQC_RULESET_RELOADS) {
+		s_menu.ruleset_reloads++;
+		Rulesets_ReloadCheck();
+	}
+	return ok;
 }
 
 static int MenuQC_FindFunction(const char *name)
@@ -467,6 +524,7 @@ void MenuQC_Frame(void)
 	int size = 0;
 	qbool same;
 
+	s_menu.ruleset_reloads = 0;
 	if (s_gamedir_changed) {
 		s_gamedir_changed = false;
 		data = FS_LoadInstalledGameFile(MENUQC_PROGS, &size, NULL);
@@ -517,7 +575,7 @@ void MenuQC_Draw(void)
 	memset(&clip, 0, sizeof(clip));
 	CSQC_Client_SwapClipArea(&clip);
 	s_menu.drawing = true;
-	MenuQC_Call(s_menu.func_draw, NULL);
+	MenuQC_Run(s_menu.func_draw, NULL);
 	s_menu.drawing = false;
 	CSQC_Client_SwapClipArea(&clip);
 }
@@ -531,6 +589,11 @@ void MenuQC_RendererRestarted(const char *description)
 	}
 	PR1VM_ClientSetString(vm, (int *)&vm->globals[OFS_PARM0], (char *)(description ? description : ""));
 	MenuQC_Call(s_menu.func_rendererrestarted, NULL);
+}
+
+qbool MenuQC_Running(void)
+{
+	return s_menu.executing;
 }
 
 qbool MenuQC_DrawBlocked(void)
@@ -601,6 +664,7 @@ void MenuQC_Close(qbool force)
 	if (s_menu.linked) {
 		Con_Printf("MenuQC: menu.dat kept the keys when told to close, unloading it\n");
 		MenuQC_Unload();
+		Rulesets_ReloadCheck();
 	}
 	MenuQC_ReleaseKeys();
 }
@@ -754,6 +818,129 @@ qbool MenuQC_MouseAbsolute(void)
 	return s_menu.strpool.mouse.absolute;
 }
 
+qbool MenuQC_ConsoleCommand(const char *line)
+{
+	pr1vm_t *vm = &s_menu.vm;
+	float ret = 0;
+
+	// A confined line is never offered: the module would get what its source may not pass on.
+	if (!MenuQC_Ready() || !s_menu.func_consolecommand || Cmd_LineConfined()) {
+		return false;
+	}
+	PR1VM_ClientSetString(vm, (int *)&vm->globals[OFS_PARM0], (char *)line);
+	// After a runtime error the line goes on as if the module had declined it.
+	return MenuQC_Call(s_menu.func_consolecommand, &ret) && ret != 0;
+}
+
+// The running command as one line: argv(0), then the arguments as given.
+static char *MenuQC_CommandLine(void)
+{
+	size_t len = strlen(Cmd_Argv(0)) + 1;
+	char *line;
+
+	if (Cmd_Argc() > 1) {
+		len += strlen(Cmd_Args()) + 1;
+	}
+	line = (char *)Q_malloc(len);
+	if (Cmd_Argc() > 1) {
+		snprintf(line, len, "%s %s", Cmd_Argv(0), Cmd_Args());
+	}
+	else {
+		strlcpy(line, Cmd_Argv(0), len);
+	}
+	return line;
+}
+
+static void MenuQC_PageCommand_f(void)
+{
+	menuqc_page_t *page = s_pages;
+	char *line;
+	qbool handled;
+
+	while (page && strcasecmp(page->name, Cmd_Argv(0))) {
+		page = page->next;
+	}
+	if (!page) {
+		return;
+	}
+	line = MenuQC_CommandLine();
+	handled = MenuQC_ConsoleCommand(line);
+	Q_free(line);
+	if (!handled) {
+		page->open();
+	}
+}
+
+void MenuQC_AddMenuCommand(char *name, xcommand_t open)
+{
+	menuqc_page_t *page = (menuqc_page_t *)Q_malloc(sizeof(*page));
+
+	page->name = name;
+	page->open = open;
+	page->next = s_pages;
+	s_pages = page;
+	Cmd_AddCommand(name, MenuQC_PageCommand_f);
+}
+
+static void MenuQC_ModuleCommand_f(void)
+{
+	char *line = MenuQC_CommandLine();
+
+	MenuQC_ConsoleCommand(line);
+	Q_free(line);
+}
+
+// An existing command keeps its name; a cvar's name would hide the cvar.
+void MenuQC_RegisterCommand(const char *name)
+{
+	char *copy;
+
+	if (!CSQCVM_ValidName(name)) {
+		Con_DPrintf("MenuQC: registercommand: not a usable name\n");
+		return;
+	}
+	if (Cmd_Exists((char *)name)) {
+		return;
+	}
+	if (Cvar_Find(name)) {
+		Con_DPrintf("MenuQC: registercommand: %s is a cvar\n", name);
+		return;
+	}
+	if (s_menu.numcommands >= CSQCVM_MAX_COMMANDS) {
+		MenuQC_LimitMessage("MenuQC: registercommand: more than %d commands, %s not added\n", CSQCVM_MAX_COMMANDS, name);
+		return;
+	}
+	copy = Q_strdup(name);
+	if (!Cmd_AddRemCommand(copy, MenuQC_ModuleCommand_f)) {
+		Q_free(copy);
+		return;
+	}
+	s_menu.commands[s_menu.numcommands++] = copy;
+}
+
+static qbool MenuQC_Linked(void)
+{
+	return s_menu.loaded && !s_menu.failed && s_menu.linked;
+}
+
+int MenuQC_TopMenu(int state, int top)
+{
+	if (!MenuQC_Linked()) {
+		return m_none;
+	}
+	return m_state == m_none ? state : top;
+}
+
+qbool MenuQC_LeavePage(int top)
+{
+	if (!MenuQC_Linked() || key_dest != key_menu || m_state == m_none || m_state != top) {
+		return false;
+	}
+	// The keys go back to the module on the next sync.
+	M_LeaveMenus();
+	return true;
+}
+
 static void MenuQC_Restart_f(void)
 {
 	// Freeing the module under a running call would leave the interpreter on freed memory.
@@ -763,6 +950,7 @@ static void MenuQC_Restart_f(void)
 	}
 	MenuQC_Unload();
 	MenuQC_Load();
+	Rulesets_ReloadCheck();
 }
 
 // menu_cmd <text>: GameCommand(text), looked up at call time.

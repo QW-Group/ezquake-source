@@ -290,7 +290,7 @@ void M_EnterMenu (int state) {
 			scr_con_current = 0;
 		}
 	} else {
-		m_topmenu = m_none;
+		m_topmenu = MenuQC_TopMenu(state, m_topmenu);
 	}
 
 	key_dest = key_menu;
@@ -379,6 +379,9 @@ static qbool	newmainmenu = false;
 menu_window_t m_main_window;
 
 void M_Menu_Main_f (void) {
+	if (MenuQC_LeavePage(m_topmenu)) {
+		return;
+	}
 	M_EnterMenu (m_main);
 }
 
@@ -488,6 +491,9 @@ void M_Main_Key (int key) {
 	switch (key) {
 	case K_ESCAPE:
 	case K_MOUSE2:
+		if (MenuQC_LeavePage(m_topmenu)) {
+			break;
+		}
 		if (cls.state < ca_active)
 			key_dest = key_console;
 		else 
@@ -1310,19 +1316,19 @@ void M_Init (void) {
 	Cmd_AddCommand ("togglemenu", M_ToggleMenu_f);
 	Cmd_AddCommand ("toggleproxymenu", M_ToggleProxyMenu_f);
 
-	Cmd_AddCommand ("menu_main", M_Menu_Main_f);
+	MenuQC_AddMenuCommand("menu_main", M_Menu_Main_f);
 #ifndef CLIENTONLY
-	Cmd_AddCommand ("menu_singleplayer", M_Menu_SinglePlayer_f);
-	Cmd_AddCommand ("menu_load", M_Menu_Load_f);
-	Cmd_AddCommand ("menu_save", M_Menu_Save_f);
+	MenuQC_AddMenuCommand("menu_singleplayer", M_Menu_SinglePlayer_f);
+	MenuQC_AddMenuCommand("menu_load", M_Menu_Load_f);
+	MenuQC_AddMenuCommand("menu_save", M_Menu_Save_f);
 #endif
-	Cmd_AddCommand ("menu_multiplayer", M_Menu_MultiPlayer_f);
-	Cmd_AddCommand ("menu_slist", M_Menu_Browser_f);
-	Cmd_AddCommand ("menu_demos", M_Menu_Demos_f);
-	Cmd_AddCommand ("menu_options", M_Menu_Options_f);
-	Cmd_AddCommand ("help", M_Menu_Help_f);
-	Cmd_AddCommand ("menu_help", M_Menu_Help_f);
-	Cmd_AddCommand ("menu_quit", M_Menu_Quit_f);
+	MenuQC_AddMenuCommand("menu_multiplayer", M_Menu_MultiPlayer_f);
+	MenuQC_AddMenuCommand("menu_slist", M_Menu_Browser_f);
+	MenuQC_AddMenuCommand("menu_demos", M_Menu_Demos_f);
+	MenuQC_AddMenuCommand("menu_options", M_Menu_Options_f);
+	MenuQC_AddMenuCommand("help", M_Menu_Help_f);
+	MenuQC_AddMenuCommand("menu_help", M_Menu_Help_f);
+	MenuQC_AddMenuCommand("menu_quit", M_Menu_Quit_f);
 }
 
 void M_Shutdown(void)

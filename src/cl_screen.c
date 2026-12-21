@@ -1084,6 +1084,9 @@ qbool SCR_UpdateScreen(void)
 
 	SCR_UpdateScreenPostPlayerView();
 
+	// put off by m_draw
+	Rulesets_ReloadCheck();
+
 	return true;
 }
 

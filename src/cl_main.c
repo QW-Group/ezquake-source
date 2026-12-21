@@ -2914,6 +2914,9 @@ void CL_Frame(double time)
 
 	r_refdef2.time = cl.time;
 
+	// still pending when an error ended the last frame
+	Rulesets_ReloadCheck();
+
 	// get new key events
 	if (cl_independentPhysics.value == 0)
 	{

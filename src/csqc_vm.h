@@ -51,6 +51,9 @@ typedef struct csqcvm_rules_s {
 	// A cvar made for the module, NULL when refused; only for a name not in use.
 	struct cvar_s *(*create_cvar)(const char *name, const char *value);
 	qbool (*allow_sound)(const char *name); // NULL: every sound
+	// The module's commands run as the user's, so it may not read what set_tp keeps for
+	// team messages.
+	qbool hide_teamplay_cvars;
 	// The bind of a key, NULL for none and for one the module may not see.
 	char *(*get_bind)(int key);
 	void (*set_bind)(int key, const char *binding);
@@ -94,7 +97,8 @@ enum {
 	CSQCVM_BUILTIN_STOH,
 	CSQCVM_BUILTIN_HTOS,
 	CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX,
-	CSQCVM_BUILTIN_GETCURSORMODE
+	CSQCVM_BUILTIN_GETCURSORMODE,
+	MENUQC_BUILTIN_CLIPBOARD_SET
 };
 
 extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names

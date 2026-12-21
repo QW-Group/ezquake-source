@@ -22,6 +22,7 @@ void MenuQC_GamedirChanged(void);
 void MenuQC_Frame(void);
 void MenuQC_Draw(void); // m_draw, every frame, under a built-in menu page
 void MenuQC_RendererRestarted(const char *description); // Menu_RendererRestarted
+qbool MenuQC_Running(void); // inside a call of the module
 // True while the module runs anything but m_draw: its 2D draws do nothing then.
 qbool MenuQC_DrawBlocked(void);
 
@@ -44,9 +45,21 @@ qbool MenuQC_MouseAbsolute(void);
 // From SCR_DrawCursor: false when the engine cursor should be drawn.
 qbool MenuQC_DrawCursor(void);
 
+// m_consolecommand(line): true when the module handled the line.
+qbool MenuQC_ConsoleCommand(const char *line);
+// A built-in menu command: the module gets the line first, open runs when it declines.
+void MenuQC_AddMenuCommand(char *name, xcommand_t open);
+// From M_EnterMenu over a menu: the top page, which a page entered over the module is.
+int MenuQC_TopMenu(int state, int top);
+// A page going back to the main page: true when it left for the module's menu instead.
+qbool MenuQC_LeavePage(int top);
+
 // For the builtins.
 // A limit of ours was hit: printed once for each fmt pointer until the module loads again.
 void MenuQC_LimitMessage(const char *fmt, ...);
+void MenuQC_RegisterCommand(const char *name); // registercommand
+// A cvar not saved in the config; NULL when the name or one more cvar is refused.
+struct cvar_s *MenuQC_CreateModCvar(const char *name, const char *value);
 void MenuQC_SetKeyDest(qbool menu); // setkeydest 2 or 0
 qbool MenuQC_KeyDestMenu(void); // getkeydest is 2
 
