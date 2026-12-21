@@ -6653,7 +6653,8 @@ CSQC_Client_NotMenu / CSQC_Client_KeynumToQC / CSQC_Client_QCToKeynum
 
 The internal ezq domain is keys.h (K_*, K_MOUSE1=200, K_MWHEELUP=244); the QC/CSQC
 contract is DP numbering. The module receives/returns only QC codes; unknown keys
-pass as the negated engine keynum, so the round-trip is preserved.
+and the right-hand modifiers pass as the negated engine keynum, so the round-trip is
+preserved.
 =================
 */
 qbool CSQC_Client_NotMenu(void)
@@ -6677,14 +6678,11 @@ int CSQC_Client_KeynumToQC(int keynum)
 		case K_RIGHTARROW:
 			return 131;
 
-			// Both sides of the modifiers map to the same QC code, so a module's
-			// `scanx == K_SHIFT` matches the right Shift too.
-		case K_LALT:
-		case K_RALT: return 132;
-		case K_LCTRL:
-		case K_RCTRL: return 133;
-		case K_LSHIFT:
-		case K_RSHIFT: return 134;
+			// Only the left-hand modifiers have QC codes; the right-hand ones pass
+			// as negated key numbers.
+		case K_LALT: return 132;
+		case K_LCTRL: return 133;
+		case K_LSHIFT: return 134;
 
 		case K_F1: return 135;
 		case K_F2: return 136;
