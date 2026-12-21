@@ -1326,9 +1326,8 @@ static void CL_WriteMVDStartupData(sizebuf_t *entities)
 	{
 		es = &cl_entities[i].baseline;
 
-		//
-		// If the entity state isn't blank write it to the buffer.
-		//
+		// CL_ClearState sets the entity number even for unused baselines.
+		blankes.number = es->number;
 		if ((cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) ? CL_RD_Baseline(i) != NULL : memcmp(es, &blankes, sizeof(blankes)) != 0)
 		{
 			CL_WriteDemoBaseline(&buf, i, es);
