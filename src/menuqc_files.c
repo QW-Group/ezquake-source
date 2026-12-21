@@ -594,41 +594,94 @@ static void MenuQC_Fgets(void)
 	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], line);
 }
 
+// Appends to a file open for writing; false when it is or goes over the memory limit.
+static qbool MenuQC_FileAppend(menuqc_file_t *f, const char *s, size_t len)
+{
+	size_t need, cap, room;
+
+	if (f->overflow) {
+		return false;
+	}
+	if (!len) {
+		return true;
+	}
+	need = f->len + len;
+	if (need > f->cap) {
+		// Near the limit the buffer takes all that is left, so it is not resized per call.
+		room = MENUQC_FILE_MEMORY - menuqc_file_memory;
+		cap = need * 2 + 1024;
+		if (cap - f->cap > room) {
+			cap = f->cap + room;
+		}
+		if (cap < need) {
+			Con_Printf("MenuQC: %s: over the memory limit of open files, later writes are dropped\n", f->name);
+			f->overflow = true;
+			return false;
+		}
+		f->buf = Q_realloc(f->buf, cap);
+		menuqc_file_memory += cap - f->cap;
+		f->cap = cap;
+	}
+	memcpy(f->buf + f->len, s, len);
+	f->len = need;
+	return true;
+}
+
 /* void(float fhandle, string s, optional string s2, ...) fputs = #51 */
 static void MenuQC_Fputs(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	menuqc_file_t *f;
 	const char *s;
-	size_t len, need, cap, room;
 	int i;
 
 	if (!vm || !(f = MenuQC_FileHandle(vm->globals[OFS_PARM0], "fputs")) || f->mode != MENUQC_FILE_WRITE) {
 		return;
 	}
-	for (i = 1; i < vm->argc && !f->overflow; i++) {
-		if (!(s = CSQCVM_Str(OFS_PARM0 + i * 3)) || !(len = strlen(s))) {
-			continue;
+	for (i = 1; i < vm->argc; i++) {
+		if ((s = CSQCVM_Str(OFS_PARM0 + i * 3)) && !MenuQC_FileAppend(f, s, strlen(s))) {
+			break;
 		}
-		need = f->len + len;
-		if (need > f->cap) {
-			// Near the limit the buffer takes all that is left, so it is not resized per call.
-			room = MENUQC_FILE_MEMORY - menuqc_file_memory;
-			cap = need * 2 + 1024;
-			if (cap - f->cap > room) {
-				cap = f->cap + room;
-			}
-			if (cap < need) {
-				Con_Printf("MenuQC: %s: over the memory limit of open files, later writes are dropped\n", f->name);
-				f->overflow = true;
-				break;
-			}
-			f->buf = Q_realloc(f->buf, cap);
-			menuqc_file_memory += cap - f->cap;
-			f->cap = cap;
-		}
-		memcpy(f->buf + f->len, s, len);
-		f->len = need;
+	}
+}
+
+/*
+ int(float fhandle, string data, int size, optional int offset) fwrite = #0:fwrite
+ Writes size bytes of data from offset on, NULs included, and returns the count.
+ They must lie inside a temp string's padded size or inside the string area.
+*/
+static void MenuQC_Fwrite(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	menuqc_file_t *f;
+	const char *data;
+	size_t count = 0;
+	int word, size, offset;
+	qbool valid;
+
+	if (!vm) {
+		return;
+	}
+	*(int *)&vm->globals[OFS_RETURN] = 0;
+	word = *(int *)&vm->globals[OFS_PARM1];
+	size = *(int *)&vm->globals[OFS_PARM2];
+	offset = vm->argc > 3 ? *(int *)&vm->globals[OFS_PARM3] : 0;
+	data = CSQC_Client_GetStringBytes(vm, word, &count);
+	valid = data && size >= 0 && offset >= 0 && (size_t)size <= count && (size_t)offset < count - (size_t)size;
+	// The null string allows an empty or one-byte write at its start.
+	if (!word && !offset && (size == 0 || size == 1)) {
+		data = "";
+		valid = true;
+	}
+	if (!valid) {
+		PR_RunError("fwrite: invalid string, size %d or offset %d", size, offset);
+		return;
+	}
+	if (!(f = MenuQC_FileHandle(vm->globals[OFS_PARM0], "fwrite")) || f->mode != MENUQC_FILE_WRITE) {
+		return;
+	}
+	if (MenuQC_FileAppend(f, data + offset, (size_t)size)) {
+		*(int *)&vm->globals[OFS_RETURN] = size;
 	}
 }
 
@@ -1039,6 +1092,7 @@ void MenuQC_RegisterFileBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 49, (builtin_t)MenuQC_Fclose); // #49 void(float fhandle) fclose
 	PR1VM_RegisterBuiltin(vm, 50, (builtin_t)MenuQC_Fgets); // #50 string(float fhandle) fgets
 	PR1VM_RegisterBuiltin(vm, 51, (builtin_t)MenuQC_Fputs); // #51 void(float fhandle, string s, optional string s2, ...) fputs
+	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_FWRITE, (builtin_t)MenuQC_Fwrite); // #0 int(float fhandle, string data, int size, optional int offset) fwrite
 	PR1VM_RegisterBuiltin(vm, 74, (builtin_t)MenuQC_Search_Begin); // #74 searchhandle(string pattern, float flags, float quiet, optional string package) search_begin
 	PR1VM_RegisterBuiltin(vm, 75, (builtin_t)MenuQC_Search_End); // #75 void(searchhandle handle) search_end
 	PR1VM_RegisterBuiltin(vm, 76, (builtin_t)MenuQC_Search_Getsize); // #76 float(searchhandle handle) search_getsize

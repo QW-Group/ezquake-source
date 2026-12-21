@@ -123,7 +123,8 @@ enum {
 	MENUQC_BUILTIN_JSON_GET_CHILD_AT_INDEX,
 	MENUQC_BUILTIN_JSON_GET_NAME,
 	CSQCVM_BUILTIN_ITOF,
-	CSQCVM_BUILTIN_FTOI
+	CSQCVM_BUILTIN_FTOI,
+	MENUQC_BUILTIN_FWRITE
 };
 
 extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names

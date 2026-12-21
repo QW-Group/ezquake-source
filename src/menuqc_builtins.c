@@ -43,6 +43,7 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "json_get_name", MENUQC_BUILTIN_JSON_GET_NAME },
 	{ "itof", CSQCVM_BUILTIN_ITOF },
 	{ "ftoi", CSQCVM_BUILTIN_FTOI },
+	{ "fwrite", MENUQC_BUILTIN_FWRITE },
 	{ NULL, 0 }
 };
 
