@@ -1010,6 +1010,26 @@ void Draw_SColoredSubPic2(float x, float y, mpic_t *pic, int src_x, int src_y, i
 		bound(0, b, 255) / 255.0f, alpha);
 }
 
+// Unlike Draw_SColoredSubPic2, the source rectangle may start and end inside a texel.
+void Draw_SColoredSubPicFloat(float x, float y, mpic_t *pic, float src_x, float src_y, float src_width, float src_height, float scale_x, float scale_y, int r, int g, int b, float alpha)
+{
+	float oldglwidth = pic->sh - pic->sl;
+	float oldglheight = pic->th - pic->tl;
+	float newsl = pic->sl + (src_x * oldglwidth) / (float)pic->width;
+	float newsh = newsl + (src_width * oldglwidth) / (float)pic->width;
+	float newtl = pic->tl + (src_y * oldglheight) / (float)pic->height;
+	float newth = newtl + (src_height * oldglheight) / (float)pic->height;
+	byte color[4];
+
+	alpha *= overall_alpha;
+	color[0] = (byte)(bound(0, r, 255) / 255.0f * 255);
+	color[1] = (byte)(bound(0, g, 255) / 255.0f * 255);
+	color[2] = (byte)(bound(0, b, 255) / 255.0f * 255);
+	color[3] = (byte)(alpha * 255);
+
+	R_DrawImage(x, y, scale_x * src_width, scale_y * src_height, newsl, newtl, newsh - newsl, newth - newtl, color, false, pic->texnum, false, false);
+}
+
 void Draw_SAlphaSubPic(float x, float y, mpic_t *pic, int src_x, int src_y, int src_width, int src_height, float scale, float alpha)
 {
 	Draw_SAlphaSubPic2(x, y, pic, src_x, src_y, src_width, src_height, scale, scale, alpha);
