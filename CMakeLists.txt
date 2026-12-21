@@ -725,6 +725,7 @@ set(client_headers
         ${SOURCE_DIR}/sb_udp.h
         ${SOURCE_DIR}/EX_qtvlist.h
         ${SOURCE_DIR}/cdaudio.h
+        ${SOURCE_DIR}/cl_http.h
         ${SOURCE_DIR}/cl_slist.h
         ${SOURCE_DIR}/cl_view.h
         ${SOURCE_DIR}/client.h
@@ -814,6 +815,7 @@ set(client
         ${SOURCE_DIR}/cl_cmd.c
         ${SOURCE_DIR}/cl_demo.c
         ${SOURCE_DIR}/cl_ents.c
+        ${SOURCE_DIR}/cl_http.c
         ${SOURCE_DIR}/cl_input.c
         ${SOURCE_DIR}/cl_main.c
         ${SOURCE_DIR}/cl_multiview.c

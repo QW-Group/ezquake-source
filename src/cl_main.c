@@ -51,6 +51,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "menu.h"
 #include "menu_multiplayer.h"
 #include "menuqc.h"
+#include "cl_http.h"
 #include "image.h"
 #ifndef _WIN32
 #include <netdb.h>
@@ -3180,6 +3181,7 @@ void CL_Shutdown (void)
 {
 	CL_Disconnect();
 	MenuQC_Shutdown();
+	CL_HTTP_Shutdown();
 	Q_free(cl_visents.list);
 	cl_visents.capacity = 0;
 	PScript_Shutdown();

@@ -49,6 +49,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "EX_qtvlist.h"
 #include "r_renderer.h"
 #include "central.h"
+#include "cl_http.h"
 #include <curl/curl.h>
 
 double		curtime;
@@ -556,6 +557,7 @@ void Host_Frame (double time)
 
 	CL_Frame (time);	// will also call SV_Frame
 
+	CL_HTTP_Frame();
 	Central_ProcessResponses();
 }
 
