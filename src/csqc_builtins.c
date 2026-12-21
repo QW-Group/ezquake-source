@@ -4163,6 +4163,87 @@ static void CSQC_Strireplace(void)
 }
 
 /*
+ string(string in) uri_escape = #510
+ Every byte but A-Z a-z 0-9 . - _ ~ as %XX. Never cut; "" is a non-null string.
+*/
+static void CSQC_Uri_Escape(void)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	pr1vm_t *vm = CSQCVM_Active();
+	const unsigned char *s;
+	char *out, *o;
+
+	if (!vm) {
+		return;
+	}
+	s = (const unsigned char *)CSQCVM_Str(OFS_PARM0);
+	if (!s) {
+		s = (const unsigned char *)"";
+	}
+	out = o = (char *)Q_malloc(strlen((const char *)s) * 3 + 1);
+	for (; *s; s++) {
+		if ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || strchr(".-_~", *s)) {
+			*o++ = (char)*s;
+		}
+		else {
+			*o++ = '%';
+			*o++ = hex[*s >> 4];
+			*o++ = hex[*s & 15];
+		}
+	}
+	*o = 0;
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], out);
+	Q_free(out);
+}
+
+static int CSQC_HexDigit(int c)
+{
+	if (c >= '0' && c <= '9') {
+		return c - '0';
+	}
+	if (c >= 'a' && c <= 'f') {
+		return c - 'a' + 10;
+	}
+	if (c >= 'A' && c <= 'F') {
+		return c - 'A' + 10;
+	}
+	return -1;
+}
+
+/*
+ string(string in) uri_unescape = #511
+ %XX in either case; any other % is kept. A %00 ends the string.
+*/
+static void CSQC_Uri_Unescape(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	const char *s;
+	char *out, *o;
+	int hi, lo;
+
+	if (!vm) {
+		return;
+	}
+	s = CSQCVM_Str(OFS_PARM0);
+	if (!s) {
+		s = "";
+	}
+	out = o = (char *)Q_malloc(strlen(s) + 1);
+	while (*s) {
+		if (*s == '%' && (hi = CSQC_HexDigit((unsigned char)s[1])) >= 0 && (lo = CSQC_HexDigit((unsigned char)s[2])) >= 0) {
+			*o++ = (char)(hi * 16 + lo);
+			s += 3;
+		}
+		else {
+			*o++ = *s++;
+		}
+	}
+	*o = 0;
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], out);
+	Q_free(out);
+}
+
+/*
  void(string err, ...) error = #10
  developer!=0 - print and continue; developer==0 - fatal (host_error). No stack or
  self/edict dump.
@@ -7952,6 +8033,8 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 481, (builtin_t)CSQC_Strtoupper); // #481 string(string s) strtoupper
 	PR1VM_RegisterBuiltin(vm, 484, (builtin_t)CSQC_Strreplace); // #484 string(string search, string replace, string subject) strreplace
 	PR1VM_RegisterBuiltin(vm, 485, (builtin_t)CSQC_Strireplace); // #485 string(string search, string replace, string subject) strireplace
+	PR1VM_RegisterBuiltin(vm, 510, (builtin_t)CSQC_Uri_Escape); // #510 string(string in) uri_escape
+	PR1VM_RegisterBuiltin(vm, 511, (builtin_t)CSQC_Uri_Unescape); // #511 string(string in) uri_unescape
 
 	PR1VM_RegisterBuiltin(vm, 65, (builtin_t)CSQC_Etos); // #65 string(entity ent) etos (DP_QC_ETOS)
 	PR1VM_RegisterBuiltin(vm, 338, (builtin_t)CSQC_Cprint); // #338 void(string s) cprint (EXT_CSQC)
@@ -8193,8 +8276,6 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 447, (builtin_t)CSQC_Nop_Str); // #447 string	search_getfilename(float handle, float num) (DP_QC_FS_SEARCH)
 	PR1VM_RegisterBuiltin(vm, 477, (builtin_t)CSQC_Strdecolorize); // #477 string(string s) strdecolorize
 	PR1VM_RegisterBuiltin(vm, 503, (builtin_t)CSQC_Nop_Str); // #503 string(string filename) whichpack
-	PR1VM_RegisterBuiltin(vm, 510, (builtin_t)CSQC_Nop_Str); // #510 string(string in) uri_escape
-	PR1VM_RegisterBuiltin(vm, 511, (builtin_t)CSQC_Nop_Str); // #511 string(string in) uri_unescape
 	PR1VM_RegisterBuiltin(vm, 612, (builtin_t)CSQC_Nop_Str); // #612 string(float type, float hostnr) gethostcachestring
 	PR1VM_RegisterBuiltin(vm, 624, (builtin_t)CSQC_Nop_Str); // #624 string() getextresponse
 	PR1VM_RegisterBuiltin(vm, 625, (builtin_t)CSQC_Nop_Str); // #625 string(string dnsname, optional float defport) netaddress_resolve
@@ -8338,6 +8419,8 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 485, (builtin_t)CSQC_Strireplace); // #485 string(string search, string replace, string subject) strireplace
 	PR1VM_RegisterBuiltin(vm, 494, (builtin_t)CSQC_Crc16); // #494 float(float insensitive, string s, ...) crc16
 	PR1VM_RegisterBuiltin(vm, 495, (builtin_t)CSQC_Cvar_Type); // #495 float(string name) cvar_type
+	PR1VM_RegisterBuiltin(vm, 510, (builtin_t)CSQC_Uri_Escape); // #510 string(string in) uri_escape
+	PR1VM_RegisterBuiltin(vm, 511, (builtin_t)CSQC_Uri_Unescape); // #511 string(string in) uri_unescape
 	PR1VM_RegisterBuiltin(vm, 514, (builtin_t)CSQC_Tokenize_Console); // #514 float(string str) tokenize_console
 	PR1VM_RegisterBuiltin(vm, 515, (builtin_t)CSQC_Argv_Start_Index); // #515 float(float idx) argv_start_index
 	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
