@@ -86,6 +86,12 @@ typedef struct csqcvm_entstate_s {
 	double freetime; // on the table's clock, 0 when never or instantly freed
 } csqcvm_entstate_t;
 
+// Field types a compiler writes into a version 6 progs besides those of etype_t.
+enum {
+	CSQCVM_EV_INTEGER = 8,
+	CSQCVM_EV_UINT
+};
+
 typedef struct csqcvm_entfield_s {
 	const char *name;
 	int type; // an etype_t without DEF_SAVEGLOBAL

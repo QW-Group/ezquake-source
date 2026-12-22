@@ -7339,8 +7339,10 @@ static qbool CSQC_Is_Integral(float f)
 static char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, char *buf, size_t size)
 {
 	const float *f = (const float *)v;
+	const csqcvm_entfield_t *fields;
 	const char *s;
 	size_t n = 0;
+	int i, count;
 
 	switch (type) {
 		case ev_string:
@@ -7372,8 +7374,44 @@ static char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, char *buf
 				snprintf(buf, size, "%f", f[0]);
 			}
 			break;
+		case ev_function:
+			// The number before the colon is that of the progs, a VM has one.
+			if ((unsigned int)v[0] >> 24) {
+				snprintf(buf, size, "BAD FUNCTION INDEX: %#x", (unsigned int)v[0]);
+			}
+			else if (v[0] >= vm->progs->numfunctions) {
+				strlcpy(buf, "0:CORRUPT FUNCTION POINTER", size);
+			}
+			else {
+				s = CSQC_Client_GetString(vm, vm->functions[v[0]].s_name);
+				snprintf(buf, size, "0:%s", s ? s : "");
+			}
+			break;
+		case ev_field:
+			fields = CSQCVM_EntFields(vm, &count);
+			for (i = 0; i < count && fields[i].ofs != v[0]; i++) {
+			}
+			if (i < count) {
+				strlcpy(buf, fields[i].name, size);
+			}
+			else {
+				snprintf(buf, size, "bad field %d", v[0]);
+			}
+			break;
+		case ev_void:
+			strlcpy(buf, "void", size);
+			break;
+		case ev_pointer:
+			snprintf(buf, size, "%#x", (unsigned int)v[0]);
+			break;
+		case CSQCVM_EV_INTEGER:
+			snprintf(buf, size, "%d", v[0]);
+			break;
+		case CSQCVM_EV_UINT:
+			snprintf(buf, size, "%u", (unsigned int)v[0]);
+			break;
 		default:
-			CSQC_Q_Ftoa(buf, size, f[0]);
+			snprintf(buf, size, "bad type %d", type);
 			break;
 	}
 	return buf;
