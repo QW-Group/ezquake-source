@@ -13,8 +13,7 @@
 #define SB_MAX_WAIT_MS 50
 #define SB_RECEIVE_BATCH 64
 #define SB_SINGLE_PORTS 16
-#define SB_BULK_MAX_ATTEMPTS (SB_MAX_STATUS_ATTEMPTS + 1)
-#define SB_BULK_PORTS_PER_POLL (2 * (SB_MAX_PING_ATTEMPTS + SB_BULK_MAX_ATTEMPTS))
+#define SB_BULK_PORTS_PER_POLL (2 * SB_MAX_PING_ATTEMPTS)
 #define SB_BULK_PORT_GROUP SB_UDP_SINGLE_COUNT
 
 static const char sb_ping[] = { '\xff', '\xff', '\xff', '\xff', A2A_PING, '\n' };
@@ -45,6 +44,7 @@ typedef struct {
 struct sb_probe_s {
 	netadr_t address;
 	sb_probe_query_t query[SB_QUERY_COUNT];
+	unsigned int ping_slot;
 	qbool proxy, ignored_proxy;
 	sb_ping_samples_t ping;
 };
@@ -66,8 +66,6 @@ typedef struct sb_socket_s {
 } sb_socket_t;
 
 typedef struct {
-	sb_socket_t *sockets[SB_BULK_MAX_ATTEMPTS][2];
-	qbool tried[SB_BULK_MAX_ATTEMPTS][2];
 	sb_probe_t *head, *tail;
 	size_t sent, left;
 	double next_send, timeout, interval;
@@ -78,6 +76,8 @@ typedef struct {
 typedef struct {
 	sb_udp_job_t *job;
 	sb_bulk_schedule_t schedule[SB_QUERY_COUNT];
+	sb_socket_t *sockets[SB_MAX_PING_ATTEMPTS][2];
+	qbool tried[SB_MAX_PING_ATTEMPTS][2];
 	qbool ports_reserved;
 } sb_bulk_poll_t;
 
@@ -534,10 +534,9 @@ static void SB_ReportStatus(sb_bulk_poll_t *bulk, sb_probe_t *probe, sb_reply_t 
 	SB_Publish(job, &result);
 }
 
-static void SB_ReceiveBulk(sb_bulk_poll_t *bulk, socket_t socket, sb_query_kind_t kind, unsigned int attempt)
+static void SB_ReceiveBulk(sb_bulk_poll_t *bulk, socket_t socket, unsigned int slot)
 {
 	sb_udp_job_t *job = bulk->job;
-	qbool short_status = kind == SB_QUERY_STATUS && attempt > job->settings.status_attempts;
 	unsigned int i;
 
 	for (i = 0; i < SB_RECEIVE_BATCH; ++i) {
@@ -546,6 +545,7 @@ static void SB_ReceiveBulk(sb_bulk_poll_t *bulk, socket_t socket, sb_query_kind_
 		socklen_t length = sizeof(peer);
 		sb_probe_t key = { 0 }, *probe;
 		sb_probe_query_t *query;
+		sb_query_kind_t kind;
 		int received = (int)recvfrom(socket, packet, sizeof(packet), 0, (struct sockaddr *)&peer, &length);
 		double now;
 
@@ -555,14 +555,19 @@ static void SB_ReceiveBulk(sb_bulk_poll_t *bulk, socket_t socket, sb_query_kind_
 		probe = bsearch(&key, job->probes, job->count, sizeof(*probe), SB_CompareProbes);
 		if (!probe)
 			continue;
+		kind = received == 1 && packet[0] == A2A_ACK ? SB_QUERY_PING : SB_QUERY_STATUS;
+		if (slot != (kind == SB_QUERY_PING ? probe->ping_slot : 0))
+			continue;
 		query = &probe->query[kind];
 		now = SB_Now();
-		if (query->finished || query->attempt != attempt || now >= query->sent + bulk->schedule[kind].timeout)
+		if (!query->attempt || query->finished || now >= query->sent + bulk->schedule[kind].timeout)
 			continue;
 		if (kind == SB_QUERY_PING) {
-			if (received == 1 && packet[0] == A2A_ACK)
-				SB_ReportPing(bulk, probe, SB_REPLIED, now - query->sent);
+			SB_ReportPing(bulk, probe, SB_REPLIED, now - query->sent);
 		} else {
+			// Status retries share the first socket. Accept the first usable
+			// reply in this poll, even if an earlier request elicited it.
+			qbool short_status = query->attempt > job->settings.status_attempts;
 			char *players = NULL, *carriage_return = NULL;
 			char *info = SB_StatusInfo(packet, received, sizeof(packet), short_status, &players, &carriage_return);
 
@@ -868,30 +873,26 @@ static double SB_PollSingle(sb_udp_single_t target, sb_single_poll_t *poll, sb_s
 
 static void SB_WaitForReplies(sb_bulk_poll_t *bulk, const sb_single_poll_t *single, double wait)
 {
-	typedef struct { sb_socket_t *socket; sb_query_kind_t kind; unsigned int attempt; } sb_ready_socket_t;
+	typedef struct { sb_socket_t *socket; unsigned int slot; } sb_ready_socket_t;
 	sb_ready_socket_t sockets[SB_UDP_SINGLE_COUNT + SB_BULK_PORTS_PER_POLL];
 	int micros = (int)(bound(0, wait, SB_MAX_WAIT_MS / 1000.0) * 1000000);
 	struct timeval timeout = { 0, micros };
 	int nfds = 0;
-	size_t i, count = 0;
-	sb_query_kind_t kind;
+	size_t i, count = 0, singles;
+	unsigned int slot, family;
 	fd_set reads;
 
 	for (i = 0; i < SB_UDP_SINGLE_COUNT; ++i) {
 		if (single[i].socket)
 			sockets[count++] = (sb_ready_socket_t){ .socket = single[i].socket };
 	}
-	for (kind = 0; kind < SB_QUERY_COUNT; ++kind) {
-		const sb_bulk_schedule_t *schedule = &bulk->schedule[kind];
-		unsigned int attempt, family;
+	singles = count;
+	for (slot = 0; slot < SB_MAX_PING_ATTEMPTS; ++slot) {
+		for (family = 0; family < 2; ++family) {
+			sb_socket_t *socket = bulk->sockets[slot][family];
 
-		for (attempt = 0; attempt < schedule->attempts; ++attempt) {
-			for (family = 0; family < 2; ++family) {
-				sb_socket_t *socket = schedule->sockets[attempt][family];
-
-				if (socket)
-					sockets[count++] = (sb_ready_socket_t){ socket, kind, attempt + 1 };
-			}
+			if (socket)
+				sockets[count++] = (sb_ready_socket_t){ socket, slot };
 		}
 	}
 	FD_ZERO(&reads);
@@ -905,27 +906,22 @@ static void SB_WaitForReplies(sb_bulk_poll_t *bulk, const sb_single_poll_t *sing
 		SDL_Delay((micros + 999) / 1000);
 	} else if (select(nfds, &reads, NULL, NULL, &timeout) > 0) {
 		// The single requests read their sockets on the next pass.
-		for (i = 0; i < count; ++i) {
+		for (i = singles; i < count; ++i) {
 			sb_ready_socket_t *ready = &sockets[i];
 
-			if (ready->attempt && FD_ISSET(ready->socket->handle, &reads))
-				SB_ReceiveBulk(bulk, ready->socket->handle, ready->kind, ready->attempt);
+			if (FD_ISSET(ready->socket->handle, &reads))
+				SB_ReceiveBulk(bulk, ready->socket->handle, ready->slot);
 		}
 	}
 }
 
 static void SB_StopBulk(sb_bulk_poll_t *bulk, sb_socket_t **retired)
 {
-	sb_query_kind_t kind;
+	unsigned int slot;
 
-	for (kind = 0; kind < SB_QUERY_COUNT; ++kind) {
-		sb_bulk_schedule_t *schedule = &bulk->schedule[kind];
-		unsigned int attempt;
-
-		for (attempt = 0; attempt < schedule->attempts; ++attempt) {
-			SB_RetireSocket(retired, schedule->sockets[attempt][0]);
-			SB_RetireSocket(retired, schedule->sockets[attempt][1]);
-		}
+	for (slot = 0; slot < SB_MAX_PING_ATTEMPTS; ++slot) {
+		SB_RetireSocket(retired, bulk->sockets[slot][0]);
+		SB_RetireSocket(retired, bulk->sockets[slot][1]);
 	}
 	free(bulk->job);
 	memset(bulk, 0, sizeof(*bulk));
@@ -1003,11 +999,20 @@ static void SB_SendBulk(sb_bulk_poll_t *bulk, sb_probe_t *probe, sb_query_kind_t
 	struct sockaddr_storage peer;
 	socklen_t length = NetadrToSockadr(&probe->address, &peer);
 	unsigned int family = peer.ss_family == AF_INET6;
-	sb_socket_t **socket = &schedule->sockets[query->attempt][family];
-	qbool *tried = &schedule->tried[query->attempt][family];
+	unsigned int slot = 0;
+	sb_socket_t **socket;
 
-	if (!*tried) {
-		*tried = true;
+	// Share a UDP flow for status and successful pings. ACKs are unnumbered:
+	// move off a timed-out port so a late reply cannot lower the next RTT.
+	// As in the original browser, duplicates after a successful ACK are indistinguishable.
+	if (kind == SB_QUERY_PING) {
+		if (query->attempt && !query->finished)
+			++probe->ping_slot;
+		slot = probe->ping_slot;
+	}
+	socket = &bulk->sockets[slot][family];
+	if (!bulk->tried[slot][family]) {
+		bulk->tried[slot][family] = true;
 		*socket = SB_OpenSocket(peer.ss_family, SB_BULK_PORT_GROUP);
 	}
 	query->sent = SB_Now();
@@ -1017,7 +1022,7 @@ static void SB_SendBulk(sb_bulk_poll_t *bulk, sb_probe_t *probe, sb_query_kind_t
 	}
 	query->finished = false;
 	++query->attempt;
-	(*socket)->expires = query->sent + schedule->timeout;
+	(*socket)->expires = max((*socket)->expires, query->sent + schedule->timeout);
 	// Each schedule uses one timeout, so deadlines follow send order.
 	if (schedule->tail)
 		schedule->tail->query[kind].next = probe;
@@ -1035,7 +1040,7 @@ static double SB_NextPending(sb_bulk_poll_t *bulk, sb_query_kind_t kind, double 
 		const sb_probe_query_t *query = &probe->query[kind];
 		double deadline = query->sent + schedule->timeout;
 
-		// After an ACK the next ping may use its own port without waiting for a timeout.
+		// After an ACK there is no outstanding ping to wait for.
 		if (kind == SB_QUERY_PING && query->finished && query->attempt < schedule->attempts)
 			return 0;
 		if (!query->finished) {
@@ -1092,7 +1097,7 @@ static double SB_PollBulk(sb_bulk_poll_t *bulk, sb_socket_t **retired, double no
 		return HUGE_VAL;
 	}
 	if (!bulk->ports_reserved) {
-		size_t reserve = 2 * (bulk->schedule[SB_QUERY_PING].attempts + bulk->schedule[SB_QUERY_STATUS].attempts);
+		size_t reserve = 2 * max(1u, bulk->schedule[SB_QUERY_PING].attempts);
 		double available = SB_PortReady(*retired, SB_BULK_PORT_GROUP, reserve, 2 * SB_BULK_PORTS_PER_POLL);
 
 		if (available)
