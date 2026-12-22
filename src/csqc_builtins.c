@@ -2035,6 +2035,22 @@ static void CSQC_Readentitynum(void)
 	vm->globals[OFS_RETURN] = CSQC_Client_ReadEntityNum();
 }
 
+#define CSQCVM_NUMKEYS ((int)(sizeof(keybindings) / sizeof(keybindings[0])))
+
+// The key of the QC key code at a globals offset, -1 when no key has it. A key without
+// a code of its own goes by its negated number.
+static int CSQCVM_KeyArg(const pr1vm_t *vm, int ofs)
+{
+	float code = vm->globals[ofs];
+	int key;
+
+	if (!(code > -CSQCVM_NUMKEYS)) { // also NaN
+		return -1;
+	}
+	key = CSQC_Client_QCToKeynum(Q_ftoi(code));
+	return key >= 0 && key < CSQCVM_NUMKEYS ? key : -1;
+}
+
 /*
  string(float keynum) keynumtostring = #340, #520, #609
  #340/#341 take and return QC/DP key codes, translated to and from engine keynums.
@@ -2045,7 +2061,7 @@ static void CSQC_Keynumtostring(void)
 	if (!vm) {
 		return;
 	}
-	CSQCVM_SetRetStr(Key_KeynumToString(CSQC_Client_QCToKeynum(Q_ftoi(vm->globals[OFS_PARM0]))));
+	CSQCVM_SetRetStr(Key_KeynumToString(CSQCVM_KeyArg(vm, OFS_PARM0)));
 }
 
 /*
@@ -6784,13 +6800,8 @@ static void CSQC_Getkeybind(void)
 	if (!vm) {
 		return;
 	}
-	keynum = CSQC_Client_QCToKeynum(Q_ftoi(vm->globals[OFS_PARM0]));
-	if (keynum < 0 || keynum >= UNKNOWN + 256) {
-		b = NULL;
-	}
-	else {
-		b = keybindings[keynum];
-	}
+	keynum = CSQCVM_KeyArg(vm, OFS_PARM0);
+	b = keynum >= 0 ? keybindings[keynum] : NULL;
 	// Users commonly keep rcon passwords in binds; never hand such a bind to the
 	// untrusted module. The whole string is redacted.
 	if (b && CSQC_BindSensitive(b)) {
@@ -6809,9 +6820,9 @@ static void CSQC_Setkeybind(void)
 	if (!vm) {
 		return;
 	}
-	keynum = CSQC_Client_QCToKeynum(Q_ftoi(vm->globals[OFS_PARM0]));
+	keynum = CSQCVM_KeyArg(vm, OFS_PARM0);
 	binding = CSQCVM_Str(OFS_PARM1);
-	if (keynum >= 0 && keynum < UNKNOWN + 256) {
+	if (keynum >= 0) {
 		// module binds are flagged so they are not saved.
 		Key_SetBindingModule(keynum, binding ? binding : "");
 	}
@@ -6834,7 +6845,7 @@ static void CSQC_Findkeysforcommand(void)
 	}
 	buf[0] = 0;
 	if (cmd && cmd[0]) {
-		for (i = 0; i < UNKNOWN + 256 && n < 16; i++) {
+		for (i = 0; i < CSQCVM_NUMKEYS && n < 16; i++) {
 			if (keybindings[i] && !strcmp(keybindings[i], cmd)) {
 				o += snprintf(buf + o, sizeof(buf) - o, " '%d'", CSQC_Client_KeynumToQC(i));
 				n++;
