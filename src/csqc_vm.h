@@ -17,7 +17,7 @@ typedef struct csqcvm_mouse_s {
 	char image[MAX_QPATH]; // its cursor
 	float hotspot[2];
 	float scale;
-	float move_x, move_y; // motion since its last getmousepos
+	float move_x, move_y; // motion since its last getmousepos, unscaled
 } csqcvm_mouse_t;
 
 void CSQCVM_SetCursor(csqcvm_mouse_t *mouse, const char *image, float hotspot_x, float hotspot_y, float scale);

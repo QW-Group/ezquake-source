@@ -290,7 +290,7 @@ qbool CSQC_Client_PicSafe(const char *name); // .lmp header/size pre-check
 qbool CSQC_Client_CSQCCursor(void);  // usecursor=1 && module loaded && in game
 void CSQC_Client_DrawCursor(void);   // draw the module cursor (SCR_DrawCursor)
 void CSQC_Client_GetCursorPos(float *x, float *y); // pointer position (#344)
-void CSQC_Client_AccumMouseDelta(float dx, float dy); // raw render-2D motion (in_sdl2.c)
+void CSQC_Client_AccumMouseDelta(float dx, float dy); // motion for getmousepos, unscaled (in_sdl2.c)
 void CSQC_Client_ScaleCursorDelta(float *x, float *y); // render-2D -> vid.conwidth (mouse delta)
 void CSQC_Client_SetSensitivityScale(float scale); // #346 setsensitivityscaler
 float CSQC_Client_SensitivityScale(void); // sensitivity multiplier (1 when inactive)

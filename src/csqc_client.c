@@ -1685,10 +1685,8 @@ void CSQCVM_SetCursor(csqcvm_mouse_t *mouse, const char *image, float hotspot_x,
 	mouse->scale = (scale > 0) ? scale : 1;
 }
 
-// #344: mouse motion for getmousepos, in vid.conwidth units.
 void CSQC_Client_AccumMouseDelta(float dx, float dy)
 {
-	CSQC_Client_ScaleCursorDelta(&dx, &dy);
 	s_csqc.strpool.mouse.move_x += dx;
 	s_csqc.strpool.mouse.move_y += dy;
 }
@@ -1702,7 +1700,7 @@ qbool CSQC_Client_CSQCCursor(void)
 	return s_csqc.strpool.mouse.absolute && s_csqc.loaded && !s_csqc.errored && key_dest == key_game;
 }
 
-// Mouse position/delta are returned in vid.conwidth units (as Draw_* and
+// The mouse position and IE_MOUSEDELTA are in vid.conwidth units (as Draw_* and
 // IE_MOUSEABS), while cursor_x/y and mx/my are in render-2D (VID_RenderWidth2D).
 // Same conversion as SCR_UpdateCursor.
 static float CSQC_Client_CursorScaleX(void)

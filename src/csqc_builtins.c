@@ -3292,7 +3292,8 @@ static void CSQC_Setcursormode(void)
 /*
  vector() getmousepos = #344
  Cursor position while the module has setcursormode(1), otherwise the mouse motion
- accumulated since the previous call. The accumulator is reset either way.
+ since the previous call as the mouse reported it, not scaled to the virtual screen.
+ The accumulator is reset either way.
 */
 static void CSQC_Getmousepos(void)
 {
