@@ -7321,7 +7321,7 @@ static void CSQC_Entityfieldname(void)
 	CSQCVM_SetRetStr(s ? s : "");
 }
 
-/* float(float fieldnum) entityfieldtype = #498 (full ddef_t.type) */
+/* float(float fieldnum) entityfieldtype = #498 */
 static void CSQC_Entityfieldtype(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -7330,7 +7330,7 @@ static void CSQC_Entityfieldtype(void)
 		return;
 	}
 	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	vm->globals[OFS_RETURN] = f ? (float)f->type : 0;
+	vm->globals[OFS_RETURN] = f ? (float)(f->type & ~DEF_SAVEGLOBAL) : 0;
 }
 
 /* string(float fieldnum, entity ent) getentityfieldstring = #499 */
