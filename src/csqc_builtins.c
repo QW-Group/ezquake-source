@@ -7349,7 +7349,7 @@ static const char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, cha
 			snprintf(buf, size, "%g %g %g", f[0], f[1], f[2]);
 			break;
 		case ev_entity:
-			snprintf(buf, size, "entity %d", v[0] / vm->edict_size);
+			snprintf(buf, size, "%d", v[0] / vm->edict_size);
 			break;
 		case ev_float:
 			if (CSQC_Is_Integral(f[0])) {
