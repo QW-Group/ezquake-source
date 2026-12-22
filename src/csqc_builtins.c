@@ -6943,9 +6943,21 @@ static void CSQC_Findkeysforcommandex(void)
 	Q_free(buf);
 }
 
-/* void(float trg) setmousetarget = #603 - no-op (cursor via #343) */
+/* void(float trg) setmousetarget = #603 - 1 relative, 2 absolute, as setcursormode 0 and 1 */
 static void CSQC_Setmousetarget(void)
 {
+	pr1vm_t *vm = CSQCVM_Active();
+	float target;
+	if (!vm) {
+		return;
+	}
+	target = vm->globals[OFS_PARM0];
+	if (target >= 1 && target < 3) {
+		CSQCVM_Mouse(vm)->absolute = target >= 2;
+	}
+	else {
+		PR_RunError("setmousetarget: not a valid destination %g", target);
+	}
 }
 
 /* float() getmousetarget = #604 - 2 for the absolute mode, 1 for the relative one */
@@ -8191,7 +8203,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	// Shared stubs are detected by identity to the four no-op bodies; the
 	// dedicated list covers single-use no-ops with their own wrapper.
 	{
-		static const int dedicated[] = { 6, 35, 40, 49, 67, 92, 110, 319, 329, 531, 533, 603, 631, 632 };
+		static const int dedicated[] = { 6, 35, 40, 49, 67, 92, 110, 319, 329, 531, 533, 631, 632 };
 		int i, j;
 		for (i = 0; i < vm->numbuiltins; i++) {
 			builtin_t fn = vm->builtins[i];
