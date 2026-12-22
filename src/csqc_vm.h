@@ -45,6 +45,7 @@ typedef struct csqc_strpool_s {
 	size_t gc_bytes; // or when tmpbytes exceeds this
 	struct csqc_tokens_s *tokens; // this instance's tokenizer store, made on first use
 	const struct csqcvm_rules_s *rules; // set before the module runs
+	struct csqcvm_ents_s *ents; // this instance's entities, bound by CSQCVM_InitEnts
 	csqcvm_mouse_t mouse;
 } csqc_strpool_t;
 
@@ -78,6 +79,33 @@ const char *CSQC_Client_GetStringBytes(pr1vm_t *vm, int num, size_t *count);
 // host's roots in markroots (may be NULL) with CSQC_Client_MarkWords, and sweeps.
 void CSQC_Client_CollectTemp(pr1vm_t *vm, void (*markroots)(pr1vm_t *vm, csqc_strpool_t *pool));
 void CSQC_Client_MarkWords(csqc_strpool_t *pool, const int *w, size_t n);
+
+typedef struct csqcvm_entstate_s {
+	qbool used;
+	double freetime; // on the table's clock, 0 when never or instantly freed
+} csqcvm_entstate_t;
+
+// The entities of one client VM. What else an entity has in a VM, that VM keeps under
+// the same number. Entity 0 is the world, always in use.
+typedef struct csqcvm_ents_s {
+	byte *data; // the fields of every entity, edict_size bytes each
+	edict_t *edicts;
+	csqcvm_entstate_t *state;
+	int count; // entities 0 to count - 1 have been in use, no other has
+	double (*clock)(void); // what the reuse delay runs on
+} csqcvm_ents_t;
+
+// After the loader and CSQC_Client_BindStringPool.
+void CSQCVM_InitEnts(pr1vm_t *vm, csqcvm_ents_t *ents, int limit, double (*clock)(void));
+void CSQCVM_FreeEnts(csqcvm_ents_t *ents);
+// The new entity with every field zero, 0 when the table is full.
+int CSQCVM_EntAlloc(pr1vm_t *vm);
+// Leaves the fields alone; false for the world and an entity not in use.
+qbool CSQCVM_EntFree(pr1vm_t *vm, int e, qbool instant);
+qbool CSQCVM_EntUsed(pr1vm_t *vm, int e);
+// The next entity in use after e, 0 after the last.
+int CSQCVM_EntNext(pr1vm_t *vm, int e);
+void CSQCVM_MarkEnts(pr1vm_t *vm, csqc_strpool_t *pool); // roots for CSQC_Client_CollectTemp
 
 // `#0` name table of a client VM: listed names get their slot, any other name
 // the unknown slot, whose builtin should abort the call.

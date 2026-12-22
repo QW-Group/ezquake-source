@@ -132,10 +132,8 @@ typedef struct csqc_client_state_s {
 	int numcmds; // number of module-registered commands
 	int maxcmds; // cmds capacity (dynamic)
 	char **cmds;  // Q_malloc: module command names (removed on unload)
-	// Edict arena of the client instance. Q_malloc; freed in Disconnect/Load-start;
-	// bound into vm->edicts/game_edicts (entity opcodes).
-	edict_t *edicts;
-	byte *game_edicts;
+	// Edict arena of the client instance; freed in Disconnect/Load-start.
+	csqcvm_ents_t ents;
 	// Heap-owned csprogs.dat buffer (FS_LoadGameHeapFile). vm->progs/strings/globals
 	// reference it, so it must outlive the module; freed on unload (Disconnect)
 	// and on load failure.
@@ -376,24 +374,18 @@ static int s_numbufs;
 // Stored by the module; applied in in_sdl2.c.
 static float s_sens_scale = 1;
 
-// Client edict arena: an arbitrary slot pool; the server number lives in .entnum
+// What the csprogs VM keeps for a slot of its edict arena (s_csqc.ents) besides its
+// use: the server number lives in .entnum
 // (map s_numslot: number->slot). Slot 0 = world. s_own - entity owned by the
 // module (spawn, or a network entity handed over on remove / self change). A
 // remove() of an owned slot drops its mapping; a remove() of an engine-owned
 // network slot frees it but keeps the mapping (see CSQC_Client_EntFree).
-static qbool s_used[CSQC_MAX_EDICTS];
-// One past the highest slot handed out since the arena was made, so a pass over the
-// used slots does not walk the never-used end of the pool.
-static int s_slothigh;
 static qbool s_own[CSQC_MAX_EDICTS];
 static int s_numslot[CSQC_MAX_NUM];
 // Reverse map slot->number. Invariant: s_numslot[N] must not outlive the slot's
 // reuse - otherwise the engine would take a stale slot. (A network slot freed by
 // the module's remove() stays mapped until AllocSlot reuses it.)
 static int s_slotnum[CSQC_MAX_EDICTS];
-// Module time (CSQC_Client_TimeNow) at which a slot was freed, 0 = never/instantly
-// freed; drives the delayed reuse in CSQC_Client_AllocSlot.
-static double s_freetime[CSQC_MAX_EDICTS];
 // Bumped on every allocation of a slot, so a caller can tell the entity it set as
 // self from an unrelated one that reused the slot (CSQC_Client_RemapAfterUpdate).
 static unsigned int s_allocseq[CSQC_MAX_EDICTS];
@@ -3041,6 +3033,131 @@ void CSQC_Client_FlushDownloadQueue(void)
 	CSQC_Client_RequestDownload(name);
 }
 
+/*
+=================
+CSQCVM_InitEnts and the rest of the entity table of a client VM
+
+Entity value = number * edict_size. A freed entity's number is not used again for half
+a second, so that a reference the module still holds does not become another entity;
+one freed instantly, or before the clock reaches 2 (the churn of a starting map), is
+free at once. Only a full table falls back to the entities freed just now.
+=================
+*/
+#define CSQCVM_REUSE_DELAY 0.5
+#define CSQCVM_REUSE_EARLY 2
+
+static csqcvm_ents_t *CSQCVM_Ents(const pr1vm_t *vm)
+{
+	const csqc_strpool_t *pool = vm ? (const csqc_strpool_t *)vm->host_udata : NULL;
+
+	return pool ? pool->ents : NULL;
+}
+
+void CSQCVM_InitEnts(pr1vm_t *vm, csqcvm_ents_t *ents, int limit, double (*clock)(void))
+{
+	int i;
+
+	ents->data = (byte *)Q_malloc((size_t)limit * vm->edict_size);
+	ents->edicts = (edict_t *)Q_malloc((size_t)limit * sizeof(edict_t));
+	ents->state = (csqcvm_entstate_t *)Q_malloc((size_t)limit * sizeof(csqcvm_entstate_t));
+	for (i = 0; i < limit; i++) {
+		ents->edicts[i].v = (entvars_t *)(ents->data + (size_t)i * vm->edict_size);
+	}
+	ents->state[0].used = true;
+	ents->count = 1;
+	ents->clock = clock;
+	((csqc_strpool_t *)vm->host_udata)->ents = ents;
+	vm->edicts = ents->edicts;
+	vm->game_edicts = ents->data;
+	vm->num_edicts = limit;
+	vm->max_edicts = limit;
+}
+
+void CSQCVM_FreeEnts(csqcvm_ents_t *ents)
+{
+	Q_free(ents->data);
+	Q_free(ents->edicts);
+	Q_free(ents->state);
+	memset(ents, 0, sizeof(*ents));
+}
+
+static int CSQCVM_EntUse(pr1vm_t *vm, csqcvm_ents_t *ents, int e)
+{
+	memset(ents->data + (size_t)e * vm->edict_size, 0, vm->edict_size);
+	ents->state[e].used = true;
+	ents->count = max(ents->count, e + 1);
+	return e;
+}
+
+int CSQCVM_EntAlloc(pr1vm_t *vm)
+{
+	csqcvm_ents_t *ents = CSQCVM_Ents(vm);
+	double now;
+	int e;
+
+	if (!ents || !ents->data) {
+		return 0;
+	}
+	now = ents->clock();
+	for (e = 1; e < ents->count; e++) {
+		csqcvm_entstate_t *st = &ents->state[e];
+
+		if (!st->used && (st->freetime < CSQCVM_REUSE_EARLY || now - st->freetime > CSQCVM_REUSE_DELAY)) {
+			return CSQCVM_EntUse(vm, ents, e);
+		}
+	}
+	if (ents->count < vm->max_edicts) {
+		return CSQCVM_EntUse(vm, ents, ents->count);
+	}
+	for (e = 1; e < ents->count; e++) {
+		if (!ents->state[e].used) {
+			return CSQCVM_EntUse(vm, ents, e);
+		}
+	}
+	return 0;
+}
+
+qbool CSQCVM_EntFree(pr1vm_t *vm, int e, qbool instant)
+{
+	csqcvm_ents_t *ents = CSQCVM_Ents(vm);
+
+	if (e == 0 || !CSQCVM_EntUsed(vm, e)) {
+		return false;
+	}
+	ents->state[e].used = false;
+	ents->state[e].freetime = instant ? 0 : ents->clock();
+	return true;
+}
+
+qbool CSQCVM_EntUsed(pr1vm_t *vm, int e)
+{
+	const csqcvm_ents_t *ents = CSQCVM_Ents(vm);
+
+	return ents && e >= 0 && e < ents->count && ents->state[e].used;
+}
+
+int CSQCVM_EntNext(pr1vm_t *vm, int e)
+{
+	const csqcvm_ents_t *ents = CSQCVM_Ents(vm);
+
+	if (ents) {
+		for (e++; e < ents->count; e++) {
+			if (ents->state[e].used) {
+				return e;
+			}
+		}
+	}
+	return 0;
+}
+
+// Freed entities too: a stale reference may still read their fields.
+void CSQCVM_MarkEnts(pr1vm_t *vm, csqc_strpool_t *pool)
+{
+	if (pool->ents && pool->ents->data) {
+		CSQC_Client_MarkWords(pool, (const int *)pool->ents->data, (size_t)pool->ents->count * vm->edict_size / sizeof(int));
+	}
+}
+
 static void CSQC_Client_DropTrail(int slot)
 {
 	PScript_DelinkTrailstate(&s_trail[slot]);
@@ -3052,8 +3169,8 @@ static void CSQC_Client_DropTrail(int slot)
 =================
 CSQC_Client_FreeArena / AllocArena
 
-Client edict arena (PR1 entity value = slot*edict_size). Q_malloc (not hunk);
-freed in Disconnect and at the start of Load.
+Client edict arena (PR1 entity value = slot*edict_size); freed in Disconnect and at
+the start of Load.
 =================
 */
 static void CSQC_Client_FreeArena(void)
@@ -3063,45 +3180,22 @@ static void CSQC_Client_FreeArena(void)
 	for (i = 0; i < CSQC_MAX_EDICTS; i++) {
 		CSQC_Client_DropTrail(i);
 	}
-	if (s_csqc.edicts) {
-		Q_free(s_csqc.edicts);
-		s_csqc.edicts = NULL;
-	}
-	if (s_csqc.game_edicts) {
-		Q_free(s_csqc.game_edicts);
-		s_csqc.game_edicts = NULL;
-	}
+	CSQCVM_FreeEnts(&s_csqc.ents);
 }
 
 static void CSQC_Client_AllocArena(pr1vm_t *vm)
 {
-	int i;
-
 	CSQC_Client_FreeArena();
 	if (!vm || vm->edict_size <= 0) {
 		return;
 	}
 
-	memset(s_used, 0, sizeof(s_used));
-	s_slothigh = 0;
 	memset(s_own, 0, sizeof(s_own));
 	memset(s_numslot, 0, sizeof(s_numslot));
 	memset(s_slotnum, 0, sizeof(s_slotnum));
-	memset(s_freetime, 0, sizeof(s_freetime));
 	memset(s_allocseq, 0, sizeof(s_allocseq));
 
-	s_csqc.game_edicts = (byte *)Q_malloc((size_t)CSQC_MAX_EDICTS * vm->edict_size);
-	s_csqc.edicts = (edict_t *)Q_malloc(sizeof(edict_t) * CSQC_MAX_EDICTS);
-	memset(s_csqc.game_edicts, 0, (size_t)CSQC_MAX_EDICTS * vm->edict_size);
-	memset(s_csqc.edicts, 0, sizeof(edict_t) * CSQC_MAX_EDICTS);
-	for (i = 0; i < CSQC_MAX_EDICTS; i++) {
-		s_csqc.edicts[i].v = (entvars_t *)(s_csqc.game_edicts + (size_t)i * vm->edict_size);
-	}
-
-	vm->edicts = s_csqc.edicts;
-	vm->game_edicts = s_csqc.game_edicts;
-	vm->num_edicts = CSQC_MAX_EDICTS;
-	vm->max_edicts = CSQC_MAX_EDICTS;
+	CSQCVM_InitEnts(vm, &s_csqc.ents, CSQC_MAX_EDICTS, CSQC_Client_TimeNow);
 	vm->state = 0; // client instance; world writes are gated by world_writable
 	vm->fieldofs_patch = NULL; // csprogs uses raw field offsets.
 }
@@ -3181,28 +3275,12 @@ void CSQC_Client_CollectTemp(pr1vm_t *vm, void (*markroots)(pr1vm_t *vm, csqc_st
 	CSQC_Client_SweepTemp(pool);
 }
 
-static void CSQC_Client_MarkArena(pr1vm_t *vm, csqc_strpool_t *pool)
-{
-	int i;
-
-	if (s_csqc.game_edicts && vm->edict_size > 0) {
-		size_t words = (size_t)vm->edict_size / sizeof(int);
-
-		for (i = 0; i < CSQC_MAX_EDICTS; i++) {
-			if (i != 0 && !s_allocseq[i]) {
-				continue; // never allocated: still zero-filled
-			}
-			CSQC_Client_MarkWords(pool, (const int *)(s_csqc.game_edicts + (size_t)i * vm->edict_size), words);
-		}
-	}
-}
-
 static void CSQC_Client_StringGC(pr1vm_t *vm)
 {
 	if (vm != &s_csqc.vm) {
 		return;
 	}
-	CSQC_Client_CollectTemp(vm, CSQC_Client_MarkArena);
+	CSQC_Client_CollectTemp(vm, CSQCVM_MarkEnts);
 }
 
 /*
@@ -3459,7 +3537,7 @@ static int CSQC_Client_RunEntSpawn(pr1vm_t *vm, unsigned int entnum)
 	}
 	selfval = *(int *)&vm->globals[s_csqc.global_self];
 	slot = CSQC_Client_EntNum(vm, selfval);
-	return (slot > 0 && slot < CSQC_MAX_EDICTS && s_used[slot]) ? slot : 0;
+	return CSQC_Client_EntUsed(slot) ? slot : 0;
 }
 
 static void CSQC_Client_ClearSlotBridges(int slot);
@@ -3494,7 +3572,7 @@ static void CSQC_Client_RemapAfterUpdate(pr1vm_t *vm, unsigned int entnum, int c
 	else if (slot == old) {
 		return;  // unchanged (possibly freed but still mapped)
 	}
-	if (slot < 0 || slot >= CSQC_MAX_EDICTS || !s_used[slot]) {
+	if (!CSQC_Client_EntUsed(slot)) {
 		slot = 0;
 	}
 	if (slot == old) {
@@ -3502,7 +3580,7 @@ static void CSQC_Client_RemapAfterUpdate(pr1vm_t *vm, unsigned int entnum, int c
 	}
 	if (old > 0 && old < CSQC_MAX_EDICTS && s_slotnum[old] == (int)entnum) {
 		s_slotnum[old] = 0;
-		if (s_used[old]) {
+		if (CSQC_Client_EntUsed(old)) {
 			s_own[old] = true;
 		}
 	}
@@ -3513,58 +3591,37 @@ static void CSQC_Client_RemapAfterUpdate(pr1vm_t *vm, unsigned int entnum, int c
 =================
 CSQC_Client_EntAlloc / EntFree (entity pool)
 
-Module entities (builtin spawn) take a free pool slot (first free from 1) and are
+Module entities (builtin spawn) take a free slot of the entity table and are
 marked s_own (their remove() also drops any number mapping). Network slots are
 allocated from the same pool (without s_own) and held by the number->slot map in
 ParseEntities. PR1 entity value = slot*edict_size.
 
-Reuse is delayed: a slot freed less than 0.5 s ago is skipped, except slots freed
-while the module time was < 2 s (map start churn) and instant frees (freetime 0);
-if nothing else is free, recently freed slots are used anyway. This keeps a stale
-entity reference held by the module from silently aliasing a brand new entity. A
-full pool aborts the module on the spawn path; the network path gets 0 and drops
+A full pool aborts the module on the spawn path; the network path gets 0 and drops
 the entity.
 =================
 */
 static int CSQC_Client_AllocSlot(pr1vm_t *vm)
 {
-	double now = CSQC_Client_TimeNow();
-	int i, pass;
+	int i = CSQCVM_EntAlloc(vm);
 
-	for (pass = 0; pass < 2; pass++) {
-		for (i = 1; i < CSQC_MAX_EDICTS; i++) {
-			if (s_used[i]) {
-				continue;
-			}
-			// first pass: honour the reuse delay; second pass: any free slot
-			if (!pass && !(s_freetime[i] < 2 || now - s_freetime[i] > 0.5)) {
-				continue;
-			}
-			// A freed network slot keeps its number mapping (see EntFree); drop it
-			// now so the old number gets a fresh entity (isnew = 1) on its next
-			// update instead of aliasing this one.
-			if (s_slotnum[i]) {
-				if (s_slotnum[i] > 0 && s_slotnum[i] < CSQC_MAX_NUM && s_numslot[s_slotnum[i]] == i) {
-					s_numslot[s_slotnum[i]] = 0;
-				}
-				s_slotnum[i] = 0;
-				CSQC_Client_ClearSlotBridges(i);
-			}
-			s_used[i] = true;
-			s_slothigh = max(s_slothigh, i + 1);
-			s_own[i] = false;
-			s_allocseq[i]++;
-			CSQC_Client_DropTrail(i);
-			// Zero the slot fields on (re)use, or the module sees remnants of a
-			// previous entity.
-			if (vm && vm->game_edicts && vm->edict_size > 0) {
-				memset((byte *)vm->game_edicts + (size_t)i * vm->edict_size, 0, vm->edict_size);
-			}
-			return i;
-		}
+	if (!i) {
+		Con_Printf("CSQC_Client_AllocSlot: pool full (%d)\n", CSQC_MAX_EDICTS - 1);
+		return 0;
 	}
-	Con_Printf("CSQC_Client_AllocSlot: pool full (%d)\n", CSQC_MAX_EDICTS - 1);
-	return 0;
+	// A freed network slot keeps its number mapping (see EntFree); drop it
+	// now so the old number gets a fresh entity (isnew = 1) on its next
+	// update instead of aliasing this one.
+	if (s_slotnum[i]) {
+		if (s_slotnum[i] > 0 && s_slotnum[i] < CSQC_MAX_NUM && s_numslot[s_slotnum[i]] == i) {
+			s_numslot[s_slotnum[i]] = 0;
+		}
+		s_slotnum[i] = 0;
+		CSQC_Client_ClearSlotBridges(i);
+	}
+	s_own[i] = false;
+	s_allocseq[i]++;
+	CSQC_Client_DropTrail(i);
+	return i;
 }
 
 int CSQC_Client_EntAlloc(struct pr1vm_s *v)
@@ -3590,7 +3647,7 @@ void CSQC_Client_EntFree(struct pr1vm_s *v, int entnum)
 	if (!vm || !vm->game_edicts) {
 		return;
 	}
-	if (entnum <= 0 || entnum >= CSQC_MAX_EDICTS || !s_used[entnum]) {
+	if (!CSQCVM_EntFree(vm, entnum, false)) {
 		return;
 	}
 	CSQC_Client_DropTrail(entnum);
@@ -3603,8 +3660,6 @@ void CSQC_Client_EntFree(struct pr1vm_s *v, int entnum)
 		// reused. Only the drawing/think/collision fields below are cleared.
 		int ofs[8], i;
 
-		s_used[entnum] = false;
-		s_freetime[entnum] = CSQC_Client_TimeNow(); // non-instant free
 		ofs[0] = CSQC_Client_FieldOfs(vm, CSQC_FLD_SOLID);
 		ofs[1] = s_csqc.f_movetype;
 		ofs[2] = s_csqc.f_modelindex;
@@ -3627,9 +3682,7 @@ void CSQC_Client_EntFree(struct pr1vm_s *v, int entnum)
 		s_numslot[s_slotnum[entnum]] = 0;
 	}
 	s_slotnum[entnum] = 0;
-	s_used[entnum] = false;
 	s_own[entnum] = false;
-	s_freetime[entnum] = CSQC_Client_TimeNow(); // non-instant free
 	s = (float *)((byte *)vm->game_edicts + (size_t)entnum * vm->edict_size);
 	memset(s, 0, vm->edict_size);
 	// Symmetric with NetFreeSlot: drop any player/delta bridge referencing the freed
@@ -3642,7 +3695,7 @@ qbool CSQC_Client_EntTrail(int slot, vec3_t start, vec3_t end, int type)
 {
 	float interval = min(pscript_frametime, 0.1);
 
-	if (slot <= 0 || slot >= CSQC_MAX_EDICTS || !s_used[slot]) {
+	if (!CSQC_Client_EntUsed(slot)) {
 		return PScript_ParticleTrail(start, end, type, interval, 0, NULL);
 	}
 	PScript_MatchTrailstate(&s_trail[slot], &s_trailtype[slot], type);
@@ -3651,7 +3704,7 @@ qbool CSQC_Client_EntTrail(int slot, vec3_t start, vec3_t end, int type)
 
 void CSQC_Client_MissileTrail(int slot, vec3_t start, vec3_t end, qbool grenade)
 {
-	csqc_missiletrail_t *mt = (slot > 0 && slot < CSQC_MAX_EDICTS && s_used[slot]) ? &s_missiletrail[slot] : NULL;
+	csqc_missiletrail_t *mt = CSQC_Client_EntUsed(slot) ? &s_missiletrail[slot] : NULL;
 	qbool carry = mt && mt->set && VectorCompare(mt->end, start);
 	centity_t cent;
 	int i;
@@ -3687,10 +3740,8 @@ int CSQC_Client_NetAllocSlot(struct pr1vm_s *v)
 
 void CSQC_Client_NetFreeSlot(int slot, int number)
 {
-	if (slot > 0 && slot < CSQC_MAX_EDICTS && s_used[slot]) {
-		s_used[slot] = false;
+	if (CSQCVM_EntFree(&s_csqc.vm, slot, false)) {
 		s_own[slot] = false;
-		s_freetime[slot] = CSQC_Client_TimeNow(); // non-instant free
 	}
 	if (slot > 0 && slot < CSQC_MAX_EDICTS) {
 		s_slotnum[slot] = 0; // reverse map does not outlive the free
@@ -3733,7 +3784,7 @@ static void CSQC_Client_NetRemove(pr1vm_t *vm, int slot, int number, qbool callb
 	if (callback && s_csqc.func_entremove > 0) {
 		// A slot the module already freed with remove() (mapped but free, see
 		// EntFree) still gets the callback; its remove() is then a no-op.
-		if (s_used[slot]) {
+		if (CSQC_Client_EntUsed(slot)) {
 			s_own[slot] = true;
 		}
 		CSQC_Client_SetContextSlot(vm, (unsigned)slot, (unsigned)number);
@@ -3745,7 +3796,7 @@ static void CSQC_Client_NetRemove(pr1vm_t *vm, int slot, int number, qbool callb
 
 qbool CSQC_Client_EntUsed(int entnum)
 {
-	return (entnum > 0 && entnum < CSQC_MAX_EDICTS) ? s_used[entnum] : false;
+	return entnum > 0 && CSQCVM_EntUsed(&s_csqc.vm, entnum);
 }
 
 /*
@@ -3761,13 +3812,13 @@ void CSQC_Client_LinkBounds(pr1vm_t *vm, int e)
 	model_t *mod = NULL;
 	int ofs, i;
 
-	if (!vm || !s_csqc.game_edicts || !CSQC_Client_EntUsed(e) || e >= vm->num_edicts) {
+	if (!vm || !s_csqc.ents.data || !CSQC_Client_EntUsed(e) || e >= vm->num_edicts) {
 		return;
 	}
 	if (s_fieldcache[CSQC_FLD_ABSMIN] < 0 || s_fieldcache[CSQC_FLD_ABSMAX] < 0 || s_fieldcache[CSQC_FLD_ORIGIN] < 0 || s_fieldcache[CSQC_FLD_MINS] < 0 || s_fieldcache[CSQC_FLD_MAXS] < 0) {
 		return;
 	}
-	base = (float *)(s_csqc.game_edicts + (size_t)e * vm->edict_size);
+	base = (float *)(s_csqc.ents.data + (size_t)e * vm->edict_size);
 	amin = base + s_fieldcache[CSQC_FLD_ABSMIN];
 	amax = base + s_fieldcache[CSQC_FLD_ABSMAX];
 	org = base + s_fieldcache[CSQC_FLD_ORIGIN];
@@ -3829,11 +3880,10 @@ int CSQC_Client_EntSpawnBase(void)
 
 int CSQC_Client_EntUsedCount(void)
 {
-	int i, n = 0;
-	for (i = 1; i < CSQC_MAX_EDICTS; i++) {
-		if (s_used[i]) {
-			n++;
-		}
+	int e, n = 0;
+
+	for (e = CSQCVM_EntNext(&s_csqc.vm, 0); e; e = CSQCVM_EntNext(&s_csqc.vm, e)) {
+		n++;
 	}
 	return n;
 }
@@ -3846,8 +3896,8 @@ Convert a raw PR1 entity value (slot*edict_size) into a pool slot. The client
 VM executes untrusted csprogs and a builtin entity argument is not dereferenced
 by the VM (unlike an opcode pointer), so an out-of-range value is clamped to
 world (0) instead of faulting. Same bound as the opcode predicate
-PR1VM_ClientBadEdict; on the client instance
-num_edicts == max_edicts == CSQC_MAX_EDICTS (see CSQC_Client_AllocArena).
+PR1VM_ClientBadEdict; on a client instance
+num_edicts == max_edicts (see CSQCVM_InitEnts).
 =================
 */
 int CSQC_Client_EntNum(struct pr1vm_s *v, int raw)
@@ -6649,7 +6699,7 @@ static void CSQC_Client_RunFrameThink(void)
 			float *base, nt;
 			int thinkfunc;
 
-			if (!s_used[slot]) {
+			if (!CSQC_Client_EntUsed(slot)) {
 				continue;
 			}
 			base = (float *)((byte *)vm->game_edicts + (size_t)slot * vm->edict_size);
@@ -8476,12 +8526,12 @@ static void CSQC_Client_AddSolidBrushes(pr1vm_t *vm, int skipslot)
 	if (ofs_solid < 0 || ofs_mi < 0 || ofs_org < 0) {
 		return;
 	}
-	for (slot = 1; slot < s_slothigh; slot++) {
+	for (slot = 1; slot < s_csqc.ents.count; slot++) {
 		float *base;
 		cmodel_t *cm;
 		int num = s_slotnum[slot];
 
-		if (!s_used[slot] || slot == skipslot) {
+		if (!CSQC_Client_EntUsed(slot) || slot == skipslot) {
 			continue;
 		}
 		if (num > 0 && num < CSQC_MAX_NUM && s_delta_slot[num] == slot) {
