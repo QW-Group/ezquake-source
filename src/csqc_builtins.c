@@ -6828,33 +6828,45 @@ static void CSQC_Setkeybind(void)
 	}
 }
 
+// The keys bound to command, alone or followed by arguments or another command.
+static int CSQCVM_FindKeys(const pr1vm_t *vm, const char *command, int *keys, int max)
+{
+	size_t len = strlen(command);
+	const char *b;
+	int key, count = 0;
+
+	for (key = 0; key < CSQCVM_NUMKEYS && count < max; key++) {
+		b = CSQCVM_Rules(vm)->get_bind(key);
+		if (b && !strncmp(b, command, len) && (!b[len] || b[len] == ' ' || b[len] == ';')) {
+			keys[count++] = key;
+		}
+	}
+	return count;
+}
+
+// findkeysforcommand lists at most this many keys, and -1 up to the second entry
+// (modules test argv(0) == -1 for unbound).
+#define CSQCVM_FINDKEYS 16
+#define CSQCVM_FINDKEYS_MIN 2
+
 /*
  string(string command, optional float bindmap) findkeysforcommand = #521
  string(string command, optional float bindmap) findkeysforcommand_dp = #610
- QC key codes as ` 'code' 'code'...`, at most 16, padded with '-1' to at least two
- entries (modules test argv(0) == -1 for unbound).
+ QC key codes as ` 'code' 'code'...`.
 */
 static void CSQC_Findkeysforcommand(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	char *cmd = CSQCVM_Str(OFS_PARM0);
-	char buf[512], *b;
-	int i, n = 0, o = 0;
+	char *command, buf[CSQCVM_FINDKEYS * sizeof(" '-2147483648'")];
+	int keys[CSQCVM_FINDKEYS], count, i, o = 0;
+
 	if (!vm) {
 		return;
 	}
-	buf[0] = 0;
-	if (cmd && cmd[0]) {
-		for (i = 0; i < CSQCVM_NUMKEYS && n < 16; i++) {
-			b = CSQCVM_Rules(vm)->get_bind(i);
-			if (b && !strcmp(b, cmd)) {
-				o += snprintf(buf + o, sizeof(buf) - o, " '%d'", CSQC_Client_KeynumToQC(i));
-				n++;
-			}
-		}
-	}
-	for (; n < 2; n++) {
-		o += snprintf(buf + o, sizeof(buf) - o, " '-1'");
+	command = CSQCVM_Str(OFS_PARM0);
+	count = CSQCVM_FindKeys(vm, command ? command : "", keys, CSQCVM_FINDKEYS);
+	for (i = 0; i < count || i < CSQCVM_FINDKEYS_MIN; i++) {
+		o += snprintf(buf + o, sizeof(buf) - o, " '%d'", i < count ? CSQC_Client_KeynumToQC(keys[i]) : -1);
 	}
 	CSQCVM_SetRetStr(buf);
 }
