@@ -7427,6 +7427,7 @@ static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, char *s)
 {
 	float *f = (float *)v;
 	float vec[3] = { 0, 0, 0 };
+	int i;
 
 	switch (type) {
 		case ev_string:
@@ -7439,6 +7440,13 @@ static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, char *s)
 				return false;
 			}
 			VectorCopy(vec, f);
+			return true;
+		case ev_entity:
+			if (s && !strncmp(s, "entity ", 7)) {
+				s += 7; // the text of etos
+			}
+			i = s ? atoi(s) : 0;
+			v[0] = (i > 0 && i < vm->max_edicts) ? i * vm->edict_size : 0;
 			return true;
 		case ev_float:
 		default:
