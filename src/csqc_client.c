@@ -615,30 +615,44 @@ static void CSQC_Client_RestoreCvars(void)
 	s_num_cvar_changes = s_max_cvar_changes = 0;
 }
 
-// Module globals named autocvar_<cvar>, kept equal to the cvar's value. The names point
-// into the module's strings, so the list is cleared before unload. Cvars created for
-// them outlive the module; the cap counts those one module load creates.
+// Cvars created for autocvar_ globals outlive the module; the cap counts those one
+// module load creates.
 #define CSQC_MAX_AUTOCVARS 256
-typedef struct {
+static int s_autocvars_created;
+
+static cvar_t *CSQC_Client_CreateAutocvar(const char *name, const char *value)
+{
+	if (s_autocvars_created >= CSQC_MAX_AUTOCVARS || !CSQCVM_ValidName(name) ||
+		Cmd_Exists((char *)name) || Cmd_FindAlias(name)) {
+		return NULL;
+	}
+	s_autocvars_created++;
+	return Cvar_Create(name, value, CVAR_MOD_CREATED);
+}
+
+typedef struct csqcvm_autocvar_s {
 	const char *name;
 	int ofs;
 	int type;
-} csqc_autocvar_t;
-static csqc_autocvar_t *s_autocvars;
-static int s_numautocvars;
-static int s_maxautocvars;
-static int s_autocvars_created;
+} csqcvm_autocvar_t;
 
-static void CSQC_Client_ClearAutocvars(void)
+void CSQCVM_ClearAutocvars(csqc_strpool_t *pool)
 {
-	Q_free(s_autocvars);
-	s_numautocvars = s_maxautocvars = s_autocvars_created = 0;
+	Q_free(pool->autocvars);
+	pool->numautocvars = pool->maxautocvars = 0;
 }
 
-static void CSQC_Client_AutocvarApply(pr1vm_t *vm, const csqc_autocvar_t *ac, const cvar_t *var)
+// False when the module may not read the cvar: a string global is null then.
+static qbool CSQCVM_AutocvarApply(pr1vm_t *vm, const csqcvm_autocvar_t *ac, const cvar_t *var)
 {
 	float *g = &vm->globals[ac->ofs];
 
+	if (CSQCVM_CvarReadGuarded(vm, var)) {
+		if (ac->type == ev_string) {
+			*(int *)g = 0;
+		}
+		return false;
+	}
 	if (ac->type == ev_float) {
 		g[0] = var->value;
 	}
@@ -671,10 +685,13 @@ static void CSQC_Client_AutocvarApply(pr1vm_t *vm, const csqc_autocvar_t *ac, co
 			PR1VM_ClientSetString(vm, (int *)g, var->string);
 		}
 	}
+	return true;
 }
 
-static void CSQC_Client_FindAutocvars(pr1vm_t *vm)
+void CSQCVM_FindAutocvars(pr1vm_t *vm)
 {
+	csqc_strpool_t *pool = (csqc_strpool_t *)vm->host_udata;
+	csqcvm_autocvar_t ac;
 	int i;
 
 	for (i = 0; i < vm->progs->numglobaldefs; i++) {
@@ -714,48 +731,43 @@ static void CSQC_Client_FindAutocvars(pr1vm_t *vm)
 		}
 
 		var = Cvar_Find(name);
-		if (var && CSQC_CvarReadDenied(name)) {
-			if (type == ev_string) {
-				*(int *)g = 0;
-			}
-			continue;
-		}
 		if (!var) {
-			if (s_autocvars_created >= CSQC_MAX_AUTOCVARS || !CSQCVM_ValidName(name) ||
-				Cmd_Exists((char *)name) || Cmd_FindAlias(name)) {
+			var = pool->rules->create_autocvar(name, value);
+			if (!var) {
 				continue;
 			}
-			var = Cvar_Create(name, value, CVAR_MOD_CREATED);
-			s_autocvars_created++;
+		}
+		ac.name = name;
+		ac.ofs = def->ofs;
+		ac.type = type;
+		if (!CSQCVM_AutocvarApply(vm, &ac, var)) {
+			continue;
 		}
 
-		if (s_numautocvars >= s_maxautocvars) {
-			s_maxautocvars = s_maxautocvars ? s_maxautocvars * 2 : 16;
-			s_autocvars = (csqc_autocvar_t *)Q_realloc(s_autocvars, (size_t)s_maxautocvars * sizeof(*s_autocvars));
+		if (pool->numautocvars >= pool->maxautocvars) {
+			pool->maxautocvars = pool->maxautocvars ? pool->maxautocvars * 2 : 16;
+			pool->autocvars = (csqcvm_autocvar_t *)Q_realloc(pool->autocvars, (size_t)pool->maxautocvars * sizeof(*pool->autocvars));
 		}
-		s_autocvars[s_numautocvars].name = name;
-		s_autocvars[s_numautocvars].ofs = def->ofs;
-		s_autocvars[s_numautocvars].type = type;
-		CSQC_Client_AutocvarApply(vm, &s_autocvars[s_numautocvars], var);
-		s_numautocvars++;
+		pool->autocvars[pool->numautocvars++] = ac;
+	}
+}
+
+void CSQCVM_AutocvarChanged(pr1vm_t *vm, const cvar_t *var)
+{
+	csqc_strpool_t *pool = (csqc_strpool_t *)vm->host_udata;
+	int i;
+
+	for (i = 0; i < pool->numautocvars; i++) {
+		if (!strcasecmp(pool->autocvars[i].name, var->name)) {
+			CSQCVM_AutocvarApply(vm, &pool->autocvars[i], var);
+		}
 	}
 }
 
 void CSQC_Client_CvarChanged(cvar_t *var)
 {
-	int i;
-
-	if (!s_numautocvars || s_csqc.errored || !var) {
-		return;
-	}
-	for (i = 0; i < s_numautocvars; i++) {
-		if (strcasecmp(s_autocvars[i].name, var->name)) {
-			continue;
-		}
-		if (CSQC_CvarReadDenied(var->name)) {
-			return;
-		}
-		CSQC_Client_AutocvarApply(&s_csqc.vm, &s_autocvars[i], var);
+	if (s_csqc.strpool.numautocvars && !s_csqc.errored) {
+		CSQCVM_AutocvarChanged(&s_csqc.vm, var);
 	}
 }
 
@@ -794,7 +806,7 @@ static void CSQC_Client_LimitMessage(const char *fmt, ...)
 // secret are hidden and the binds it sets are not saved.
 static const csqcvm_rules_t s_csqc_rules = {
 	"CSQC", CSQC_Client_CreateModuleCvar, CSQC_Client_AllowModuleSound, false, CSQC_GetBind, Key_SetBindingModule,
-	CSQC_Client_LimitMessage, CSQC_Client_Abort
+	CSQC_Client_LimitMessage, CSQC_Client_Abort, CSQC_Client_CreateAutocvar
 };
 
 // Extended CSQC stats 32..255 (clientstat/pointerstat from mvdsv). Standard 0..31
@@ -6084,7 +6096,8 @@ static qbool CSQC_Client_Load(const char *path)
 	CSQCVM_ClearParticleEffects();
 	CSQC_Client_FreeStringPool();
 	CSQC_Client_DrawFontScaleReset();
-	CSQC_Client_ClearAutocvars();
+	CSQCVM_ClearAutocvars(&s_csqc.strpool);
+	s_autocvars_created = 0;
 
 	Q_free(s_csqc.module_data);
 	s_csqc.module_data = NULL;
@@ -6314,7 +6327,7 @@ static qbool CSQC_Client_Load(const char *path)
 	CSQC_Client_OffsetCacheResolve(vm);
 
 	s_csqc.loaded = true;
-	CSQC_Client_FindAutocvars(vm);
+	CSQCVM_FindAutocvars(vm);
 
 	Con_DPrintf("CSQC: loaded %s (%d statements, crc=0x%x), funcs i=%d w=%d u=%d "
 				"c=%d s=%d eu=%d er=%d pe=%d if=%d ie=%d time=%d\n",
@@ -9110,7 +9123,7 @@ void CSQC_Client_Disconnect(void)
 		s_csqc.vm.abortbuf = NULL; // drop the abandoned frame's unwind target
 		s_csqc.errored = true;  // module defunct: never executed again before unload
 		s_csqc.teardown_deferred = true;
-		CSQC_Client_ClearAutocvars();
+		CSQCVM_ClearAutocvars(&s_csqc.strpool);
 		CSQC_Client_ClearRegistrations();
 		return;
 	}
@@ -9122,7 +9135,7 @@ void CSQC_Client_Disconnect(void)
 			s_in_shutdown = false;
 		}
 		// The autocvar globals go away with the VM below.
-		CSQC_Client_ClearAutocvars();
+		CSQCVM_ClearAutocvars(&s_csqc.strpool);
 		PR1VM_UnLoad(&s_csqc.vm);
 	}
 	// The VM no longer references the csprogs buffer after UnLoad (this also

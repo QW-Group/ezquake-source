@@ -3660,7 +3660,7 @@ static void CSQC_Itof(void)
 	vm->globals[OFS_RETURN] = (float)value;
 }
 
-static qbool CSQCVM_CvarReadGuarded(pr1vm_t *vm, const cvar_t *v)
+qbool CSQCVM_CvarReadGuarded(pr1vm_t *vm, const cvar_t *v)
 {
 	return (v->flags & CVAR_NOUNSAFEEXPAND) || (v->teamplay && CSQCVM_Rules(vm)->hide_teamplay_cvars);
 }

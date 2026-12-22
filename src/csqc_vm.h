@@ -47,6 +47,8 @@ typedef struct csqc_strpool_s {
 	struct csqc_buf_s *bufs; // the module's string buffers, handle = index + 1
 	int numbufs;
 	const struct csqcvm_rules_s *rules; // set before the module runs
+	struct csqcvm_autocvar_s *autocvars; // autocvar_ globals that follow a cvar
+	int numautocvars, maxautocvars;
 	struct csqcvm_ents_s *ents; // this instance's entities, bound by CSQCVM_InitEnts
 	csqcvm_mouse_t mouse;
 } csqc_strpool_t;
@@ -65,6 +67,8 @@ typedef struct csqcvm_rules_s {
 	void (*set_bind)(int key, const char *binding);
 	void (*limit_message)(const char *fmt, ...); // the module ran into one of our limits
 	void (*fatal)(const char *msg); // a bad entity argument; NULL: PR_RunError
+	// The cvar of an autocvar_ global when there is none yet, NULL when refused.
+	struct cvar_s *(*create_autocvar)(const char *name, const char *value);
 } csqcvm_rules_t;
 
 // After the loader (PR1VM_UnLoad clears the binding); PR1VM_ClientSetString and
@@ -99,6 +103,13 @@ int CSQC_Client_BufSort(pr1vm_t *vm, int handle, int prefixlen, int backward);
 // Heap result (caller frees), NULL for a bad handle.
 char *CSQC_Client_BufImplode(pr1vm_t *vm, int handle, const char *glue);
 void CSQC_Client_BufReset(csqc_strpool_t *pool); // module load / unload
+
+qbool CSQCVM_CvarReadGuarded(pr1vm_t *vm, const struct cvar_s *v); // the module may not read it
+
+// Module globals named autocvar_<cvar>, kept equal to the cvar's value.
+void CSQCVM_FindAutocvars(pr1vm_t *vm); // after CSQC_Client_BindStringPool, makes missing cvars
+void CSQCVM_AutocvarChanged(pr1vm_t *vm, const struct cvar_s *var);
+void CSQCVM_ClearAutocvars(csqc_strpool_t *pool); // before unload, the names are the module's
 
 typedef struct csqcvm_entstate_s {
 	qbool used;
