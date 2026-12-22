@@ -77,6 +77,10 @@ extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names
 
 void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm, const csqcvm_namedbuiltins_t *named); // run by the loader
 
+// Every member builtin of the extension is registered and no stub. menu: the VM has
+// the menu numbers, and the name matches in any case.
+qbool CSQCVM_HasExtension(pr1vm_t *vm, const char *name, qbool menu);
+
 // Validates and loads a v6 progs and resolves its `#0` names; label starts the
 // rejections ("CSQC: csprogs.dat"). The host pads vm->globals by two zero words.
 qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char *label, const csqcvm_namedbuiltins_t *named);

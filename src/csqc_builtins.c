@@ -4209,192 +4209,140 @@ static void CSQC_Registercvar(void)
 }
 
 /*
- float(string ext) checkextension = #99
- A name is advertised only when all its member builtins are registered and not
- stubs. Names use the canonical spellings (including the '_' of _DP_TE_*).
- EXT_CSQC and EXT_CSQC_SHARED are protocol, not builtins: they report the negotiated
- FTE_PEXT_CSQC bit.
- The exceptions list holds names advertised without a builtin check: extensions
- that have no builtins at all (behavioural guarantees). Names with a missing or
- stub member are simply absent: FRIK_FILE, FTE_QC_INTCONV,
- DP_QC_FS_SEARCH(_PACKFILE), DP_QC_GETSURFACE, DP_QC_WHICHPACK, DP_QC_URI_ESCAPE,
- KRIMZON_SV_PARSECLIENTCOMMAND, QW_ENGINE.
+ The extensions checkextension knows, one table for both client VMs. A member is a
+ builtin by its number in csprogs.dat and in menu.dat, 0 for a VM the extension is
+ not offered to. One without members promises behaviour, not builtins. Names use the
+ canonical spellings (including the '_' of _DP_TE_*).
 */
-struct csqc_ext_map_s {
+static const struct {
 	const char *name;
-	const int *members; // module builtin numbers that must all be implemented
-	int count;
+	struct {
+		short csqc, menu;
+	} members[18]; // ends with 0, 0
+} csqcvm_extensions[] = {
+	{ "DP_CON_SET" },
+	{ "DP_CSQC_ROTATEMOVES", { { 638, 0 } } },
+	{ "DP_QC_ASINACOSATANATAN2TAN", { { 471, 471 }, { 472, 472 }, { 473, 473 }, { 474, 474 }, { 475, 475 } } },
+	{ "DP_QC_CHANGEPITCH", { { 63, 0 } } },
+	{ "DP_QC_COPYENTITY", { { 400, 47 } } },
+	{ "DP_QC_CRC16", { { 494, 494 } } },
+	{ "DP_QC_CVAR_DEFSTRING", { { 482, 89 } } },
+	{ "DP_QC_CVAR_STRING", { { 448, 71 } } },
+	{ "DP_QC_CVAR_TYPE", { { 495, 495 } } },
+	{ "DP_QC_EDICT_NUM", { { 459, 0 } } },
+	{ "DP_QC_ENTITYDATA", { { 496, 496 }, { 497, 497 }, { 498, 498 }, { 499, 499 }, { 500, 500 } } },
+	{ "DP_QC_ETOS", { { 65, 20 } } },
+	{ "DP_QC_FINDCHAIN", { { 402, 26 } } },
+	{ "DP_QC_FINDCHAINFLAGS", { { 450, 88 } } },
+	{ "DP_QC_FINDCHAINFLOAT", { { 403, 27 } } },
+	{ "DP_QC_FINDFLAGS", { { 449, 87 } } },
+	{ "DP_QC_FINDFLOAT", { { 98, 25 } } },
+	{ "DP_QC_FS_SEARCH", { { 0, 74 }, { 0, 75 }, { 0, 76 }, { 0, 77 } } },
+	{ "DP_QC_MINMAXBOUND", { { 94, 43 }, { 95, 44 }, { 96, 45 } } },
+	{ "DP_QC_MULTIPLETEMPSTRINGS" },
+	{ "DP_QC_RANDOMVEC", { { 91, 41 } } },
+	{ "DP_QC_SINCOSSQRTPOW", { { 60, 38 }, { 61, 39 }, { 62, 40 }, { 97, 46 } } },
+	{ "DP_QC_SPRINTF", { { 627, 627 } } },
+	{ "DP_QC_STRFTIME", { { 478, 478 } } },
+	{ "DP_QC_STRINGBUFFERS", {
+		{ 460, 0 }, { 461, 0 }, { 462, 0 }, { 463, 0 }, { 464, 0 }, { 465, 0 }, { 466, 0 }, { 467, 0 },
+		{ 468, 0 }, { 469, 0 }
+	} },
+	{ "DP_QC_STRINGCOLORFUNCTIONS", { { 476, 476 }, { 477, 477 } } },
+	{ "DP_QC_STRING_CASE_FUNCTIONS", { { 480, 480 }, { 481, 481 } } },
+	{ "DP_QC_STRREPLACE", { { 484, 484 }, { 485, 485 } } },
+	{ "DP_QC_TOKENIZEBYSEPARATOR", { { 479, 479 } } },
+	{ "DP_QC_TRACEBOX", { { 90, 0 } } },
+	{ "DP_QC_UNLIMITEDTEMPSTRINGS" },
+	{ "DP_QC_URI_ESCAPE", { { 510, 510 }, { 511, 511 } } },
+	{ "DP_QC_URI_GET", { { 0, 513 } } },
+	{ "DP_QC_URI_POST", { { 0, 513 } } },
+	{ "DP_QC_VECTOANGLES_WITH_ROLL", { { 51, 11 } } },
+	{ "DP_QC_VECTORVECTORS", { { 432, 0 } } },
+	{ "DP_REGISTERCVAR", { { 93, 42 } } },
+	{ "DP_SV_EFFECT", { { 404, 0 } } },
+	{ "DP_SV_POINTSOUND", { { 483, 0 } } },
+	{ "DP_SV_PRINT", { { 339, 339 } } },
+	{ "DP_TE_BLOOD", { { 405, 0 } } },
+	{ "DP_TE_CUSTOMFLASH", { { 417, 0 } } },
+	{ "DP_TE_EXPLOSIONRGB", { { 407, 0 } } },
+	{ "DP_TE_PARTICLECUBE", { { 408, 0 } } },
+	{ "DP_TE_PARTICLERAIN", { { 409, 0 } } },
+	{ "DP_TE_PARTICLESNOW", { { 410, 0 } } },
+	{ "DP_TE_SMALLFLASH", { { 416, 0 } } },
+	{ "DP_TE_SPARK", { { 411, 0 } } },
+	{ "DP_TE_STANDARDEFFECTBUILTINS", {
+		{ 418, 0 }, { 419, 0 }, { 420, 0 }, { 421, 0 }, { 422, 0 }, { 423, 0 }, { 424, 0 }, { 425, 0 },
+		{ 426, 0 }, { 427, 0 }, { 428, 0 }, { 429, 0 }, { 430, 0 }, { 431, 0 }
+	} },
+	{ "EXT_BITSHIFT", { { 218, 0 } } },
+	{ "FRIK_FILE", {
+		{ 0, 21 }, { 0, 48 }, { 0, 49 }, { 0, 50 }, { 0, 51 }, { 0, 52 }, { 0, 53 }, { 0, 54 }, { 0, 55 },
+		{ 0, 56 }, { 0, 57 }
+	} },
+	{ "FTE_CALLTIMEOFDAY", { { 231, 0 } } },
+	{ "FTE_CSQC_SERVERBROWSER", {
+		{ 0, 611 }, { 0, 612 }, { 0, 615 }, { 0, 616 }, { 0, 617 }, { 0, 618 }, { 0, 619 }, { 0, 620 },
+		{ 0, 621 }, { 0, 622 }, { 0, 623 }, { 0, 624 }
+	} },
+	{ "FTE_QC_CHECKCOMMAND", { { 294, 294 } } },
+	{ "FTE_QC_DIGEST_SHA1", { { 639, 639 } } },
+	{ "FTE_QC_HARDWARECURSORS", { { 343, 343 } } },
+	{ "FTE_QC_INFOKEY", { { 80, 0 }, { 81, 0 } } },
+	{ "FTE_STRINGS", {
+		{ 81, 21 }, { 114, 52 }, { 115, 53 }, { 116, 54 }, { 117, 55 }, { 118, 56 }, { 119, 57 },
+		{ 221, 221 }, { 222, 222 }, { 223, 223 }, { 224, 224 }, { 225, 225 }, { 226, 226 }, { 227, 227 },
+		{ 228, 228 }, { 229, 229 }, { 230, 230 }
+	} },
+	{ "FTE_TE_STANDARDEFFECTBUILTINS", {
+		{ 418, 0 }, { 419, 0 }, { 420, 0 }, { 421, 0 }, { 422, 0 }, { 423, 0 }, { 424, 0 }, { 425, 0 },
+		{ 426, 0 }, { 428, 0 }, { 429, 0 }, { 430, 0 }, { 219, 0 }, { 239, 0 }
+	} },
+	{ "ZQ_QC_STRINGS", { { 81, 21 }, { 114, 52 }, { 115, 53 }, { 116, 54 }, { 117, 55 }, { 118, 56 }, { 119, 57 } } },
+	{ "_DP_TE_BLOODSHOWER", { { 406, 0 } } },
+	{ "_DP_TE_FLAMEJET", { { 457, 0 } } },
+	{ "_DP_TE_PLASMABURN", { { 433, 0 } } },
+	{ "_DP_TE_QUADEFFECTS1", { { 412, 0 }, { 413, 0 }, { 414, 0 }, { 415, 0 } } },
+	{ NULL }
 };
 
-static const int csqc_ext_sincossqrtpow[] = { 60, 61, 62, 97 };
-static const int csqc_ext_minmaxbound[] = { 94, 95, 96 };
-static const int csqc_ext_randomvec[] = { 91 };
-static const int csqc_ext_registercvar[] = { 93 };
-static const int csqc_ext_cvar_string[] = { 448 };
-static const int csqc_ext_cvar_defstring[] = { 482 };
-static const int csqc_ext_cvar_type[] = { 495 };
-static const int csqc_ext_edict_num[] = { 459 };
-static const int csqc_ext_etos[] = { 65 };
-static const int csqc_ext_findfloat[] = { 98 };
-static const int csqc_ext_strftime[] = { 478 };
-static const int csqc_ext_strreplace[] = { 484, 485 };
-static const int csqc_ext_tokenizebyseparator[] = { 479 };
-static const int csqc_ext_sprintf[] = { 627 };
-static const int csqc_ext_string_case[] = { 480, 481 };
-static const int csqc_ext_string_color[] = { 476, 477 };
-static const int csqc_ext_crc16[] = { 494 };
-static const int csqc_ext_asinacos[] = { 471, 472, 473, 474, 475 };
-static const int csqc_ext_changepitch[] = { 63 };
-static const int csqc_ext_vectorvectors[] = { 432 };
-static const int csqc_ext_tracebox[] = { 90 };
-static const int csqc_ext_entitydata[] = { 496, 497, 498, 499, 500 };
-static const int csqc_ext_bitshift[] = { 218 };
-static const int csqc_ext_te_blood[] = { 405 };
-static const int csqc_ext_te_bloodshower[] = { 406 };
-static const int csqc_ext_te_explosionrgb[] = { 407 };
-static const int csqc_ext_te_particlecube[] = { 408 };
-static const int csqc_ext_te_particlerain[] = { 409 };
-static const int csqc_ext_te_particlesnow[] = { 410 };
-static const int csqc_ext_te_spark[] = { 411 };
-static const int csqc_ext_te_smallflash[] = { 416 };
-static const int csqc_ext_te_customflash[] = { 417 };
-static const int csqc_ext_te_quadeffects[] = { 412, 413, 414, 415 };
-static const int csqc_ext_te_flamejet[] = { 457 };
-static const int csqc_ext_te_plasmaburn[] = { 433 };
-static const int csqc_ext_te_standard_dp[] = { 418, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 431 };
-static const int csqc_ext_te_standard_fte[] = { 418, 419, 420, 421, 422, 423, 424, 425, 426, 428, 429, 430, 219, 239 };
-static const int csqc_ext_digest_sha1[] = { 639 };
-static const int csqc_ext_strings[] = {
-	81, 114, 115, 116, 117, 118, 119,
-	221, 222, 223, 224, 225, 226, 227, 228, 229, 230
-};
-static const int csqc_ext_findchain[] = { 402 };
-static const int csqc_ext_findchainfloat[] = { 403 };
-static const int csqc_ext_findflags[] = { 449 };
-static const int csqc_ext_findchainflags[] = { 450 };
-static const int csqc_ext_stringbuffers[] = { 460, 461, 462, 463, 464, 465, 466, 467, 468, 469 };
-static const int csqc_ext_copyentity[] = { 400 };
-static const int csqc_ext_zq_strings[] = { 81, 114, 115, 116, 117, 118, 119 };
-static const int csqc_ext_checkcommand[] = { 294 };
-static const int csqc_ext_calltimeofday[] = { 231 };
-static const int csqc_ext_effect[] = { 404 };
-static const int csqc_ext_pointsound[] = { 483 };
-static const int csqc_ext_print[] = { 339 };
-static const int csqc_ext_infokey[] = { 80, 81 };
-static const int csqc_ext_rotatemoves[] = { 638 };
-
-#define CSQC_COUNTOF(a) ((int)(sizeof (a) / sizeof ((a)[0])))
-
-static const struct csqc_ext_map_s csqc_ext_map[] = {
-	{ "DP_QC_SINCOSSQRTPOW", csqc_ext_sincossqrtpow, CSQC_COUNTOF(csqc_ext_sincossqrtpow) },
-	{ "DP_QC_MINMAXBOUND", csqc_ext_minmaxbound, CSQC_COUNTOF(csqc_ext_minmaxbound) },
-	{ "DP_QC_RANDOMVEC", csqc_ext_randomvec, CSQC_COUNTOF(csqc_ext_randomvec) },
-	{ "DP_REGISTERCVAR", csqc_ext_registercvar, CSQC_COUNTOF(csqc_ext_registercvar) },
-	{ "DP_QC_CVAR_STRING", csqc_ext_cvar_string, CSQC_COUNTOF(csqc_ext_cvar_string) },
-	{ "DP_QC_CVAR_DEFSTRING", csqc_ext_cvar_defstring, CSQC_COUNTOF(csqc_ext_cvar_defstring) },
-	{ "DP_QC_CVAR_TYPE", csqc_ext_cvar_type, CSQC_COUNTOF(csqc_ext_cvar_type) },
-	{ "DP_QC_EDICT_NUM", csqc_ext_edict_num, CSQC_COUNTOF(csqc_ext_edict_num) },
-	{ "DP_QC_ETOS", csqc_ext_etos, CSQC_COUNTOF(csqc_ext_etos) },
-	{ "DP_QC_FINDFLOAT", csqc_ext_findfloat, CSQC_COUNTOF(csqc_ext_findfloat) },
-	{ "DP_QC_STRFTIME", csqc_ext_strftime, CSQC_COUNTOF(csqc_ext_strftime) },
-	{ "DP_QC_STRREPLACE", csqc_ext_strreplace, CSQC_COUNTOF(csqc_ext_strreplace) },
-	{ "DP_QC_TOKENIZEBYSEPARATOR", csqc_ext_tokenizebyseparator, CSQC_COUNTOF(csqc_ext_tokenizebyseparator) },
-	{ "DP_QC_SPRINTF", csqc_ext_sprintf, CSQC_COUNTOF(csqc_ext_sprintf) },
-	{ "DP_QC_STRING_CASE_FUNCTIONS", csqc_ext_string_case, CSQC_COUNTOF(csqc_ext_string_case) },
-	{ "DP_QC_STRINGCOLORFUNCTIONS", csqc_ext_string_color, CSQC_COUNTOF(csqc_ext_string_color) },
-	{ "DP_QC_CRC16", csqc_ext_crc16, CSQC_COUNTOF(csqc_ext_crc16) },
-	{ "DP_QC_ASINACOSATANATAN2TAN", csqc_ext_asinacos, CSQC_COUNTOF(csqc_ext_asinacos) },
-	{ "DP_QC_CHANGEPITCH", csqc_ext_changepitch, CSQC_COUNTOF(csqc_ext_changepitch) },
-	{ "DP_QC_VECTORVECTORS", csqc_ext_vectorvectors, CSQC_COUNTOF(csqc_ext_vectorvectors) },
-	{ "DP_QC_TRACEBOX", csqc_ext_tracebox, CSQC_COUNTOF(csqc_ext_tracebox) },
-	{ "DP_QC_ENTITYDATA", csqc_ext_entitydata, CSQC_COUNTOF(csqc_ext_entitydata) },
-	{ "EXT_BITSHIFT", csqc_ext_bitshift, CSQC_COUNTOF(csqc_ext_bitshift) },
-	{ "DP_TE_BLOOD", csqc_ext_te_blood, CSQC_COUNTOF(csqc_ext_te_blood) },
-	{ "_DP_TE_BLOODSHOWER", csqc_ext_te_bloodshower, CSQC_COUNTOF(csqc_ext_te_bloodshower) },
-	{ "DP_TE_EXPLOSIONRGB", csqc_ext_te_explosionrgb, CSQC_COUNTOF(csqc_ext_te_explosionrgb) },
-	{ "DP_TE_PARTICLECUBE", csqc_ext_te_particlecube, CSQC_COUNTOF(csqc_ext_te_particlecube) },
-	{ "DP_TE_PARTICLERAIN", csqc_ext_te_particlerain, CSQC_COUNTOF(csqc_ext_te_particlerain) },
-	{ "DP_TE_PARTICLESNOW", csqc_ext_te_particlesnow, CSQC_COUNTOF(csqc_ext_te_particlesnow) },
-	{ "DP_TE_SPARK", csqc_ext_te_spark, CSQC_COUNTOF(csqc_ext_te_spark) },
-	{ "DP_TE_SMALLFLASH", csqc_ext_te_smallflash, CSQC_COUNTOF(csqc_ext_te_smallflash) },
-	{ "DP_TE_CUSTOMFLASH", csqc_ext_te_customflash, CSQC_COUNTOF(csqc_ext_te_customflash) },
-	{ "_DP_TE_QUADEFFECTS1", csqc_ext_te_quadeffects, CSQC_COUNTOF(csqc_ext_te_quadeffects) },
-	{ "_DP_TE_FLAMEJET", csqc_ext_te_flamejet, CSQC_COUNTOF(csqc_ext_te_flamejet) },
-	{ "_DP_TE_PLASMABURN", csqc_ext_te_plasmaburn, CSQC_COUNTOF(csqc_ext_te_plasmaburn) },
-	{ "DP_TE_STANDARDEFFECTBUILTINS", csqc_ext_te_standard_dp, CSQC_COUNTOF(csqc_ext_te_standard_dp) },
-	{ "FTE_TE_STANDARDEFFECTBUILTINS", csqc_ext_te_standard_fte, CSQC_COUNTOF(csqc_ext_te_standard_fte) },
-	{ "FTE_QC_DIGEST_SHA1", csqc_ext_digest_sha1, CSQC_COUNTOF(csqc_ext_digest_sha1) },
-	{ "FTE_STRINGS", csqc_ext_strings, CSQC_COUNTOF(csqc_ext_strings) },
-	{ "DP_QC_FINDCHAIN", csqc_ext_findchain, CSQC_COUNTOF(csqc_ext_findchain) },
-	{ "DP_QC_FINDCHAINFLOAT", csqc_ext_findchainfloat, CSQC_COUNTOF(csqc_ext_findchainfloat) },
-	{ "DP_QC_FINDFLAGS", csqc_ext_findflags, CSQC_COUNTOF(csqc_ext_findflags) },
-	{ "DP_QC_FINDCHAINFLAGS", csqc_ext_findchainflags, CSQC_COUNTOF(csqc_ext_findchainflags) },
-	{ "DP_QC_STRINGBUFFERS", csqc_ext_stringbuffers, CSQC_COUNTOF(csqc_ext_stringbuffers) },
-	{ "DP_QC_COPYENTITY", csqc_ext_copyentity, CSQC_COUNTOF(csqc_ext_copyentity) },
-	{ "ZQ_QC_STRINGS", csqc_ext_zq_strings, CSQC_COUNTOF(csqc_ext_zq_strings) },
-	{ "FTE_QC_CHECKCOMMAND", csqc_ext_checkcommand, CSQC_COUNTOF(csqc_ext_checkcommand) },
-	{ "FTE_CALLTIMEOFDAY", csqc_ext_calltimeofday, CSQC_COUNTOF(csqc_ext_calltimeofday) },
-	{ "DP_SV_EFFECT", csqc_ext_effect, CSQC_COUNTOF(csqc_ext_effect) },
-	{ "DP_SV_POINTSOUND", csqc_ext_pointsound, CSQC_COUNTOF(csqc_ext_pointsound) },
-	{ "DP_SV_PRINT", csqc_ext_print, CSQC_COUNTOF(csqc_ext_print) },
-	{ "FTE_QC_INFOKEY", csqc_ext_infokey, CSQC_COUNTOF(csqc_ext_infokey) },
-	{ "DP_CSQC_ROTATEMOVES", csqc_ext_rotatemoves, CSQC_COUNTOF(csqc_ext_rotatemoves) },
-	{ NULL, NULL, 0 }
-};
-
-static const char *csqc_ext_exceptions[] = {
-	"DP_QC_MULTIPLETEMPSTRINGS",  // temp strings are GC'd, never overwritten
-	"DP_QC_UNLIMITEDTEMPSTRINGS",
-	"DP_QC_VECTOANGLES_WITH_ROLL",  // #51 takes the optional up vector
-	"DP_CON_SET",
-	"FTE_QC_HARDWARECURSORS",   // #343 image/hotspot/scale
-	NULL
-};
-
-// Every member registered and not a no-op stub.
-static qbool CSQC_Ext_All_Implemented(pr1vm_t *vm, const int *members, int count)
+qbool CSQCVM_HasExtension(pr1vm_t *vm, const char *name, qbool menu)
 {
-	int i, num;
-	for (i = 0; i < count; i++) {
-		num = members[i];
-		if (num <= 0 || num >= vm->numbuiltins || !vm->builtins[num]) {
-			return false;
+	int i, j, num;
+
+	for (i = 0; csqcvm_extensions[i].name; i++) {
+		if (menu ? strcasecmp(name, csqcvm_extensions[i].name) : strcmp(name, csqcvm_extensions[i].name)) {
+			continue;
 		}
-		if (PR1VM_IsBuiltinStub(vm, num)) {
-			return false;
+		for (j = 0; csqcvm_extensions[i].members[j].csqc || csqcvm_extensions[i].members[j].menu; j++) {
+			num = menu ? csqcvm_extensions[i].members[j].menu : csqcvm_extensions[i].members[j].csqc;
+			if (num <= 0 || num >= vm->numbuiltins || !vm->builtins[num] || PR1VM_IsBuiltinStub(vm, num)) {
+				return false;
+			}
 		}
+		return true;
 	}
-	return true;
+	return false;
 }
 
+/*
+ float(string ext) checkextension = #99
+ EXT_CSQC and EXT_CSQC_SHARED are protocol, not builtins: they report the negotiated
+ FTE_PEXT_CSQC bit.
+*/
 static void CSQC_Checkextension(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	char *ext;
-	int i;
 	if (!vm) {
 		return;
 	}
 	ext = CSQCVM_Str(OFS_PARM0);
-	vm->globals[OFS_RETURN] = 0;
-	if (!ext) {
-		return;
-	}
-	if (!strcmp(ext, "EXT_CSQC") || !strcmp(ext, "EXT_CSQC_SHARED")) {
+	if (ext && (!strcmp(ext, "EXT_CSQC") || !strcmp(ext, "EXT_CSQC_SHARED"))) {
 		vm->globals[OFS_RETURN] = !!(cls.fteprotocolextensions & FTE_PEXT_CSQC);
-		return;
 	}
-	for (i = 0; csqc_ext_exceptions[i]; i++) {
-		if (!strcmp(ext, csqc_ext_exceptions[i])) {
-			vm->globals[OFS_RETURN] = 1;
-			return;
-		}
-	}
-	for (i = 0; csqc_ext_map[i].name; i++) {
-		if (!strcmp(ext, csqc_ext_map[i].name)) {
-			vm->globals[OFS_RETURN] = CSQC_Ext_All_Implemented(vm, csqc_ext_map[i].members, csqc_ext_map[i].count);
-			return;
-		}
+	else {
+		vm->globals[OFS_RETURN] = ext && CSQCVM_HasExtension(vm, ext, false);
 	}
 }
 
