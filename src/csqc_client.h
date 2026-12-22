@@ -241,19 +241,6 @@ void CSQC_Client_MakeVectors(float *ang);
 // v_right/v_up from a direction.
 void CSQC_Client_VectorVectors(float *dir);
 
-// #460-469 string-buffers (DP). handle = 1-based; strings are deep-copied.
-int CSQC_Client_BufCreate(void);
-void CSQC_Client_BufDel(int handle);
-int CSQC_Client_BufGetSize(int handle);
-int CSQC_Client_BufAdd(int handle, const char *s, int order);
-const char *CSQC_Client_BufGet(int handle, int idx);
-int CSQC_Client_BufSet(int handle, int idx, const char *s);
-int CSQC_Client_BufFree(int handle, int idx);
-int CSQC_Client_BufCopy(int from, int to);
-int CSQC_Client_BufSort(int handle, int prefixlen, int backward);
-char *CSQC_Client_BufImplode(int handle, const char *glue);
-void CSQC_Client_BufReset(void);
-
 // 2D graphics (draw.h/r_draw*; coordinates are raw video pixels, like DrawText).
 // Helpers for csqc_builtins.c.
 void CSQC_Client_SetDrawFlag(int flag);

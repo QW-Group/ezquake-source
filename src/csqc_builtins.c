@@ -2298,7 +2298,7 @@ static void CSQC_Buf_Create(void)
 		vm->globals[OFS_RETURN] = -1;
 		return;
 	}
-	vm->globals[OFS_RETURN] = CSQC_Client_BufCreate();
+	vm->globals[OFS_RETURN] = CSQC_Client_BufCreate(vm);
 }
 
 // void(strbuf bufhandle) buf_del = #461
@@ -2306,7 +2306,7 @@ static void CSQC_Buf_Del(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		CSQC_Client_BufDel(CSQCVM_ArgInt(0));
+		CSQC_Client_BufDel(vm, CSQCVM_ArgInt(0));
 	}
 }
 
@@ -2315,7 +2315,7 @@ static void CSQC_Buf_Getsize(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		vm->globals[OFS_RETURN] = CSQC_Client_BufGetSize(CSQCVM_ArgInt(0));
+		vm->globals[OFS_RETURN] = CSQC_Client_BufGetSize(vm, CSQCVM_ArgInt(0));
 	}
 }
 
@@ -2324,7 +2324,7 @@ static void CSQC_Buf_Copy(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		CSQC_Client_BufCopy(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
+		CSQC_Client_BufCopy(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
 	}
 }
 
@@ -2333,7 +2333,7 @@ static void CSQC_Buf_Sort(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		CSQC_Client_BufSort(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1), CSQCVM_ArgInt(2) != 0);
+		CSQC_Client_BufSort(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1), CSQCVM_ArgInt(2) != 0);
 	}
 }
 
@@ -2345,7 +2345,7 @@ static void CSQC_Buf_Implode(void)
 	if (!vm) {
 		return;
 	}
-	s = CSQC_Client_BufImplode(CSQCVM_ArgInt(0), CSQCVM_ArgStr(1));
+	s = CSQC_Client_BufImplode(vm, CSQCVM_ArgInt(0), CSQCVM_ArgStr(1));
 	CSQCVM_SetRetStr(s ? s : "");
 	Q_free(s);
 }
@@ -2358,7 +2358,7 @@ static void CSQC_Bufstr_Get(void)
 	if (!vm) {
 		return;
 	}
-	s = CSQC_Client_BufGet(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
+	s = CSQC_Client_BufGet(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
 	CSQCVM_SetRetStr((char *)(s ? s : ""));
 }
 
@@ -2371,7 +2371,7 @@ static void CSQC_Bufstr_Set(void)
 		return;
 	}
 	s = CSQCVM_ArgStr(2);
-	CSQC_Client_BufSet(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1), s ? s : "");
+	CSQC_Client_BufSet(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1), s ? s : "");
 }
 
 // float(strbuf bufhandle, string str, float order) bufstr_add = #468
@@ -2383,7 +2383,7 @@ static void CSQC_Bufstr_Add(void)
 		return;
 	}
 	s = CSQCVM_ArgStr(1);
-	vm->globals[OFS_RETURN] = CSQC_Client_BufAdd(CSQCVM_ArgInt(0), s ? s : "", CSQCVM_ArgInt(2));
+	vm->globals[OFS_RETURN] = CSQC_Client_BufAdd(vm, CSQCVM_ArgInt(0), s ? s : "", CSQCVM_ArgInt(2));
 }
 
 // void(strbuf bufhandle, float string_index) bufstr_free = #469
@@ -2391,7 +2391,7 @@ static void CSQC_Bufstr_Free(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		CSQC_Client_BufFree(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
+		CSQC_Client_BufFree(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
 	}
 }
 

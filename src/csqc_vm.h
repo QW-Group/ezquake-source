@@ -44,6 +44,8 @@ typedef struct csqc_strpool_s {
 	size_t tmpbytes; // bytes held by the live temp strings
 	size_t gc_bytes; // or when tmpbytes exceeds this
 	struct csqc_tokens_s *tokens; // this instance's tokenizer store, made on first use
+	struct csqc_buf_s *bufs; // the module's string buffers, handle = index + 1
+	int numbufs;
 	const struct csqcvm_rules_s *rules; // set before the module runs
 	struct csqcvm_ents_s *ents; // this instance's entities, bound by CSQCVM_InitEnts
 	csqcvm_mouse_t mouse;
@@ -68,6 +70,7 @@ typedef struct csqcvm_rules_s {
 // CSQC_Client_GetString then reach the pool through vm->host_udata.
 void CSQC_Client_BindStringPool(pr1vm_t *vm, csqc_strpool_t *pool);
 void CSQC_Client_FreeTempStrings(csqc_strpool_t *pool); // module load / unload
+
 // Stores s like PR1VM_ClientSetString, except that "" stays a non-null string.
 void PR1VM_ClientSetNonNullString(pr1vm_t *vm, int *address, char *s);
 // Stores len bytes of data, NULs included, as a non-null temp string.
@@ -80,6 +83,21 @@ const char *CSQC_Client_GetStringBytes(pr1vm_t *vm, int num, size_t *count);
 // host's roots in markroots (may be NULL) with CSQC_Client_MarkWords, and sweeps.
 void CSQC_Client_CollectTemp(pr1vm_t *vm, void (*markroots)(pr1vm_t *vm, csqc_strpool_t *pool));
 void CSQC_Client_MarkWords(csqc_strpool_t *pool, const int *w, size_t n);
+
+// The string buffers of a module. A handle counts only in the VM that made it, and
+// strings are copied in.
+int CSQC_Client_BufCreate(pr1vm_t *vm);
+void CSQC_Client_BufDel(pr1vm_t *vm, int handle);
+int CSQC_Client_BufGetSize(pr1vm_t *vm, int handle);
+int CSQC_Client_BufAdd(pr1vm_t *vm, int handle, const char *s, int order);
+const char *CSQC_Client_BufGet(pr1vm_t *vm, int handle, int idx);
+int CSQC_Client_BufSet(pr1vm_t *vm, int handle, int idx, const char *s);
+int CSQC_Client_BufFree(pr1vm_t *vm, int handle, int idx);
+int CSQC_Client_BufCopy(pr1vm_t *vm, int from, int to);
+int CSQC_Client_BufSort(pr1vm_t *vm, int handle, int prefixlen, int backward);
+// Heap result (caller frees), NULL for a bad handle.
+char *CSQC_Client_BufImplode(pr1vm_t *vm, int handle, const char *glue);
+void CSQC_Client_BufReset(csqc_strpool_t *pool); // module load / unload
 
 typedef struct csqcvm_entstate_s {
 	qbool used;

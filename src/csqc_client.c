@@ -357,18 +357,15 @@ static unsigned int s_last_seq; // seq of the last write (0 = none yet)
 // Updated in CSQC_Client_InputFrame.
 static unsigned int s_ccframe; // 0 = no cmd built yet
 
-// #460-469: string-buffer pool (DP). Growable, handle = slot + 1. str[i] == NULL is
-// a hole (bufstr_free); num is the length including holes (buf_getsize), cap is
-// the allocated length.
-typedef struct
+// One string buffer. str[i] == NULL is a hole (bufstr_free); num is the length
+// including holes (buf_getsize), cap is the allocated length.
+typedef struct csqc_buf_s
 {
 	qbool inuse;
 	int num;
 	int cap;
 	char **str;
 } csqc_buf_t;
-static csqc_buf_t *s_bufs;
-static int s_numbufs;
 
 // #346 setsensitivityscaler: temporary mouse-sensitivity multiplier (zoom).
 // Stored by the module; applied in in_sdl2.c.
@@ -5686,6 +5683,7 @@ static void PR1VM_CSQCSmoke_f(void)
 	// Own string pool (back-pointer in host_udata). No GC for the debug instance
 	// (no host_postcall, no arena): its temp strings live until the next run.
 	CSQC_Client_FreeTempStrings(&csqc_smoke_strpool);
+	CSQC_Client_BufReset(&csqc_smoke_strpool);
 	memset(&csqc_smoke_strpool, 0, sizeof(csqc_smoke_strpool));
 	csqc_smoke_strpool.rules = &s_csqc_rules;
 	CSQC_Client_BindStringPool(vm, &csqc_smoke_strpool);
@@ -6068,7 +6066,7 @@ static qbool CSQC_Client_Load(const char *path)
 
 	// Release state of a previous load before the memset.
 	CSQC_Client_FreeArena();
-	CSQC_Client_BufReset();
+	CSQC_Client_BufReset(&s_csqc.strpool);
 	CSQC_Client_DeltaReset();
 	CSQC_Client_ViewReset();
 	CSQC_Client_ModelReset();
@@ -8783,12 +8781,14 @@ void CSQC_Client_CalcRefdef(int entnum)
 	s_vp_on = true;
 }
 
-static csqc_buf_t *CSQC_Client_BufAt(int handle)
+static csqc_buf_t *CSQC_Client_BufAt(pr1vm_t *vm, int handle)
 {
-	if (handle < 1 || handle > s_numbufs || !s_bufs[handle - 1].inuse) {
+	const csqc_strpool_t *pool = (const csqc_strpool_t *)vm->host_udata;
+
+	if (handle < 1 || handle > pool->numbufs || !pool->bufs[handle - 1].inuse) {
 		return NULL;
 	}
-	return &s_bufs[handle - 1];
+	return &pool->bufs[handle - 1];
 }
 
 static void CSQC_Client_BufClear(csqc_buf_t *b)
@@ -8804,40 +8804,41 @@ static void CSQC_Client_BufClear(csqc_buf_t *b)
 	b->num = b->cap = 0;
 }
 
-int CSQC_Client_BufCreate(void)
+int CSQC_Client_BufCreate(pr1vm_t *vm)
 {
+	csqc_strpool_t *pool = (csqc_strpool_t *)vm->host_udata;
 	int i;
 
-	for (i = 0; i < s_numbufs; i++) {
-		if (!s_bufs[i].inuse) {
+	for (i = 0; i < pool->numbufs; i++) {
+		if (!pool->bufs[i].inuse) {
 			break;
 		}
 	}
-	if (i == s_numbufs) {
-		csqc_buf_t *nb = (csqc_buf_t *)Q_realloc(s_bufs, sizeof(*s_bufs) * (s_numbufs + 1));
+	if (i == pool->numbufs) {
+		csqc_buf_t *nb = (csqc_buf_t *)Q_realloc(pool->bufs, sizeof(*pool->bufs) * (pool->numbufs + 1));
 		if (!nb) {
 			return -1;
 		}
-		s_bufs = nb;
-		s_numbufs++;
+		pool->bufs = nb;
+		pool->numbufs++;
 	}
-	memset(&s_bufs[i], 0, sizeof(s_bufs[i]));
-	s_bufs[i].inuse = true;
+	memset(&pool->bufs[i], 0, sizeof(pool->bufs[i]));
+	pool->bufs[i].inuse = true;
 	return i + 1;
 }
 
-void CSQC_Client_BufDel(int handle)
+void CSQC_Client_BufDel(pr1vm_t *vm, int handle)
 {
-	csqc_buf_t *b = CSQC_Client_BufAt(handle);
+	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 	if (b) {
 		CSQC_Client_BufClear(b);
 		b->inuse = false;
 	}
 }
 
-int CSQC_Client_BufGetSize(int handle)
+int CSQC_Client_BufGetSize(pr1vm_t *vm, int handle)
 {
-	csqc_buf_t *b = CSQC_Client_BufAt(handle);
+	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 	return b ? b->num : 0;
 }
 
@@ -8886,9 +8887,9 @@ static qbool CSQC_Client_BufStore(csqc_buf_t *b, int idx, const char *s)
 }
 
 // order != 0: append at num; order == 0: first hole below num, else append.
-int CSQC_Client_BufAdd(int handle, const char *s, int order)
+int CSQC_Client_BufAdd(pr1vm_t *vm, int handle, const char *s, int order)
 {
-	csqc_buf_t *b = CSQC_Client_BufAt(handle);
+	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 	int idx;
 
 	if (!b) {
@@ -8905,9 +8906,9 @@ int CSQC_Client_BufAdd(int handle, const char *s, int order)
 	return CSQC_Client_BufStore(b, idx, s) ? idx : -1;
 }
 
-const char *CSQC_Client_BufGet(int handle, int idx)
+const char *CSQC_Client_BufGet(pr1vm_t *vm, int handle, int idx)
 {
-	csqc_buf_t *b = CSQC_Client_BufAt(handle);
+	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 
 	if (!b || idx < 0 || idx >= b->num) {
 		return NULL;
@@ -8915,17 +8916,17 @@ const char *CSQC_Client_BufGet(int handle, int idx)
 	return b->str[idx];
 }
 
-int CSQC_Client_BufSet(int handle, int idx, const char *s)
+int CSQC_Client_BufSet(pr1vm_t *vm, int handle, int idx, const char *s)
 {
-	csqc_buf_t *b = CSQC_Client_BufAt(handle);
+	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 
 	return b ? CSQC_Client_BufStore(b, idx, s) : 0;
 }
 
 // Leaves a hole; later indices and num stay put.
-int CSQC_Client_BufFree(int handle, int idx)
+int CSQC_Client_BufFree(pr1vm_t *vm, int handle, int idx)
 {
-	csqc_buf_t *b = CSQC_Client_BufAt(handle);
+	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 
 	if (!b || idx < 0 || idx >= b->num) {
 		return 0;
@@ -8935,10 +8936,10 @@ int CSQC_Client_BufFree(int handle, int idx)
 	return 1;
 }
 
-int CSQC_Client_BufCopy(int from, int to)
+int CSQC_Client_BufCopy(pr1vm_t *vm, int from, int to)
 {
-	csqc_buf_t *f = CSQC_Client_BufAt(from);
-	csqc_buf_t *t = CSQC_Client_BufAt(to);
+	csqc_buf_t *f = CSQC_Client_BufAt(vm, from);
+	csqc_buf_t *t = CSQC_Client_BufAt(vm, to);
 	int i;
 
 	if (!f || !t) {
@@ -8977,9 +8978,9 @@ static int CSQC_Client_BufSortCmp(const void *pa, const void *pb)
 	return s_bufsort_backward ? -cmp : cmp;
 }
 
-int CSQC_Client_BufSort(int handle, int prefixlen, int backward)
+int CSQC_Client_BufSort(pr1vm_t *vm, int handle, int prefixlen, int backward)
 {
-	csqc_buf_t *b = CSQC_Client_BufAt(handle);
+	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 	int s, d;
 
 	if (!b) {
@@ -9003,11 +9004,10 @@ int CSQC_Client_BufSort(int handle, int prefixlen, int backward)
 	return 1;
 }
 
-// Heap result (caller frees), NULL for a bad handle. Holes are skipped and glue
-// only separates non-empty output.
-char *CSQC_Client_BufImplode(int handle, const char *glue)
+// Holes are skipped and glue only separates non-empty output.
+char *CSQC_Client_BufImplode(pr1vm_t *vm, int handle, const char *glue)
 {
-	csqc_buf_t *b = CSQC_Client_BufAt(handle);
+	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 	size_t gl, len = 0, o = 0;
 	char *out;
 	int i;
@@ -9047,18 +9047,18 @@ char *CSQC_Client_BufImplode(int handle, const char *glue)
 	return out;
 }
 
-void CSQC_Client_BufReset(void)
+void CSQC_Client_BufReset(csqc_strpool_t *pool)
 {
 	int i;
 
-	for (i = 0; i < s_numbufs; i++) {
-		if (s_bufs[i].inuse) {
-			CSQC_Client_BufClear(&s_bufs[i]);
+	for (i = 0; i < pool->numbufs; i++) {
+		if (pool->bufs[i].inuse) {
+			CSQC_Client_BufClear(&pool->bufs[i]);
 		}
 	}
-	Q_free(s_bufs);
-	s_bufs = NULL;
-	s_numbufs = 0;
+	Q_free(pool->bufs);
+	pool->bufs = NULL;
+	pool->numbufs = 0;
 }
 
 // Module commands, binds (#630) and cvars (#93/#72) must not outlive the session.
@@ -9123,7 +9123,7 @@ void CSQC_Client_Disconnect(void)
 	// before the memset, while the pointers are still in place
 	CSQC_Client_FreeArena();
 	s_sens_scale = 1;
-	CSQC_Client_BufReset();
+	CSQC_Client_BufReset(&s_csqc.strpool);
 	CSQC_Client_DeltaReset();
 	CSQC_Client_ViewReset();
 	s_scene_rendered = false;
