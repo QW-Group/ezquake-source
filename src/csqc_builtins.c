@@ -7346,7 +7346,12 @@ static const char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, cha
 			s = CSQC_Client_GetString(vm, v[0]);
 			return s ? s : "";
 		case ev_vector:
-			snprintf(buf, size, "%g %g %g", f[0], f[1], f[2]);
+			if (CSQC_Is_Integral(f[0]) && CSQC_Is_Integral(f[1]) && CSQC_Is_Integral(f[2])) {
+				snprintf(buf, size, "%d %d %d", (int)f[0], (int)f[1], (int)f[2]);
+			}
+			else {
+				snprintf(buf, size, "%g %g %g", f[0], f[1], f[2]);
+			}
 			break;
 		case ev_entity:
 			snprintf(buf, size, "%d", v[0] / vm->edict_size);
