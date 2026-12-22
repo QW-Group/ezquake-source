@@ -2036,7 +2036,7 @@ static void CSQC_Readentitynum(void)
 }
 
 /*
- string(float keynum) keynumtostring = #340
+ string(float keynum) keynumtostring = #340, #520, #609
  #340/#341 take and return QC/DP key codes, translated to and from engine keynums.
 */
 static void CSQC_Keynumtostring(void)
@@ -2049,7 +2049,7 @@ static void CSQC_Keynumtostring(void)
 }
 
 /*
- float(string keyname) stringtokeynum = #341
+ float(string keyname) stringtokeynum = #341, #614
  Empty string or unknown name -> -1.
 */
 static void CSQC_Stringtokeynum(void)
@@ -6817,27 +6817,6 @@ static void CSQC_Setkeybind(void)
 	}
 }
 
-/* #520 keynumtostring_omgwtf / #609 keynumtostring_menu - same as #340 */
-static void CSQC_Keynumtostring_Menu(void)
-{
-	pr1vm_t *vm = CSQCVM_Active();
-	if (!vm) {
-		return;
-	}
-	CSQCVM_SetRetStr(Key_KeynumToString(CSQC_Client_QCToKeynum(Q_ftoi(vm->globals[OFS_PARM0]))));
-}
-
-/* float(string key) stringtokeynum_menu = #614 - same as #341 */
-static void CSQC_Stringtokeynum_Menu(void)
-{
-	pr1vm_t *vm = CSQCVM_Active();
-	char *name = CSQCVM_Str(OFS_PARM0);
-	if (!vm) {
-		return;
-	}
-	vm->globals[OFS_RETURN] = (name && name[0]) ? CSQC_Client_KeynumToQC(Key_StringToKeynum(name)) : -1;
-}
-
 /*
  string(string command, optional float bindmap) findkeysforcommand = #521
  string(string command, optional float bindmap) findkeysforcommand_dp = #610
@@ -7863,14 +7842,14 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
 
 	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum) getkeybind (EXT_CSQC)
-	PR1VM_RegisterBuiltin(vm, 520, (builtin_t)CSQC_Keynumtostring_Menu); // #520 string(float keynum) keynumtostring_omgwtf
+	PR1VM_RegisterBuiltin(vm, 520, (builtin_t)CSQC_Keynumtostring); // #520 string(float keynum) keynumtostring_omgwtf
 	PR1VM_RegisterBuiltin(vm, 521, (builtin_t)CSQC_Findkeysforcommand); // #521 string(string command, optional float bindmap) findkeysforcommand
 	PR1VM_RegisterBuiltin(vm, 603, (builtin_t)CSQC_Setmousetarget); // #603 void(float trg) setmousetarget
 	PR1VM_RegisterBuiltin(vm, 604, (builtin_t)CSQC_Getmousetarget); // #604 float() getmousetarget
 	PR1VM_RegisterBuiltin(vm, 608, (builtin_t)CSQC_Getresolution); // #608 vector(float vidmode, optional float forfullscreen) getresolution
-	PR1VM_RegisterBuiltin(vm, 609, (builtin_t)CSQC_Keynumtostring_Menu); // #609 string(float keynum) keynumtostring_menu
+	PR1VM_RegisterBuiltin(vm, 609, (builtin_t)CSQC_Keynumtostring); // #609 string(float keynum) keynumtostring_menu
 	PR1VM_RegisterBuiltin(vm, 610, (builtin_t)CSQC_Findkeysforcommand); // #610 string(string command, optional float bindmap) findkeysforcommand_dp
-	PR1VM_RegisterBuiltin(vm, 614, (builtin_t)CSQC_Stringtokeynum_Menu); // #614 float(string key) stringtokeynum_menu
+	PR1VM_RegisterBuiltin(vm, 614, (builtin_t)CSQC_Stringtokeynum); // #614 float(string key) stringtokeynum_menu
 	PR1VM_RegisterBuiltin(vm, 630, (builtin_t)CSQC_Setkeybind); // #630 void(float keynum, string binding, optional float bindmap) setkeybind
 	PR1VM_RegisterBuiltin(vm, 631, (builtin_t)CSQC_Getbindmaps); // #631 vector() getbindmaps
 	PR1VM_RegisterBuiltin(vm, 632, (builtin_t)CSQC_Setbindmaps); // #632 float(vector bindmaps) setbindmaps
