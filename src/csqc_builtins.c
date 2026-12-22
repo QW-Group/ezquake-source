@@ -7457,7 +7457,7 @@ static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, const char *s)
 		case ev_string:
 			// An ordinary temp string: the GC keeps it alive while the field (or
 			// any other global/field) references it.
-			PR1VM_ClientSetString(vm, v, (char *)s);
+			PR1VM_ClientSetNonNullString(vm, v, (char *)s);
 			return true;
 		case ev_vector:
 			// Every space ends a component, and one without a number is 0.
