@@ -1680,9 +1680,9 @@ void CSQC_Client_SwapClipArea(csqc_cliparea_t *area)
 void CSQCVM_SetCursor(csqcvm_mouse_t *mouse, const char *image, float hotspot_x, float hotspot_y, float scale)
 {
 	strlcpy(mouse->image, image, sizeof(mouse->image));
-	mouse->hotspot[0] = hotspot_x;
-	mouse->hotspot[1] = hotspot_y;
-	mouse->scale = (scale > 0) ? scale : 1;
+	mouse->hotspot[0] = isfinite(hotspot_x) ? hotspot_x : 0;
+	mouse->hotspot[1] = isfinite(hotspot_y) ? hotspot_y : 0;
+	mouse->scale = scale > 0 && isfinite(scale) ? scale : 1;
 }
 
 void CSQC_Client_AccumMouseDelta(float dx, float dy)
