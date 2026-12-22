@@ -315,6 +315,7 @@ int CSQC_Client_QCToKeynum(int code);
 #define IE_ACCELEROMETER 4
 #define IE_FOCUS		5
 #define IE_JOYAXIS		6
+#define IE_PASTE		8
 #endif
 
 // Runtime gate for the CSQC parsers: only the negotiated FTE_PEXT_CSQC bit is
