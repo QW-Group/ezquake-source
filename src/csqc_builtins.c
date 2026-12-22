@@ -5617,7 +5617,10 @@ static void CSQC_Nextent(void)
 	CSQC_Ret_Entity(vm, CSQCVM_EntNext(vm, CSQC_Ent_Of(vm, OFS_PARM0)));
 }
 
-/* entity(entity start, .string fld, string match) find = #18 (string fields) */
+/*
+ entity(entity start, .string fld, string match) find = #18
+ An empty match finds null and empty strings.
+*/
 static void CSQC_Find(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -5632,9 +5635,13 @@ static void CSQC_Find(void)
 	if (f < 0) {
 		return;
 	}
-	for (e = s ? CSQCVM_EntNext(vm, e) : 0; e; e = CSQCVM_EntNext(vm, e)) {
+	if (!s || !*s) {
+		Con_DPrintf("PF_Find: empty string\n"); // likely a mistake in the module
+		s = "";
+	}
+	for (e = CSQCVM_EntNext(vm, e); e; e = CSQCVM_EntNext(vm, e)) {
 		t = CSQC_Client_GetString(vm, *(int *)&CSQC_Ent_Slot(vm, e)[f]);
-		if (t && !strcmp(t, s)) {
+		if (!strcmp(t ? t : "", s)) {
 			break;
 		}
 	}
