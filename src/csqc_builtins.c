@@ -6970,7 +6970,7 @@ static void CSQC_Deltalisten(void)
 	CSQC_Client_DeltaListen(model, func, Q_ftoi(vm->globals[OFS_PARM2]));
 }
 
-/* #533 getsoundtime (-1) / #534 soundlength (0): no channel timings or sample length */
+/* #533 getsoundtime (-1): no channel timings */
 static void CSQC_Getsoundtime(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -6979,13 +6979,36 @@ static void CSQC_Getsoundtime(void)
 	}
 	vm->globals[OFS_RETURN] = -1;
 }
+
+/* float(string sample) soundlength = #534 - in seconds, 0 for a sound that does not load */
 static void CSQC_Soundlength(void)
 {
+	extern cvar_t s_precache;
 	pr1vm_t *vm = CSQCVM_Active();
+	qbool (*allow)(const char *name);
+	sfxcache_t *sc;
+	sfx_t *sfx;
+	char *name;
 	if (!vm) {
 		return;
 	}
 	vm->globals[OFS_RETURN] = 0;
+	name = CSQCVM_Str(OFS_PARM0);
+	allow = CSQCVM_Rules(vm)->allow_sound;
+	if (!name || !name[0] || (allow && !allow(name))) {
+		return;
+	}
+	sfx = S_PrecacheSound(name);
+	if (!sfx) {
+		return;
+	}
+	sc = (sfxcache_t *)sfx->buf;
+	if (!sc && !s_precache.value) {
+		sc = S_LoadSound(sfx);
+	}
+	if (sc) {
+		vm->globals[OFS_RETURN] = sc->total_length / (float)sc->format.speed;
+	}
 }
 
 /*
@@ -8044,7 +8067,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	// Shared stubs are detected by identity to the four no-op bodies; the
 	// dedicated list covers single-use no-ops with their own wrapper.
 	{
-		static const int dedicated[] = { 6, 35, 40, 49, 67, 92, 110, 319, 329, 531, 533, 534, 603, 631, 632 };
+		static const int dedicated[] = { 6, 35, 40, 49, 67, 92, 110, 319, 329, 531, 533, 603, 631, 632 };
 		int i, j;
 		for (i = 0; i < vm->numbuiltins; i++) {
 			builtin_t fn = vm->builtins[i];
