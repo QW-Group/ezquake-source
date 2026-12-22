@@ -7329,6 +7329,11 @@ static void CSQC_Entityfieldtype(void)
 	vm->globals[OFS_RETURN] = f ? f->type : 0;
 }
 
+static qbool CSQC_Entfield_Is_Zero(int type, const int *v)
+{
+	return !v[0] && (type != ev_vector || (!v[1] && !v[2]));
+}
+
 static qbool CSQC_Is_Integral(float f)
 {
 	return f >= -2147483648.0f && f < 2147483648.0f && f == (float)(int)f;
@@ -7442,7 +7447,10 @@ static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, char *s)
 	}
 }
 
-/* string(float fieldnum, entity ent) getentityfieldstring = #499 */
+/*
+ string(float fieldnum, entity ent) getentityfieldstring = #499
+ Null for a field whose words are all zero.
+*/
 static void CSQC_Getentityfieldstring(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -7454,11 +7462,11 @@ static void CSQC_Getentityfieldstring(void)
 	}
 	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
 	slot = CSQC_Ent_Slot(vm, CSQC_Ent_Of(vm, OFS_PARM1));
-	if (!f || !slot) {
-		CSQCVM_SetRetStr("");
+	*(int *)&vm->globals[OFS_RETURN] = 0;
+	if (!f || !slot || CSQC_Entfield_Is_Zero(f->type, (const int *)&slot[f->ofs])) {
 		return;
 	}
-	CSQCVM_SetRetStr(CSQC_Entfield_String(vm, f->type, (const int *)&slot[f->ofs], buf, sizeof(buf)));
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], CSQC_Entfield_String(vm, f->type, (const int *)&slot[f->ofs], buf, sizeof(buf)));
 }
 
 /* float(float fieldnum, entity ent, string s) putentityfieldstring = #500 */
