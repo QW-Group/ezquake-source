@@ -61,6 +61,7 @@ typedef struct csqcvm_rules_s {
 	// The bind of a key, NULL for none and for one the module may not see.
 	char *(*get_bind)(int key);
 	void (*set_bind)(int key, const char *binding);
+	void (*fatal)(const char *msg); // a bad entity argument; NULL: PR_RunError
 } csqcvm_rules_t;
 
 // After the loader (PR1VM_UnLoad clears the binding); PR1VM_ClientSetString and
@@ -186,6 +187,8 @@ pr1vm_t *CSQCVM_Active(void);
 char *CSQCVM_Str(int ofs);
 void CSQCVM_SetRetStr(char *s);
 char *CSQCVM_VarString(int first); // arguments first.. concatenated (static buffer)
+// The field a .field argument names as a word offset; a bad one is fatal, -1 if that returns.
+int CSQCVM_ArgField(int ofs, const char *func);
 int CSQCVM_ArgInt(int idx);
 char *CSQCVM_ArgStr(int idx);
 

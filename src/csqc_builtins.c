@@ -123,6 +123,27 @@ void CSQCVM_SetRetStr(char *s)
 	}
 }
 
+int CSQCVM_ArgField(int ofs, const char *func)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	int f;
+
+	if (!vm) {
+		return -1;
+	}
+	f = *(int *)&vm->globals[ofs];
+	if (f >= 0 && f < vm->edict_size / (int)sizeof(int)) {
+		return f;
+	}
+	if (CSQCVM_Rules(vm)->fatal) {
+		CSQCVM_Rules(vm)->fatal(va("%s: bad field reference", func));
+	}
+	else {
+		PR_RunError("%s: bad field reference", func);
+	}
+	return -1;
+}
+
 // Concatenates string args from index `first` (PR1 convention: 3 float slots per
 // argument) into a static buffer.
 char *CSQCVM_VarString(int first)
@@ -5591,21 +5612,10 @@ static void CSQC_Setsize(void)
 static void CSQC_Nextent(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int e;
 	if (!vm) {
 		return;
 	}
-	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	if (e < 0) {
-		e = 0;
-	}
-	for (e++; e < vm->num_edicts; e++) {
-		if (CSQC_Client_EntUsed(e)) {
-			CSQC_Ret_Entity(vm, e);
-			return;
-		}
-	}
-	CSQC_Ret_Entity(vm, 0);
+	CSQC_Ret_Entity(vm, CSQCVM_EntNext(vm, CSQC_Ent_Of(vm, OFS_PARM0)));
 }
 
 /* entity(entity start, .string fld, string match) find = #18 (string fields) */
@@ -5614,37 +5624,22 @@ static void CSQC_Find(void)
 	pr1vm_t *vm = CSQCVM_Active();
 	int e, f;
 	char *s, *t;
-	float *slot;
 	if (!vm) {
 		return;
 	}
 	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	f = *(int *)&vm->globals[OFS_PARM0 + 3];
 	s = CSQCVM_Str(OFS_PARM0 + 6);
-	if (f < 0 || f >= vm->progs->entityfields) {
-		CSQC_Client_Abort("PF_Find: bad field reference");
+	f = CSQCVM_ArgField(OFS_PARM0 + 3, "PF_Find");
+	if (f < 0) {
 		return;
 	}
-	if (e < 0) {
-		e = 0;
-	}
-	if (s) {
-		for (e++; e < vm->num_edicts; e++) {
-			if (!CSQC_Client_EntUsed(e)) {
-				continue;
-			}
-			slot = CSQC_Ent_Slot(vm, e);
-			if (!slot) {
-				continue;
-			}
-			t = CSQC_Client_GetString(vm, *(int *)&slot[f]);
-			if (t && !strcmp(t, s)) {
-				CSQC_Ret_Entity(vm, e);
-				return;
-			}
+	for (e = s ? CSQCVM_EntNext(vm, e) : 0; e; e = CSQCVM_EntNext(vm, e)) {
+		t = CSQC_Client_GetString(vm, *(int *)&CSQC_Ent_Slot(vm, e)[f]);
+		if (t && !strcmp(t, s)) {
+			break;
 		}
 	}
-	CSQC_Ret_Entity(vm, 0);
+	CSQC_Ret_Entity(vm, e);
 }
 
 #define CSQC_MOVE_NOMONSTERS	1
@@ -5819,35 +5814,20 @@ static void CSQC_Findchainfloat(void)
 static void CSQC_Findflags(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int e, f;
-	float match, *slot;
+	int e, f, match;
 	if (!vm) {
 		return;
 	}
 	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	f = *(int *)&vm->globals[OFS_PARM0 + 3];
-	match = vm->globals[OFS_PARM0 + 6];
-	if (f < 0 || f >= vm->progs->entityfields) {
-		CSQC_Client_Abort("PF_FindFlags: bad field reference");
+	match = Q_ftoi(vm->globals[OFS_PARM0 + 6]);
+	f = CSQCVM_ArgField(OFS_PARM0 + 3, "PF_FindFlags");
+	if (f < 0) {
 		return;
 	}
-	if (e < 0) {
-		e = 0;
-	}
-	for (e++; e < vm->num_edicts; e++) {
-		if (!CSQC_Client_EntUsed(e)) {
-			continue;
-		}
-		slot = CSQC_Ent_Slot(vm, e);
-		if (!slot) {
-			continue;
-		}
-		if (Q_ftoi(slot[f]) & Q_ftoi(match)) {
-			CSQC_Ret_Entity(vm, e);
-			return;
-		}
-	}
-	CSQC_Ret_Entity(vm, 0);
+	do {
+		e = CSQCVM_EntNext(vm, e);
+	} while (e && !(Q_ftoi(CSQC_Ent_Slot(vm, e)[f]) & match));
+	CSQC_Ret_Entity(vm, e);
 }
 
 /* entity(.float fld, float match, .entity chainfield) findchainflags = #450 */
@@ -7595,35 +7575,20 @@ static void CSQC_Light_Nop_Ret0(void)
 static void CSQC_Findfloat(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int e, f;
-	float match, *slot;
+	int e, f, match;
 	if (!vm) {
 		return;
 	}
 	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	f = *(int *)&vm->globals[OFS_PARM0 + 3];
-	match = vm->globals[OFS_PARM0 + 6];
-	if (f < 0 || f >= vm->progs->entityfields) {
-		CSQC_Client_Abort("PF_FindFloat: bad field reference");
+	match = *(int *)&vm->globals[OFS_PARM0 + 6];
+	f = CSQCVM_ArgField(OFS_PARM0 + 3, "PF_FindFloat");
+	if (f < 0) {
 		return;
 	}
-	if (e < 0) {
-		e = 0;
-	}
-	for (e++; e < vm->num_edicts; e++) {
-		if (!CSQC_Client_EntUsed(e)) {
-			continue;
-		}
-		slot = CSQC_Ent_Slot(vm, e);
-		if (!slot) {
-			continue;
-		}
-		if (*(int *)&slot[f] == *(int *)&match) {
-			CSQC_Ret_Entity(vm, e);
-			return;
-		}
-	}
-	CSQC_Ret_Entity(vm, 0);
+	do {
+		e = CSQCVM_EntNext(vm, e);
+	} while (e && *(int *)&CSQC_Ent_Slot(vm, e)[f] != match);
+	CSQC_Ret_Entity(vm, e);
 }
 
 /* vector(vector org) getlight = #92 - approximation: no static light sample -> 0 */
@@ -7724,12 +7689,10 @@ static void CSQC_Isserver(void)
 static void CSQC_Wasfreed(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int slot;
 	if (!vm) {
 		return;
 	}
-	slot = CSQC_Ent_Of(vm, OFS_PARM0);
-	vm->globals[OFS_RETURN] = slot > 0 && !CSQC_Client_EntUsed(slot);
+	vm->globals[OFS_RETURN] = !CSQCVM_EntUsed(vm, CSQC_Ent_Of(vm, OFS_PARM0));
 }
 
 /* float(entity ent) num_for_edict = #512 - arena slot index (inverse of #459) */
