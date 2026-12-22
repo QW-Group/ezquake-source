@@ -7280,157 +7280,137 @@ static void CSQC_Soundlength(void)
 }
 
 /*
- Entity reflection (#496-500) over vm->fielddefs[] (ofs in float words).
+ Entity reflection (#496-500) over the field table of the VM.
 */
-static ddef_t *CSQC_Fielddef(pr1vm_t *vm, unsigned int fidx)
+
+// The field a field number argument names, NULL for none.
+static const csqcvm_entfield_t *CSQC_Entfield_Arg(pr1vm_t *vm, int ofs)
 {
-	if (!vm || !vm->fielddefs || !vm->progs) {
-		return NULL;
-	}
-	if (fidx >= (unsigned int)vm->progs->numfielddefs) {
-		return NULL;
-	}
-	return &vm->fielddefs[fidx];
+	int count;
+	const csqcvm_entfield_t *fields = CSQCVM_EntFields(vm, &count);
+	unsigned int i = (unsigned int)Q_ftoi(vm->globals[ofs]);
+
+	return i < (unsigned int)count ? &fields[i] : NULL;
 }
 
 /* float() numentityfields = #496 */
 static void CSQC_Numentityfields(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	if (!vm || !vm->progs) {
+	int count;
+	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = vm->progs->numfielddefs;
+	CSQCVM_EntFields(vm, &count);
+	vm->globals[OFS_RETURN] = count;
 }
 
 /* string(float fieldnum) entityfieldname = #497 */
 static void CSQC_Entityfieldname(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	ddef_t *f;
-	char *s;
+	const csqcvm_entfield_t *f;
 	if (!vm) {
 		return;
 	}
-	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	if (!f) {
-		CSQCVM_SetRetStr("");
-		return;
-	}
-	s = CSQC_Client_GetString(vm, f->s_name);
-	CSQCVM_SetRetStr(s ? s : "");
+	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
+	CSQCVM_SetRetStr(f ? (char *)f->name : "");
 }
 
 /* float(float fieldnum) entityfieldtype = #498 */
 static void CSQC_Entityfieldtype(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	ddef_t *f;
+	const csqcvm_entfield_t *f;
 	if (!vm) {
 		return;
 	}
-	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	vm->globals[OFS_RETURN] = f ? (float)(f->type & ~DEF_SAVEGLOBAL) : 0;
+	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
+	vm->globals[OFS_RETURN] = f ? f->type : 0;
+}
+
+// A field value as entity text holds it. buf is for the types that have no text of
+// their own.
+static const char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, char *buf, size_t size)
+{
+	const float *f = (const float *)v;
+	const char *s;
+
+	switch (type) {
+		case ev_string:
+			s = CSQC_Client_GetString(vm, v[0]);
+			return s ? s : "";
+		case ev_vector:
+			snprintf(buf, size, "%g %g %g", f[0], f[1], f[2]);
+			break;
+		case ev_entity:
+			snprintf(buf, size, "entity %d", v[0] / vm->edict_size);
+			break;
+		case ev_float:
+		default:
+			CSQC_Q_Ftoa(buf, size, f[0]);
+			break;
+	}
+	return buf;
+}
+
+// The reverse; false when s is no value of the type.
+static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, char *s)
+{
+	float *f = (float *)v;
+	float vec[3] = { 0, 0, 0 };
+
+	switch (type) {
+		case ev_string:
+			// An ordinary temp string: the GC keeps it alive while the field (or
+			// any other global/field) references it.
+			PR1VM_ClientSetString(vm, v, s);
+			return true;
+		case ev_vector:
+			if (!s || sscanf(s, "%f %f %f", &vec[0], &vec[1], &vec[2]) <= 0) {
+				return false;
+			}
+			VectorCopy(vec, f);
+			return true;
+		case ev_float:
+		default:
+			f[0] = (s && s[0]) ? (float)atof(s) : 0;
+			return true;
+	}
 }
 
 /* string(float fieldnum, entity ent) getentityfieldstring = #499 */
 static void CSQC_Getentityfieldstring(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	ddef_t *f;
-	float *slot;
-	int slotidx, type, ofs;
+	const csqcvm_entfield_t *f;
 	char buf[512];
+	float *slot;
 	if (!vm) {
 		return;
 	}
-	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	slotidx = CSQC_Ent_Of(vm, OFS_PARM1);
-	if (!f || slotidx < 0) {
+	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
+	slot = CSQC_Ent_Slot(vm, CSQC_Ent_Of(vm, OFS_PARM1));
+	if (!f || !slot) {
 		CSQCVM_SetRetStr("");
 		return;
 	}
-	slot = CSQC_Ent_Slot(vm, slotidx);
-	if (!slot) {
-		CSQCVM_SetRetStr("");
-		return;
-	}
-	type = f->type & ~DEF_SAVEGLOBAL;
-	ofs = f->ofs;
-	switch (type) {
-		case ev_string:
-		{
-			char *s = CSQC_Client_GetString(vm, *(int *)&slot[ofs]);
-			CSQCVM_SetRetStr(s ? s : "");
-			return;
-		}
-		case ev_vector:
-			snprintf(buf, sizeof(buf), "%g %g %g", slot[ofs], slot[ofs + 1], slot[ofs + 2]);
-			break;
-		case ev_entity:
-		{
-			int v = *(int *)&slot[ofs];
-			snprintf(buf, sizeof(buf), "entity %d", (vm->edict_size > 0) ? v / vm->edict_size : v);
-			break;
-		}
-		case ev_float:
-		default:
-			CSQC_Q_Ftoa(buf, sizeof(buf), slot[ofs]);
-			break;
-	}
-	CSQCVM_SetRetStr(buf);
+	CSQCVM_SetRetStr((char *)CSQC_Entfield_String(vm, f->type, (const int *)&slot[f->ofs], buf, sizeof(buf)));
 }
 
 /* float(float fieldnum, entity ent, string s) putentityfieldstring = #500 */
 static void CSQC_Putentityfieldstring(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	ddef_t *f;
+	const csqcvm_entfield_t *f;
 	float *slot;
-	int slotidx, type, ofs;
 	char *s = CSQCVM_Str(OFS_PARM2);
 	if (!vm) {
 		return;
 	}
-	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	slotidx = CSQC_Ent_Of(vm, OFS_PARM1);
-	vm->globals[OFS_RETURN] = 0;
-	if (!f || slotidx < 0) {
-		return;
-	}
-	slot = CSQC_Ent_Slot(vm, slotidx);
-	if (!slot) {
-		return;
-	}
-	type = f->type & ~DEF_SAVEGLOBAL;
-	ofs = f->ofs;
-	switch (type) {
-		case ev_string:
-			// An ordinary temp string: the GC keeps it alive while the field (or
-			// any other global/field) references it.
-			PR1VM_ClientSetString(vm, (string_t *)&slot[ofs], s);
-			break;
-		case ev_vector:
-		{
-			float v[3] = { 0, 0, 0 };
-			int n = 0;
-			if (s) {
-				n = sscanf(s, "%f %f %f", &v[0], &v[1], &v[2]);
-			}
-			if (n > 0) {
-				VectorCopy(v, &slot[ofs]);
-			}
-			else {
-				return;
-			}
-			break;
-		}
-		case ev_float:
-		default:
-			slot[ofs] = (s && s[0]) ? (float)atof(s) : 0;
-			break;
-	}
-	vm->globals[OFS_RETURN] = 1;
+	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
+	slot = CSQC_Ent_Slot(vm, CSQC_Ent_Of(vm, OFS_PARM1));
+	vm->globals[OFS_RETURN] = f && slot && CSQC_Entfield_Parse(vm, f->type, (int *)&slot[f->ofs], s);
 }
 
 /*

@@ -3054,6 +3054,21 @@ static csqcvm_ents_t *CSQCVM_Ents(const pr1vm_t *vm)
 	return pool ? pool->ents : NULL;
 }
 
+void CSQCVM_InitEntFields(pr1vm_t *vm, csqcvm_ents_t *ents)
+{
+	int i;
+
+	ents->numfields = vm->progs->numfielddefs;
+	ents->fields = (csqcvm_entfield_t *)Q_malloc((size_t)max(ents->numfields, 1) * sizeof(csqcvm_entfield_t));
+	for (i = 0; i < ents->numfields; i++) {
+		const char *name = CSQC_Client_GetString(vm, vm->fielddefs[i].s_name);
+
+		ents->fields[i].name = name ? name : "";
+		ents->fields[i].type = vm->fielddefs[i].type & ~DEF_SAVEGLOBAL;
+		ents->fields[i].ofs = vm->fielddefs[i].ofs;
+	}
+}
+
 void CSQCVM_InitEnts(pr1vm_t *vm, csqcvm_ents_t *ents, int limit, double (*clock)(void))
 {
 	int i;
@@ -3079,6 +3094,7 @@ void CSQCVM_FreeEnts(csqcvm_ents_t *ents)
 	Q_free(ents->data);
 	Q_free(ents->edicts);
 	Q_free(ents->state);
+	Q_free(ents->fields);
 	memset(ents, 0, sizeof(*ents));
 }
 
@@ -3135,6 +3151,14 @@ qbool CSQCVM_EntUsed(pr1vm_t *vm, int e)
 	const csqcvm_ents_t *ents = CSQCVM_Ents(vm);
 
 	return ents && e >= 0 && e < ents->count && ents->state[e].used;
+}
+
+const csqcvm_entfield_t *CSQCVM_EntFields(pr1vm_t *vm, int *count)
+{
+	const csqcvm_ents_t *ents = CSQCVM_Ents(vm);
+
+	*count = ents ? ents->numfields : 0;
+	return ents ? ents->fields : NULL;
 }
 
 int CSQCVM_EntNext(pr1vm_t *vm, int e)
@@ -3196,6 +3220,7 @@ static void CSQC_Client_AllocArena(pr1vm_t *vm)
 	memset(s_slotnum, 0, sizeof(s_slotnum));
 	memset(s_allocseq, 0, sizeof(s_allocseq));
 
+	CSQCVM_InitEntFields(vm, &s_csqc.ents);
 	CSQCVM_InitEnts(vm, &s_csqc.ents, CSQC_MAX_EDICTS, CSQC_Client_TimeNow);
 	vm->state = 0; // client instance; world writes are gated by world_writable
 	vm->fieldofs_patch = NULL; // csprogs uses raw field offsets.
