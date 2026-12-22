@@ -4465,6 +4465,7 @@ static const csqcvm_builtinname_t csqc_named_builtins[] = {
 	{ "argc", CSQC_BUILTIN_ARGC },
 	{ "getplayerkeyfloat", CSQC_BUILTIN_GETPLAYERKEYFLOAT },
 	{ "serverkeyfloat", CSQC_BUILTIN_SERVERKEYFLOAT },
+	{ "findkeysforcommandex", CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX },
 	{ NULL, 0 }
 };
 
@@ -6901,6 +6902,34 @@ static void CSQC_Findkeysforcommand(void)
 	CSQCVM_SetRetStr(buf);
 }
 
+/* string(string command, optional float bindmap) findkeysforcommandex = #0 - names of all the keys, space separated */
+static void CSQC_Findkeysforcommandex(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	char *command, *buf;
+	int keys[CSQCVM_NUMKEYS], count, i;
+	size_t size = 1;
+
+	if (!vm) {
+		return;
+	}
+	command = CSQCVM_Str(OFS_PARM0);
+	count = CSQCVM_FindKeys(vm, command ? command : "", CSQCVM_OptionalInt(vm, 1, 0), keys, CSQCVM_NUMKEYS);
+	for (i = 0; i < count; i++) {
+		size += strlen(Key_KeynumToString(keys[i])) + 1;
+	}
+	buf = (char *)Q_malloc(size);
+	buf[0] = 0;
+	for (i = 0; i < count; i++) {
+		if (i) {
+			strlcat(buf, " ", size);
+		}
+		strlcat(buf, Key_KeynumToString(keys[i]), size);
+	}
+	CSQCVM_SetRetStr(buf);
+	Q_free(buf);
+}
+
 /* void(float trg) setmousetarget = #603 - no-op (cursor via #343) */
 static void CSQC_Setmousetarget(void)
 {
@@ -8142,6 +8171,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_ARGC, (builtin_t)CSQC_Argc); // #0 float() argc
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_GETPLAYERKEYFLOAT, (builtin_t)CSQC_Getplayerkeyfloat); // #0 getplayerkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 serverkeyfloat
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
 	PR1VM_MarkBuiltinStub(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
 
 	// Mark no-op stubs so checkbuiltin/checkextension do not advertise them.

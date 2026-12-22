@@ -78,7 +78,8 @@ enum {
 	CSQCVM_BUILTIN_STOI,
 	CSQCVM_BUILTIN_ITOS,
 	CSQCVM_BUILTIN_STOH,
-	CSQCVM_BUILTIN_HTOS
+	CSQCVM_BUILTIN_HTOS,
+	CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX
 };
 
 extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names
