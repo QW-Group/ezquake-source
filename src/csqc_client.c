@@ -1700,6 +1700,11 @@ qbool CSQC_Client_CSQCCursor(void)
 	return s_csqc.strpool.mouse.absolute && s_csqc.loaded && !s_csqc.errored && key_dest == key_game;
 }
 
+qbool CSQC_Client_MouseFree(void)
+{
+	return IN_MouseTrackingRequired();
+}
+
 // The mouse position and IE_MOUSEDELTA are in vid.conwidth units (as Draw_* and
 // IE_MOUSEABS), while cursor_x/y and mx/my are in render-2D (VID_RenderWidth2D).
 // Same conversion as SCR_UpdateCursor.

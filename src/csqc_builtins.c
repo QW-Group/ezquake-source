@@ -3289,6 +3289,16 @@ static void CSQC_Setcursormode(void)
 	}
 }
 
+/* float(float effective) getcursormode = #0 - the module's mode, or with effective whether the pointer moves freely now */
+static void CSQC_Getcursormode(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	if (!vm) {
+		return;
+	}
+	vm->globals[OFS_RETURN] = (vm->globals[OFS_PARM0] != 0 ? CSQC_Client_MouseFree() : CSQCVM_Mouse(vm)->absolute) ? 1 : 0;
+}
+
 /*
  vector() getmousepos = #344
  Cursor position while the module has setcursormode(1), otherwise the mouse motion
@@ -4479,6 +4489,7 @@ static const csqcvm_builtinname_t csqc_named_builtins[] = {
 	{ "getplayerkeyfloat", CSQC_BUILTIN_GETPLAYERKEYFLOAT },
 	{ "serverkeyfloat", CSQC_BUILTIN_SERVERKEYFLOAT },
 	{ "findkeysforcommandex", CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX },
+	{ "getcursormode", CSQCVM_BUILTIN_GETCURSORMODE },
 	{ NULL, 0 }
 };
 
@@ -8197,6 +8208,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_GETPLAYERKEYFLOAT, (builtin_t)CSQC_Getplayerkeyfloat); // #0 getplayerkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 serverkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
 	PR1VM_MarkBuiltinStub(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
 
 	// Mark no-op stubs so checkbuiltin/checkextension do not advertise them.

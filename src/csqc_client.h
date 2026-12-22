@@ -288,6 +288,7 @@ qbool CSQC_Client_PicSafe(const char *name); // .lmp header/size pre-check
 // CSQC_Client_CSQCCursor() and SCR_DrawCursor draws the module's cursor. #344 reads
 // the pointer position. The state is the csqcvm_mouse_t of the module.
 qbool CSQC_Client_CSQCCursor(void);  // usecursor=1 && module loaded && in game
+qbool CSQC_Client_MouseFree(void);   // the pointer moves freely now, for whoever has the keys
 void CSQC_Client_DrawCursor(void);   // draw the module cursor (SCR_DrawCursor)
 void CSQC_Client_GetCursorPos(float *x, float *y); // pointer position (#344)
 void CSQC_Client_AccumMouseDelta(float dx, float dy); // motion for getmousepos, unscaled (in_sdl2.c)
