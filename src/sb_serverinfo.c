@@ -62,7 +62,7 @@ char *SB_ServerInfoCopy(const char *info)
 	return copy;
 }
 
-static const char *SB_ServerInfoValue(const char *info, const char *key, size_t *length)
+const char *SB_ServerInfoValue(const char *info, const char *key, size_t *length)
 {
 	const char *next, *value;
 	size_t key_length = strlen(key);
