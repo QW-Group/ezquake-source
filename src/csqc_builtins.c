@@ -1047,7 +1047,8 @@ static void CSQC_Addentities(void)
  applied to r_refdef after V_CalcRefdef when CSQC is active (1-frame lag:
  CSQC_UpdateView runs in the HUD phase). VF_CL_VIEWANGLES (and _X/_Y/_Z) sets
  cl.viewangles. Other properties are no-ops.
- Returns 1 for a recognized VF_*, 0 otherwise.
+ Returns 1 for a recognized VF_*, 0 otherwise; without a value it sets nothing
+ and returns what getproperty does.
  */
 static void CSQC_Setproperty(void)
 {
@@ -1057,13 +1058,14 @@ static void CSQC_Setproperty(void)
 	if (!vm) {
 		return;
 	}
+	if (vm->argc < 2) {
+		CSQC_Getproperty();
+		return;
+	}
 	prop = Q_ftoi(vm->globals[OFS_PARM0]);
 	// after property: (argc-1) QC args, 3 words each; VF_VIEWPORT = vector+vector
 	// (position+size) = 6 words.
 	words = (vm->argc - 1) * 3;
-	if (words < 0) {
-		words = 0;
-	}
 	if (words > 6) {
 		words = 6;
 	}
