@@ -212,6 +212,11 @@ void Mod_ReloadModels(qbool vid_restart)
 	for (i = 1; i < MAX_MODELS; ++i) {
 		model_t* mod = cl.model_precache[i];
 
+		// a placeholder for a file the client lacks, which its download loads
+		if (mod && mod->type == mod_unknown) {
+			continue;
+		}
+
 		if (mod && (mod == cl.worldmodel || !mod->isworldmodel)) {
 			if (mod->type == mod_alias || mod->type == mod_alias3) {
 				if (mod->vertsInVBO && !mod->temp_vbo_buffer) {
