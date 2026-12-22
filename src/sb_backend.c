@@ -3060,21 +3060,32 @@ qbool SB_BackendRoute(const netadr_t *address, char *path, size_t capacity)
 	return SB_BackendPublishedRoute(address, path, capacity, NULL);
 }
 
+static const sb_browser_view_t *SB_CurrentView(void)
+{
+	return sb_view.id || sb_view.source_revision || sb_view.status == SB_SOURCE_ERROR || sb_view.catalog_error ||
+	       sb_unbound.numeric.count || sb_view.add_status != SB_ADD_IDLE ? &sb_view : NULL;
+}
+
 const sb_browser_view_t *SB_BackendUpdateView(void)
 {
-	if (SB_SourceConfigPending())
-		SB_BackendOpen();
 	if (sb_view.source_pending || sb_add_revision)
 		SB_ApplyLoads();
 	SB_TakePoll();
 	SB_TakeRowStatus();
 	SB_TakeRoutes();
 	SB_TakeStartupRoutes();
+	return SB_CurrentView();
+}
+
+const sb_browser_view_t *SB_BackendUpdateMenu(void)
+{
+	if (SB_SourceConfigPending())
+		SB_BackendOpen();
+	SB_BackendUpdateView();
 	if (sb_retry_activation && !SB_ActivationBlocked()) {
 		sb_retry_activation = false;
 		if (SB_HasPendingActivation())
 			SB_ActivateRemainingSources();
 	}
-	return sb_view.id || sb_view.source_revision || sb_view.status == SB_SOURCE_ERROR || sb_view.catalog_error ||
-	       sb_unbound.numeric.count || sb_view.add_status != SB_ADD_IDLE ? &sb_view : NULL;
+	return SB_CurrentView();
 }

@@ -34,7 +34,7 @@ static enum { SB_MOUSE_IDLE, SB_MOUSE_PAGE, SB_MOUSE_SUPPRESSED } left_gesture;
 
 static const sb_browser_view_t *Browser_UpdateView(void)
 {
-	return SB_BackendUpdateView();
+	return SB_BackendUpdateMenu();
 }
 
 void Menu_MultiPlayer_CloseCard(void)

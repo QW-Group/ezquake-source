@@ -146,6 +146,8 @@ qbool SB_BackendCancelPending(void);
 // Apply pending results on the main thread and borrow the current view.
 // Later updates and backend commands can change metadata or replace the arrays.
 const sb_browser_view_t *SB_BackendUpdateView(void);
+// For the open menu: also applies pending source marks, which may start loads and polls.
+const sb_browser_view_t *SB_BackendUpdateMenu(void);
 qbool SB_BackendRoutesEnabled(void);
 qbool SB_BackendRoutePending(void);
 uint32_t SB_BackendRoutePing(size_t row);
