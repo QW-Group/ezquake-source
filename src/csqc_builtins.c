@@ -5316,13 +5316,13 @@ static qbool CSQC_Edict_To_Entity(pr1vm_t *vm, int e, entity_t *ent)
 	// equivalent and are ignored.
 	if ((f = CSQC_Ent_Ofs(vm, e, CSQC_Client_FieldOfs(vm, CSQC_FLD_RENDERFLAGS)))) {
 		int rflags = Q_ftoi(f[0]);
-		if (rflags & 1) {  // CSQCRF_VIEWMODEL
+		if (rflags & CSQCRF_VIEWMODEL) {
 			ent->renderfx |= RF_WEAPONMODEL | RF_NOSHADOW;
 		}
-		if (rflags & 32) { // CSQCRF_NOSHADOW
+		if (rflags & CSQCRF_NOSHADOW) {
 			ent->renderfx |= RF_NOSHADOW;
 		}
-		if (rflags & 8) {  // CSQCRF_ADDITIVE
+		if (rflags & CSQCRF_ADDITIVE) {
 			ent->renderfx |= RF_ADDITIVEBLEND;
 		}
 	}

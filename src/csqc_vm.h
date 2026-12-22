@@ -251,4 +251,12 @@ enum {
 	VF_SCREENPSIZE = 205
 };
 
+// Bits of an entity's .renderflags. QuakeC calls them RF_*, which here names the
+// renderer's own flags.
+enum {
+	CSQCRF_VIEWMODEL = 1,
+	CSQCRF_ADDITIVE = 8,
+	CSQCRF_NOSHADOW = 32
+};
+
 #endif /* CSQC_VM_H */
