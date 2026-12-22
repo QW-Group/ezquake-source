@@ -75,6 +75,12 @@ static inline void Browser_TableHeader(int x, int y, int width)
 	UI_DrawColoredAlphaBox(x, y, width, 8, RGBA_TO_COLOR(10, 10, 10, 200));
 }
 
+// A drawn row's distance from the first one. The menu height limits the rows on a page.
+static inline int Browser_RowOffset(size_t row)
+{
+	return (int)min(row, SB_MENU_HEIGHT / 8) * 8;
+}
+
 static inline void Browser_TableRow(int x, int y, int width, size_t index, qbool selected, int arrow_column)
 {
 	if (selected) {

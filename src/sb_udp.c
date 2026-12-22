@@ -360,7 +360,7 @@ static sb_card_rules_t *SB_ParseCardRules(const char *info)
 		*end = 0;
 	}
 	if (rules->count > 1)
-		qsort(rules->keys, rules->count, sizeof(*rules->keys), SB_CompareCardRules);
+		qsort((void *)rules->keys, rules->count, sizeof(*rules->keys), SB_CompareCardRules);
 	return rules;
 }
 
