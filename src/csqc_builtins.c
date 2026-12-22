@@ -2077,13 +2077,31 @@ static void CSQC_Isdemo(void)
 
 /*
  string(string key) serverkey = #354
- Synthetic keys ip/maxplayers/protocol/dlstate, otherwise serverinfo. protocol is a
- fixed "QuakeWorld[ demo]" string and dlstate is only the download percent.
+ Synthetic keys ip/servername/constate/pausestate/maxplayers/protocol/dlstate, otherwise
+ serverinfo. protocol is a fixed "QuakeWorld[ demo]" string and dlstate is only the
+ download percent.
 */
 static const char *CSQC_Serverkey_Value(const char *key, char *buf, size_t bufsize)
 {
 	if (!strcmp(key, "ip")) {
 		return cls.demoplayback ? cls.demoname : NET_AdrToString(cls.netchan.remote_address);
+	}
+	if (!strcmp(key, "servername")) {
+		return cls.servername;
+	}
+	if (!strcmp(key, "constate")) {
+		if (cls.state == ca_active) {
+			return "active";
+		}
+#ifndef CLIENTONLY
+		if (sv.state != ss_dead) {
+			return "connecting";
+		}
+#endif
+		return cls.state == ca_disconnected ? "disconnected" : "connecting";
+	}
+	if (!strcmp(key, "pausestate")) {
+		return cl.paused ? "1" : "0";
 	}
 	if (!strcmp(key, "maxplayers")) {
 		snprintf(buf, bufsize, "%d", cl.sv_maxclients);
