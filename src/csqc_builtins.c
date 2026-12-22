@@ -286,6 +286,14 @@ static qbool CSQC_BindSensitive(const char *s)
 	return false;
 }
 
+// Users commonly keep rcon passwords in binds; the whole string is withheld.
+char *CSQC_GetBind(int key)
+{
+	char *b = keybindings[key];
+
+	return CSQC_BindSensitive(b) ? NULL : b;
+}
+
 /*
  float(string varname) cvar = #45
  0 for unknown or read-guarded cvars.
@@ -6796,18 +6804,11 @@ static void CSQC_Getkeybind(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	int keynum;
-	char *b;
 	if (!vm) {
 		return;
 	}
 	keynum = CSQCVM_KeyArg(vm, OFS_PARM0);
-	b = keynum >= 0 ? keybindings[keynum] : NULL;
-	// Users commonly keep rcon passwords in binds; never hand such a bind to the
-	// untrusted module. The whole string is redacted.
-	if (b && CSQC_BindSensitive(b)) {
-		b = NULL;
-	}
-	CSQCVM_SetRetStr(b ? b : "");
+	CSQCVM_SetRetStr(keynum >= 0 ? CSQCVM_Rules(vm)->get_bind(keynum) : NULL);
 }
 
 /* void(float keynum, string binding, optional float bindmap) setkeybind = #630 */
@@ -6823,8 +6824,7 @@ static void CSQC_Setkeybind(void)
 	keynum = CSQCVM_KeyArg(vm, OFS_PARM0);
 	binding = CSQCVM_Str(OFS_PARM1);
 	if (keynum >= 0) {
-		// module binds are flagged so they are not saved.
-		Key_SetBindingModule(keynum, binding ? binding : "");
+		CSQCVM_Rules(vm)->set_bind(keynum, binding ? binding : "");
 	}
 }
 
@@ -6838,7 +6838,7 @@ static void CSQC_Findkeysforcommand(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	char *cmd = CSQCVM_Str(OFS_PARM0);
-	char buf[512];
+	char buf[512], *b;
 	int i, n = 0, o = 0;
 	if (!vm) {
 		return;
@@ -6846,7 +6846,8 @@ static void CSQC_Findkeysforcommand(void)
 	buf[0] = 0;
 	if (cmd && cmd[0]) {
 		for (i = 0; i < CSQCVM_NUMKEYS && n < 16; i++) {
-			if (keybindings[i] && !strcmp(keybindings[i], cmd)) {
+			b = CSQCVM_Rules(vm)->get_bind(i);
+			if (b && !strcmp(b, cmd)) {
 				o += snprintf(buf + o, sizeof(buf) - o, " '%d'", CSQC_Client_KeynumToQC(i));
 				n++;
 			}

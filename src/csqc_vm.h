@@ -37,6 +37,9 @@ typedef struct csqcvm_rules_s {
 	// A cvar made for the module, NULL when refused; only for a name not in use.
 	struct cvar_s *(*create_cvar)(const char *name, const char *value);
 	qbool (*allow_sound)(const char *name); // NULL: every sound
+	// The bind of a key, NULL for none and for one the module may not see.
+	char *(*get_bind)(int key);
+	void (*set_bind)(int key, const char *binding);
 } csqcvm_rules_t;
 
 // After the loader (PR1VM_UnLoad clears the binding); PR1VM_ClientSetString and

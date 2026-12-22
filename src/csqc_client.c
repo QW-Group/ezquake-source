@@ -771,8 +771,11 @@ qbool CSQC_Client_AllowModuleSound(const char *name)
 	return true;
 }
 
-// The module comes from the server: its cvars and sounds are counted.
-static const csqcvm_rules_t s_csqc_rules = { "CSQC", CSQC_Client_CreateModuleCvar, CSQC_Client_AllowModuleSound };
+// The module comes from the server: its cvars and sounds are counted, binds that hold a
+// secret are hidden and the binds it sets are not saved.
+static const csqcvm_rules_t s_csqc_rules = {
+	"CSQC", CSQC_Client_CreateModuleCvar, CSQC_Client_AllowModuleSound, CSQC_GetBind, Key_SetBindingModule
+};
 
 // Extended CSQC stats 32..255 (clientstat/pointerstat from mvdsv). Standard 0..31
 // live in cl.stats[] (client struct); extended ones are stored here (see

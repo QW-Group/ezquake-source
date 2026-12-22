@@ -45,6 +45,7 @@ void CSQC_Client_ClearModuleCvars(void);
 void CSQC_Client_SetCvar(cvar_t *var, char *value); // #72 write; an engine cvar gets the user's value back on unload
 const char *CSQC_Client_CvarSaveValue(cvar_t *var); // value config files save: the user's, not the module's
 qbool CSQC_CvarReadDenied(const char *name); // cvar hidden from the module (cvar builtins, autocvars)
+char *CSQC_GetBind(int key); // the bind in effect, NULL for one that may hold a secret
 void CSQC_Client_CvarChanged(cvar_t *var); // mirror a changed cvar into the module's autocvar globals
 void CSQC_Client_GetScreenSize(int *w, int *h); // vid.width/height (VF_SCREENVSIZE)
 void CSQC_Client_DrawText(float x, float y, const char *text, int r, int g, int b, float alpha, float scale);
