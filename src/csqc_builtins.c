@@ -5152,8 +5152,7 @@ static void CSQC_Setpause(void)
 }
 
 /*
- Basic entities on the arena. PR1 entity value = entnum*edict_size (int bits). Field
- types (eprint): code 1 = ev_string, 2 = ev_float, 3 = ev_vector, 4 = ev_entity.
+ Basic entities on the arena. PR1 entity value = entnum*edict_size (int bits).
 */
 
 static int CSQC_Ent_Of(pr1vm_t *vm, int parmofs)
@@ -5983,49 +5982,6 @@ static void CSQC_Checkbottom(void)
 		return;
 	}
 	vm->globals[OFS_RETURN] = 0;
-}
-
-/* void(entity e) eprint = #31 - print the entity's fields to the console */
-static void CSQC_Eprint(void)
-{
-	pr1vm_t *vm = CSQCVM_Active();
-	int e, i, ofs;
-	float *slot;
-	if (!vm) {
-		return;
-	}
-	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	slot = CSQC_Ent_Slot(vm, e);
-	if (!slot) {
-		Con_Printf("eprint: bad entity %d\n", e);
-		return;
-	}
-	Con_Printf("eprint entity %d\n", e);
-	for (i = 0; i < vm->progs->numfielddefs; i++) {
-		char *fn = CSQC_Client_GetString(vm, vm->fielddefs[i].s_name);
-		ofs = vm->fielddefs[i].ofs;
-		if (!fn) {
-			continue;
-		}
-		switch (vm->fielddefs[i].type) {
-			case 1: /* ev_string */
-				Con_Printf("  .%s = \"%s\"\n", fn,
-					CSQC_Client_GetString(vm, *(int *)&slot[ofs]) ? CSQC_Client_GetString(vm, *(int *)&slot[ofs]) : "");
-				break;
-			case 2: /* ev_float */
-				Con_Printf("  .%s = %g\n", fn, slot[ofs]);
-				break;
-			case 3: /* ev_vector */
-				Con_Printf("  .%s = '%g %g %g'\n", fn, slot[ofs], slot[ofs + 1], slot[ofs + 2]);
-				break;
-			case 4: /* ev_entity */
-			{
-				// raw int bits (slot*edict_size), not a float
-				int v = *(int *)&slot[ofs];
-				Con_Printf("  .%s = ent %d\n", fn, (vm->edict_size > 0) ? v / vm->edict_size : v);
-			} break;
-		}
-	}
 }
 
 /* void() coredump = #28 - module header + arena usage */
@@ -7530,6 +7486,37 @@ static void CSQC_Getentityfieldstring(void)
 		return;
 	}
 	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], CSQC_Entfield_String(vm, f->type, (const int *)&slot[f->ofs], buf, sizeof(buf)));
+}
+
+/* void(entity e) eprint = #31 - every field with a value, vector components only as their vector */
+static void CSQC_Eprint(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	const csqcvm_entfield_t *fields;
+	char buf[CSQC_ENTFIELD_TEXT];
+	const int *slot;
+	int e, i, count;
+	size_t len;
+	if (!vm) {
+		return;
+	}
+	e = CSQC_Ent_Of(vm, OFS_PARM0);
+	slot = (const int *)CSQC_Ent_Slot(vm, e);
+	if (!slot) {
+		return;
+	}
+	fields = CSQCVM_EntFields(vm, &count);
+	Con_Printf("Entity %i:\n{\n", e);
+	for (i = 0; i < count; i++) {
+		len = strlen(fields[i].name);
+		if (!len || (len > 2 && fields[i].name[len - 2] == '_' && strchr("xyz", fields[i].name[len - 1]))) {
+			continue;
+		}
+		if (!CSQC_Entfield_Is_Zero(fields[i].type, slot + fields[i].ofs)) {
+			Con_Printf("\"%s\" \"%s\"\n", fields[i].name, CSQC_Entfield_String(vm, fields[i].type, slot + fields[i].ofs, buf, sizeof(buf)));
+		}
+	}
+	Con_Printf("}\n\n");
 }
 
 /* float(float fieldnum, entity ent, string s) putentityfieldstring = #500 */
