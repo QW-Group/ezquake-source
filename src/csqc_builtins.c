@@ -6948,14 +6948,14 @@ static void CSQC_Setmousetarget(void)
 {
 }
 
-/* float() getmousetarget = #604 - 2 if the CSQC cursor is active, otherwise 1 */
+/* float() getmousetarget = #604 - 2 for the absolute mode, 1 for the relative one */
 static void CSQC_Getmousetarget(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = CSQC_Client_CSQCCursor() ? 2 : 1;
+	vm->globals[OFS_RETURN] = CSQCVM_Mouse(vm)->absolute ? 2 : 1;
 }
 
 /*
