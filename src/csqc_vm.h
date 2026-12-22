@@ -52,6 +52,17 @@ typedef struct csqcvm_namedbuiltins_s {
 	const char *kind; // developer message "Unknown <kind> builtin: <name>"
 } csqcvm_namedbuiltins_t;
 
+// The slot of each `#0` name, the same in every client VM that has the name. No
+// module holds these numbers: they start above the numbers modules use (742 is
+// the highest) and stay below the loader's limit (1024).
+enum {
+	CSQCVM_BUILTIN_NAMED_UNKNOWN = 960, // every name the VM does not have
+	CSQCVM_BUILTIN_CHECKBUILTIN,
+	CSQC_BUILTIN_ARGC,
+	CSQC_BUILTIN_GETPLAYERKEYFLOAT,
+	CSQC_BUILTIN_SERVERKEYFLOAT
+};
+
 extern const csqcvm_namedbuiltins_t csqcvm_csprogs_named; // csprogs.dat names
 
 void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm, const csqcvm_namedbuiltins_t *named); // run by the loader

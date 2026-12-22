@@ -4443,14 +4443,14 @@ static void CSQC_Named_Unknown(void)
  would enter it as a body. Called by the v6 loader after PR1VM_LoadData.
 */
 static const csqcvm_builtinname_t csqc_named_builtins[] = {
-	{ "checkbuiltin", CSQC_BUILTIN_CHECKBUILTIN },
+	{ "checkbuiltin", CSQCVM_BUILTIN_CHECKBUILTIN },
 	{ "argc", CSQC_BUILTIN_ARGC },
 	{ "getplayerkeyfloat", CSQC_BUILTIN_GETPLAYERKEYFLOAT },
 	{ "serverkeyfloat", CSQC_BUILTIN_SERVERKEYFLOAT },
 	{ NULL, 0 }
 };
 
-const csqcvm_namedbuiltins_t csqcvm_csprogs_named = { csqc_named_builtins, CSQC_BUILTIN_NAMED_UNKNOWN, "csqc" };
+const csqcvm_namedbuiltins_t csqcvm_csprogs_named = { csqc_named_builtins, CSQCVM_BUILTIN_NAMED_UNKNOWN, "csqc" };
 
 void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm, const csqcvm_namedbuiltins_t *named)
 {
@@ -8057,12 +8057,12 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 493, (builtin_t)CSQC_Bsp_Nop_Vec); // #493 vector(string name)
 
 	// Name-mapped `#0` builtins (engine slots; the module declares `= #0`).
-	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_CHECKBUILTIN, (builtin_t)CSQC_Checkbuiltin); // #0 checkbuiltin
-	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_CHECKBUILTIN, (builtin_t)CSQC_Checkbuiltin); // #0 checkbuiltin
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_ARGC, (builtin_t)CSQC_Argc); // #0 float() argc
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_GETPLAYERKEYFLOAT, (builtin_t)CSQC_Getplayerkeyfloat); // #0 getplayerkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 serverkeyfloat
-	PR1VM_MarkBuiltinStub(vm, CSQC_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
+	PR1VM_MarkBuiltinStub(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
 
 	// Mark no-op stubs so checkbuiltin/checkextension do not advertise them.
 	// Shared stubs are detected by identity to the four no-op bodies; the

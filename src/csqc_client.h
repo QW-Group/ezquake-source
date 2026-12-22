@@ -380,17 +380,6 @@ qbool CSQC_Client_EntTrail(int slot, vec3_t start, vec3_t end, int type);
 void CSQC_Client_MissileTrail(int slot, vec3_t start, vec3_t end, qbool grenade);
 int *CSQC_Client_CoronaSlot(int slot);
 
-// Engine-internal builtin slots for name-mapped `#0` builtins (the module declares
-// `= #0`, resolved by name at load; these numbers never appear in csprogs). Above
-// the highest module-visible number (742), below CSQC_MAX_BUILTINS (1024).
-#define CSQC_BUILTIN_CHECKBUILTIN	1023
-#define CSQC_BUILTIN_ARGC			1021
-#define CSQC_BUILTIN_GETPLAYERKEYFLOAT	1020
-#define CSQC_BUILTIN_SERVERKEYFLOAT	1019
-// Aborting stub for an unknown `#0` name: calling it fails the module;
-// checkbuiltin still reports 0.
-#define CSQC_BUILTIN_NAMED_UNKNOWN	1022
-
 // Client wrapper over PR1VM_SetString: strings in the module string area are
 // stored as offsets without a copy; anything else becomes a garbage-collected
 // temp string, freed after an outermost call once unreferenced. address is a
