@@ -1587,7 +1587,8 @@ static void Servers_Draw(int x, int y, int w, int h, CTab_t *tab, CTabPage_t *pa
 		Servers_UpdateOrder();
 	count = browser_view->count ? server_order.count : 0;
 	if (!server_card.open) {
-		sb_status_t phase = browser_view->status;
+		// An open page is about to start its first poll.
+		sb_status_t phase = browser_view->status == SB_NOT_STARTED ? SB_POLLING : browser_view->status;
 		const char *label = status[phase];
 
 		if (phase == SB_IDLE || phase == SB_COMPLETE || phase == SB_POLLING) {

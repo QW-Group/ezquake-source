@@ -1329,7 +1329,7 @@ static void SB_CancelStandaloneLoad(void)
 	SB_SetLoadRevision(&sb_standalone_revision, 0);
 	SB_LoadUpdate(0, NULL);
 	// The file may have stopped a poll without changing the displayed rows.
-	if (!sb_poll_id && sb_view.status == SB_POLLING)
+	if (!sb_poll_id && (sb_view.status == SB_POLLING || sb_view.status == SB_NOT_STARTED))
 		sb_view.status = SB_CANCELLED;
 }
 

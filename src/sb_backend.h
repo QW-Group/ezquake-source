@@ -18,6 +18,7 @@ extern cvar_t sb_masterretries, sb_mastertimeout;
 unsigned int SB_BackendInfoTimeout(void);
 
 typedef enum {
+	SB_NOT_STARTED, // SB_IDLE has restored a selection and refreshes on the next open.
 	SB_POLLING,
 	SB_COMPLETE,
 	SB_CANCELLED,
