@@ -17,6 +17,7 @@ void MenuQC_Shutdown(void); // run m_shutdown and free the module
 // From Host_Error: inside a call of the module the error is the module's, and this does
 // not return; it fails the module, which is unloaded without m_shutdown.
 void MenuQC_HostErrorInCall(const char *msg);
+void MenuQC_CvarChanged(const struct cvar_s *var); // the module's autocvar_ globals follow
 // From FS_SetGamedir: the next MenuQC_Frame reloads when menu.dat changed.
 void MenuQC_GamedirChanged(void);
 void MenuQC_Frame(void);

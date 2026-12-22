@@ -121,7 +121,8 @@ static void MenuQC_SetBind(int key, const char *binding)
 
 // The user installed the module: it sees and sets their binds, not one csprogs.dat put over them.
 static const csqcvm_rules_t s_menu_rules = {
-	"MenuQC", MenuQC_CreateModCvar, NULL, true, Key_UserBinding, MenuQC_SetBind, MenuQC_LimitMessage
+	"MenuQC", MenuQC_CreateModCvar, NULL, true, Key_UserBinding, MenuQC_SetBind, MenuQC_LimitMessage,
+	NULL, MenuQC_CreateModCvar
 };
 
 // The menu has no state frames: fail as on an unknown opcode.
@@ -162,6 +163,7 @@ static void MenuQC_Free(void)
 	MenuQC_CancelRequests();
 	MenuQC_CloseJson();
 	MenuQC_RemoveCommands();
+	CSQCVM_ClearAutocvars(&s_menu.strpool);
 	PR1VM_UnLoad(&s_menu.vm);
 	CSQC_Client_FreeTempStrings(&s_menu.strpool);
 	CSQC_Client_BufReset(&s_menu.strpool);
@@ -399,6 +401,7 @@ static void MenuQC_LoadData(byte *data, int size)
 	CSQCVM_SetCursor(&s_menu.strpool.mouse, "none", 0, 0, 1);
 	CSQC_Client_GetCursorPos(&s_menu.mouse_last_x, &s_menu.mouse_last_y);
 
+	CSQCVM_FindAutocvars(vm);
 	s_menu.loaded = true;
 
 	// World takes its initial values in m_init and is read-only afterwards.
@@ -461,6 +464,13 @@ void MenuQC_Load(void)
 void MenuQC_Shutdown(void)
 {
 	MenuQC_Unload();
+}
+
+void MenuQC_CvarChanged(const cvar_t *var)
+{
+	if (s_menu.strpool.numautocvars) {
+		CSQCVM_AutocvarChanged(&s_menu.vm, var);
+	}
 }
 
 void MenuQC_HostErrorInCall(const char *msg)

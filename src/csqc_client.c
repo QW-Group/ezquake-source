@@ -642,14 +642,15 @@ void CSQCVM_ClearAutocvars(csqc_strpool_t *pool)
 	pool->numautocvars = pool->maxautocvars = 0;
 }
 
-// False when the module may not read the cvar: a string global is null then.
+// False when the module may not read the cvar. A string global is null then, and one of a
+// set_tp cvar is cleared: it may hold the value of an earlier cvar with that name.
 static qbool CSQCVM_AutocvarApply(pr1vm_t *vm, const csqcvm_autocvar_t *ac, const cvar_t *var)
 {
 	float *g = &vm->globals[ac->ofs];
 
 	if (CSQCVM_CvarReadGuarded(vm, var)) {
-		if (ac->type == ev_string) {
-			*(int *)g = 0;
+		if (ac->type == ev_string || var->teamplay) {
+			memset(g, 0, (ac->type == ev_vector ? 3 : 1) * sizeof(*g));
 		}
 		return false;
 	}
@@ -738,7 +739,10 @@ void CSQCVM_FindAutocvars(pr1vm_t *vm)
 		}
 
 		var = Cvar_Find(name);
-		if (!var) {
+		if (var) {
+			var->flags &= ~CVAR_TEMP; // a value from the config, still in use after start-up
+		}
+		else {
 			var = pool->rules->create_autocvar(name, value);
 			if (!var) {
 				continue;
