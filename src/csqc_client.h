@@ -40,7 +40,7 @@ void CSQC_Client_QueueDownload(const char *name);
 void CSQC_Client_FlushDownloadQueue(void);  // per-frame: start one queued request
 qbool CSQC_Client_AllowWireModelName(const char *name); // capped distinct-name table
 qbool CSQC_Client_AllowModuleSound(const char *name);  // capped distinct-name table
-qbool CSQC_Client_RegisterModuleCvar(const char *name); // validate/cap/track module cvar
+struct cvar_s *CSQC_Client_CreateModuleCvar(const char *name, const char *value); // NULL when refused
 void CSQC_Client_ClearModuleCvars(void);
 void CSQC_Client_SetCvar(cvar_t *var, char *value); // #72 write; an engine cvar gets the user's value back on unload
 const char *CSQC_Client_CvarSaveValue(cvar_t *var); // value config files save: the user's, not the module's

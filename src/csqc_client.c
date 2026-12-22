@@ -465,7 +465,7 @@ static qbool CSQC_Client_ValidModuleCvarName(const char *name)
 	return true;
 }
 
-qbool CSQC_Client_RegisterModuleCvar(const char *name)
+static qbool CSQC_Client_RegisterModuleCvar(const char *name)
 {
 	int i;
 
@@ -483,6 +483,11 @@ qbool CSQC_Client_RegisterModuleCvar(const char *name)
 	strlcpy(s_module_cvars[s_module_cvar_count], name, 128);
 	s_module_cvar_count++;
 	return true;
+}
+
+cvar_t *CSQC_Client_CreateModuleCvar(const char *name, const char *value)
+{
+	return CSQC_Client_RegisterModuleCvar(name) ? Cvar_Create(name, value, CVAR_MOD_CREATED) : NULL;
 }
 
 void CSQC_Client_ClearModuleCvars(void)
@@ -768,6 +773,9 @@ qbool CSQC_Client_AllowModuleSound(const char *name)
 	s_module_sound_count++;
 	return true;
 }
+
+// The module comes from the server: its cvars and sounds are counted.
+static const csqcvm_rules_t s_csqc_rules = { "CSQC", CSQC_Client_CreateModuleCvar, CSQC_Client_AllowModuleSound };
 
 // Extended CSQC stats 32..255 (clientstat/pointerstat from mvdsv). Standard 0..31
 // live in cl.stats[] (client struct); extended ones are stored here (see
@@ -5530,6 +5538,7 @@ static void PR1VM_CSQCSmoke_f(void)
 	// (no host_postcall, no arena): its temp strings live until the next run.
 	CSQC_Client_FreeTempStrings(&csqc_smoke_strpool);
 	memset(&csqc_smoke_strpool, 0, sizeof(csqc_smoke_strpool));
+	csqc_smoke_strpool.rules = &s_csqc_rules;
 	CSQC_Client_BindStringPool(vm, &csqc_smoke_strpool);
 
 	Con_Printf("csqc_smoke: client (v6): statements=%d functions=%d globals=%d"
@@ -5997,6 +6006,7 @@ static qbool CSQC_Client_Load(const char *path)
 		vm->global_struct = (globalvars_t *)globals;
 	}
 
+	s_csqc.strpool.rules = &s_csqc_rules;
 	CSQC_Client_BindStringPool(vm, &s_csqc.strpool);
 
 	CSQCVM_RegisterBuiltins(vm);

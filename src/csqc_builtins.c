@@ -88,6 +88,11 @@ static csqc_tokens_t *CSQC_Tokens(pr1vm_t *vm, qbool make)
 	return pool->tokens;
 }
 
+static const csqcvm_rules_t *CSQCVM_Rules(const pr1vm_t *vm)
+{
+	return ((const csqc_strpool_t *)vm->host_udata)->rules;
+}
+
 // Q_ftoi for the 64-bit integer that sprintf prints.
 static long long CSQCVM_FloatToInt64(float value)
 {
@@ -2351,6 +2356,7 @@ static void CSQC_Bufstr_Free(void)
 static void CSQC_Localsound(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	qbool (*allow)(const char *name);
 	float *g;
 	char *name;
 	float vol;
@@ -2360,7 +2366,8 @@ static void CSQC_Localsound(void)
 	g = vm->globals;
 	name = CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM0]);
 	vol = (vm->argc > 2) ? g[OFS_PARM0 + 6] : 1;
-	if (name && name[0] && CSQC_Client_AllowModuleSound(name)) {
+	allow = CSQCVM_Rules(vm)->allow_sound;
+	if (name && name[0] && (!allow || allow(name))) {
 		S_LocalSoundWithVol(name, vol);
 	}
 }
@@ -3558,8 +3565,8 @@ static void CSQC_Cvar_Defstring(void)
 		return;
 	}
 	v = (name && name[0]) ? Cvar_Find(name) : NULL;
-	if (!v && name && name[0] && CSQC_Client_RegisterModuleCvar(name)) {
-		v = Cvar_Create(name, "", CVAR_MOD_CREATED);
+	if (!v && name && name[0]) {
+		v = CSQCVM_Rules(vm)->create_cvar(name, "");
 	}
 	CSQCVM_SetRetStr((v && v->defaultvalue) ? v->defaultvalue : "");
 }
@@ -4069,7 +4076,7 @@ static void CSQC_Error(void)
 	if (!vm) {
 		return;
 	}
-	Con_Printf("CSQC error: %s\n", s ? s : "");
+	Con_Printf("%s error: %s\n", CSQCVM_Rules(vm)->label, s ? s : "");
 	if (!developer.value && vm->host_error) {
 		vm->host_error(vm, s ? s : "error");
 	}
@@ -4141,12 +4148,9 @@ static void CSQC_Cvar_Set(void)
 	}
 	var = Cvar_Find(name);
 	if (!var) {
-		// FindOrGet: create if missing; validate/cap and keep it out of config.cfg
-		// (CVAR_MOD_CREATED is honoured by DumpVariables), delete on unload.
-		if (!CSQC_Client_RegisterModuleCvar(name)) {
-			return;
-		}
-		var = Cvar_Create(name, "", CVAR_MOD_CREATED);
+		// Kept out of config.cfg (CVAR_MOD_CREATED is honoured by DumpVariables)
+		// and deleted on unload.
+		var = CSQC_Client_CreateModuleCvar(name, "");
 	}
 	if (var && !(var->flags & CVAR_NOTFROMSERVER)) {
 		CSQC_Client_SetCvar(var, val);
@@ -4174,12 +4178,7 @@ static void CSQC_Registercvar(void)
 		vm->globals[OFS_RETURN] = 0;
 		return;
 	}
-	if (!CSQC_Client_RegisterModuleCvar(name)) {
-		vm->globals[OFS_RETURN] = 0;
-		return;
-	}
-	Cvar_Create(name, value ? value : "", CVAR_MOD_CREATED);
-	vm->globals[OFS_RETURN] = 1;
+	vm->globals[OFS_RETURN] = CSQC_Client_CreateModuleCvar(name, value ? value : "") != NULL;
 }
 
 /*
@@ -4414,7 +4413,7 @@ static void CSQC_Checkbuiltin(void)
 static void CSQC_Named_Unknown(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	const char *name = NULL, *caller = NULL;
+	const char *name = NULL, *caller = NULL, *label;
 	dstatement_t *st;
 	int fnum;
 
@@ -4430,15 +4429,16 @@ static void CSQC_Named_Unknown(void)
 			caller = CSQC_Client_GetString(vm, vm->xfunction->s_name);
 		}
 	}
-	PR_RunError("CSQC builtin \"%s\" is not implemented (called from %s).\nCSQC is not compatible.",
-		name ? name : "?", caller ? caller : "?");
+	label = vm ? CSQCVM_Rules(vm)->label : "";
+	PR_RunError("%s builtin \"%s\" is not implemented (called from %s).\n%s is not compatible.",
+		label, name ? name : "?", caller ? caller : "?", label);
 }
 
 /*
  Resolve `#0` (name-mapped) builtins of a freshly loaded client progs: a function
  with first_statement == 0 (i > 0) has no body - its slot is assigned by name.
  Known names map to their engine slot; unknown names map to the table's unknown
- slot (CSQC_Named_Unknown for csprogs).
+ slot (CSQC_Named_Unknown).
  After this call no i > 0 function keeps first_statement == 0: the interpreter
  would enter it as a body. Called by the v6 loader after PR1VM_LoadData.
 */
@@ -7393,10 +7393,7 @@ static void CSQC_Etos(void)
 /* void(string s, ...) print = #339 */
 static void CSQC_Print(void)
 {
-	char *s = CSQCVM_VarString(0);
-	if (s && s[0]) {
-		Con_Printf("%s", s);
-	}
+	Con_Printf("%s", CSQCVM_VarString(0));
 }
 
 /* void(string s, ...) cprint = #338 - centerprint */

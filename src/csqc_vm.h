@@ -1,7 +1,7 @@
 /*
 csqc_vm.h -- client QuakeC VM plumbing shared by every client module
 
-Temp-string pool and its collector, the v6 progs loader with its `#0` name
+What each module keeps with its VM, the v6 progs loader with its `#0` name
 table, and the builtin argument helpers of csqc_builtins.c. For client
 translation units only.
 */
@@ -11,8 +11,9 @@ translation units only.
 
 #include "pr1vm.h"
 
-// String tables and temp-string table of one client VM instance, outside the
-// shared pr1vm_t so the core carries no client data. vm->host_udata points here.
+// What one client VM instance keeps outside the shared pr1vm_t, so the core carries
+// no client data: its strings, its temp strings and what its builtins work on.
+// vm->host_udata points here.
 typedef struct csqc_strpool_s {
 	char *strtbl[MAX_PRSTR];
 	char *newstrtbl[MAX_PRSTR];
@@ -27,7 +28,16 @@ typedef struct csqc_strpool_s {
 	int numtmp;   // live temp strings
 	int gc_threshold; // collect when numtmp exceeds this
 	struct csqc_tokens_s *tokens; // this instance's tokenizer store, made on first use
+	const struct csqcvm_rules_s *rules; // set before the module runs
 } csqc_strpool_t;
+
+// What one kind of module may do in the builtins every client VM shares.
+typedef struct csqcvm_rules_s {
+	const char *label; // names the module in messages
+	// A cvar made for the module, NULL when refused; only for a name not in use.
+	struct cvar_s *(*create_cvar)(const char *name, const char *value);
+	qbool (*allow_sound)(const char *name); // NULL: every sound
+} csqcvm_rules_t;
 
 // After the loader (PR1VM_UnLoad clears the binding); PR1VM_ClientSetString and
 // CSQC_Client_GetString then reach the pool through vm->host_udata.
