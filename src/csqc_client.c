@@ -442,8 +442,7 @@ qbool CSQC_Client_AllowWireModelName(const char *name)
 // never written to config.cfg (CVAR_MOD_CREATED), cap the count and delete them on
 // module unload. A hostile module could otherwise create unbounded cvars or names
 // with metacharacters that end up in the user config.
-#define CSQC_MAX_MODULE_CVARS 256
-static char s_module_cvars[CSQC_MAX_MODULE_CVARS][CSQCVM_MAX_NAME];
+static char *s_module_cvars[CSQCVM_MAX_CVARS];
 static int s_module_cvar_count;
 
 qbool CSQCVM_ValidName(const char *name)
@@ -474,11 +473,10 @@ static qbool CSQC_Client_RegisterModuleCvar(const char *name)
 			return true;
 		}
 	}
-	if (s_module_cvar_count >= CSQC_MAX_MODULE_CVARS) {
+	if (s_module_cvar_count >= CSQCVM_MAX_CVARS) {
 		return false;
 	}
-	strlcpy(s_module_cvars[s_module_cvar_count], name, sizeof(s_module_cvars[0]));
-	s_module_cvar_count++;
+	s_module_cvars[s_module_cvar_count++] = Q_strdup(name);
 	return true;
 }
 
@@ -493,6 +491,7 @@ void CSQC_Client_ClearModuleCvars(void)
 
 	for (i = 0; i < s_module_cvar_count; i++) {
 		Cvar_Delete(s_module_cvars[i]);
+		Q_free(s_module_cvars[i]);
 	}
 	s_module_cvar_count = 0;
 }
@@ -1822,7 +1821,7 @@ void CSQC_Client_RegisterCommand(const char *cmd)
 
 	// Bounded: each command is an engine hash entry that is only freed on unload;
 	// an unbounded module could exhaust memory.
-	if (s_csqc.numcmds >= 256) {
+	if (s_csqc.numcmds >= CSQCVM_MAX_COMMANDS) {
 		Con_DPrintf("CSQC: registercommand: module command cap reached\n");
 		return;
 	}

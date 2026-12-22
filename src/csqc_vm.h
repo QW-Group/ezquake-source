@@ -90,6 +90,10 @@ qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char
 #define CSQCVM_MAX_NAME 128
 qbool CSQCVM_ValidName(const char *name);
 
+// Our limits on the commands and the cvars one loaded module makes.
+#define CSQCVM_MAX_COMMANDS 256
+#define CSQCVM_MAX_CVARS 1024
+
 // Builtin argument and return helpers on the executing VM (PR1VM_Active); idx
 // counts arguments, ofs is a globals offset (OFS_PARM0, ...).
 pr1vm_t *CSQCVM_Active(void);
