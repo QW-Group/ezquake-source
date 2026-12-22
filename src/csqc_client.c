@@ -4584,35 +4584,6 @@ view/listener/view_angles + project/unproject.
   (R_GetModelviewMatrix/R_GetProjectionMatrix/R_GetViewport).
 =================
 */
-#define CSQC_VFP_MIN		1
-#define CSQC_VFP_MIN_X		2
-#define CSQC_VFP_MIN_Y		3
-#define CSQC_VFP_SIZE		4
-#define CSQC_VFP_SIZE_X		5
-#define CSQC_VFP_SIZE_Y		6
-#define CSQC_VFP_VIEWPORT	7
-#define CSQC_VFP_FOV		8
-#define CSQC_VFP_FOVX		9
-#define CSQC_VFP_FOVY		10
-#define CSQC_VFP_ORIGIN		11
-#define CSQC_VFP_ORIGIN_X	12
-#define CSQC_VFP_ORIGIN_Y	13
-#define CSQC_VFP_ORIGIN_Z	14
-#define CSQC_VFP_ANGLES		15
-#define CSQC_VFP_ANGLES_X	16
-#define CSQC_VFP_ANGLES_Y	17
-#define CSQC_VFP_ANGLES_Z	18
-#define CSQC_VFP_CL_VIEWANGLES	33
-#define CSQC_VFP_CL_VIEWANGLES_X	34
-#define CSQC_VFP_CL_VIEWANGLES_Y	35
-#define CSQC_VFP_CL_VIEWANGLES_Z	36
-// set flags (standard VF_* numbers). VF_PERSPECTIVE is recognized (return 1) but
-// not implemented - the ezq renderer has no orthographic view.
-#define CSQC_VFP_DRAWWORLD	19
-#define CSQC_VFP_DRAWENGINESBAR	20
-#define CSQC_VFP_DRAWCROSSHAIR	21
-#define CSQC_VFP_PERSPECTIVE	200
-
 static qbool s_listener_on;
 static vec3_t s_listener_org, s_listener_fwd, s_listener_rht, s_listener_up;
 
@@ -4709,64 +4680,64 @@ qbool CSQC_Client_SetViewProperty(int prop, int argc, const float *args)
 {
 	qbool handled = true;
 	switch (prop) {
-		case CSQC_VFP_ORIGIN:
+		case VF_ORIGIN:
 			if (argc >= 3) {
 				VectorCopy(args, s_vp_origin);
 				s_vp_origin_set = true;
 			}
 			break;
-		case CSQC_VFP_ORIGIN_X:
+		case VF_ORIGIN_X:
 			s_vp_origin[0] = args[0];
 			s_vp_origin_set = true;
 			break;
-		case CSQC_VFP_ORIGIN_Y:
+		case VF_ORIGIN_Y:
 			s_vp_origin[1] = args[0];
 			s_vp_origin_set = true;
 			break;
-		case CSQC_VFP_ORIGIN_Z:
+		case VF_ORIGIN_Z:
 			s_vp_origin[2] = args[0];
 			s_vp_origin_set = true;
 			break;
-		case CSQC_VFP_ANGLES:
+		case VF_ANGLES:
 			if (argc >= 3) {
 				VectorCopy(args, s_vp_angles);
 				s_vp_angles_set = true;
 			}
 			break;
-		case CSQC_VFP_ANGLES_X:
+		case VF_ANGLES_X:
 			s_vp_angles[0] = args[0];
 			s_vp_angles_set = true;
 			break;
-		case CSQC_VFP_ANGLES_Y:
+		case VF_ANGLES_Y:
 			s_vp_angles[1] = args[0];
 			s_vp_angles_set = true;
 			break;
-		case CSQC_VFP_ANGLES_Z:
+		case VF_ANGLES_Z:
 			s_vp_angles[2] = args[0];
 			s_vp_angles_set = true;
 			break;
-		case CSQC_VFP_CL_VIEWANGLES:
+		case VF_CL_VIEWANGLES:
 			// The player's own view angles, which the next move commands carry.
 			if (argc >= 3) {
 				VectorCopy(args, cl.viewangles);
 			}
 			break;
-		case CSQC_VFP_CL_VIEWANGLES_X:
+		case VF_CL_VIEWANGLES_X:
 			if (argc >= 1) {
 				cl.viewangles[0] = args[0];
 			}
 			break;
-		case CSQC_VFP_CL_VIEWANGLES_Y:
+		case VF_CL_VIEWANGLES_Y:
 			if (argc >= 1) {
 				cl.viewangles[1] = args[0];
 			}
 			break;
-		case CSQC_VFP_CL_VIEWANGLES_Z:
+		case VF_CL_VIEWANGLES_Z:
 			if (argc >= 1) {
 				cl.viewangles[2] = args[0];
 			}
 			break;
-		case CSQC_VFP_VIEWPORT:
+		case VF_VIEWPORT:
 			// position vector (PARM1) + size vector (PARM2), i.e. 6 words.
 			if (argc >= 6) {
 				s_vp_x = Q_ftoi(args[0]);
@@ -4776,67 +4747,67 @@ qbool CSQC_Client_SetViewProperty(int prop, int argc, const float *args)
 				s_vp_vrect_set = true;
 			}
 			break;
-		case CSQC_VFP_MIN:
+		case VF_MIN:
 			if (argc >= 2) {
 				s_vp_x = Q_ftoi(args[0]);
 				s_vp_y = Q_ftoi(args[1]);
 				s_vp_vrect_set = true;
 			}
 			break;
-		case CSQC_VFP_MIN_X:
+		case VF_MIN_X:
 			s_vp_x = Q_ftoi(args[0]);
 			s_vp_vrect_set = true;
 			break;
-		case CSQC_VFP_MIN_Y:
+		case VF_MIN_Y:
 			s_vp_y = Q_ftoi(args[0]);
 			s_vp_vrect_set = true;
 			break;
-		case CSQC_VFP_SIZE:
+		case VF_SIZE:
 			if (argc >= 2) {
 				s_vp_w = Q_ftoi(args[0]);
 				s_vp_h = Q_ftoi(args[1]);
 				s_vp_vrect_set = true;
 			}
 			break;
-		case CSQC_VFP_SIZE_X:
+		case VF_SIZE_X:
 			s_vp_w = Q_ftoi(args[0]);
 			s_vp_vrect_set = true;
 			break;
-		case CSQC_VFP_SIZE_Y:
+		case VF_SIZE_Y:
 			s_vp_h = Q_ftoi(args[0]);
 			s_vp_vrect_set = true;
 			break;
-		case CSQC_VFP_FOV:
+		case VF_FOV:
 			if (argc >= 2) {
 				s_vp_fovx = args[0];
 				s_vp_fovy = args[1];
 				s_vp_fovx_set = s_vp_fovy_set = true;
 			}
 			break;
-		case CSQC_VFP_FOVX:
+		case VF_FOV_X:
 			s_vp_fovx = args[0];
 			s_vp_fovx_set = true;
 			break;
-		case CSQC_VFP_FOVY:
+		case VF_FOV_Y:
 			s_vp_fovy = args[0];
 			s_vp_fovy_set = true;
 			break;
-		case CSQC_VFP_DRAWWORLD:
+		case VF_DRAWWORLD:
 			// recognized (return 1); the world under takeover is always drawn by
 			// R_RenderView - there is no RDF_NOWORLDMODEL analog.
 			break;
-		case CSQC_VFP_DRAWENGINESBAR:
+		case VF_DRAWENGINESBAR:
 			if (argc >= 1) {
 				s_vp_drawsbar = (args[0] != 0);
 			}
 			break;
-		case CSQC_VFP_DRAWCROSSHAIR:
+		case VF_DRAWCROSSHAIR:
 			if (argc >= 1) {
 				s_vp_drawcrosshair = (args[0] != 0);
 			}
 			break;
-		case CSQC_VFP_PERSPECTIVE:
-			// recognized (return 1); not implemented (see CSQC_VFP_PERSPECTIVE).
+		case VF_PERSPECTIVE:
+			// recognized (return 1); not implemented: the game view is never orthographic.
 			break;
 		default:
 			handled = false; // unsupported property: return 0

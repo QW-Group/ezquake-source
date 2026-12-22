@@ -855,32 +855,6 @@ static void CSQC_Strconv(void)
  Reads the current engine render state (r_refdef/cl/vid), not the view
  properties #303 stores. Set-only flags (DRAWWORLD etc.) read as 0.
  */
-#define CSQC_VF_MIN		1	// viewport top-left (x,y)
-#define CSQC_VF_MIN_X		2
-#define CSQC_VF_MIN_Y		3
-#define CSQC_VF_SIZE		4	// viewport width/height
-#define CSQC_VF_SIZE_X		5
-#define CSQC_VF_SIZE_Y		6
-#define CSQC_VF_VIEWPORT	7	// (width, height)
-#define CSQC_VF_FOV		8	// (fov_x, fov_y)
-#define CSQC_VF_FOV_X		9
-#define CSQC_VF_FOV_Y		10
-#define CSQC_VF_ORIGIN		11
-#define CSQC_VF_ORIGIN_X	12
-#define CSQC_VF_ORIGIN_Y	13
-#define CSQC_VF_ORIGIN_Z	14
-#define CSQC_VF_ANGLES		15
-#define CSQC_VF_ANGLES_X	16
-#define CSQC_VF_ANGLES_Y	17
-#define CSQC_VF_ANGLES_Z	18
-#define CSQC_VF_CL_VIEWANGLES	33
-#define CSQC_VF_CL_VIEWANGLES_X	34
-#define CSQC_VF_CL_VIEWANGLES_Y	35
-#define CSQC_VF_CL_VIEWANGLES_Z	36
-#define CSQC_VF_AFOV		203
-#define CSQC_VF_SCREENVSIZE	204
-#define CSQC_VF_SCREENPSIZE	205
-
 static void CSQC_Getproperty(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -899,88 +873,88 @@ static void CSQC_Getproperty(void)
 	// be stale before the first rendered frame.
 
 	switch (Q_ftoi(prop)) {
-		case CSQC_VF_SCREENVSIZE:
+		case VF_SCREENVSIZE:
 			// virtual size (vid.width/height; already scaled by r_conscale).
 			r[0] = vid.width;
 			r[1] = vid.height;
 			break;
-		case CSQC_VF_SCREENPSIZE:
+		case VF_SCREENPSIZE:
 			// physical framebuffer size
 			r[0] = glConfig.vidWidth;
 			r[1] = glConfig.vidHeight;
 			break;
-		case CSQC_VF_FOV:
+		case VF_FOV:
 			r[0] = r_refdef.fov_x;
 			r[1] = r_refdef.fov_y;
 			break;
-		case CSQC_VF_FOV_X:
+		case VF_FOV_X:
 			r[0] = r_refdef.fov_x;
 			break;
-		case CSQC_VF_FOV_Y:
+		case VF_FOV_Y:
 			r[0] = r_refdef.fov_y;
 			break;
-		case CSQC_VF_AFOV:
+		case VF_AFOV:
 			// no stored afov; approximate with the fov cvar.
 			r[0] = Cvar_Value("fov");
 			break;
-		case CSQC_VF_ORIGIN:
+		case VF_ORIGIN:
 			VectorCopy(r_refdef.vieworg, r);
 			break;
-		case CSQC_VF_ORIGIN_X:
+		case VF_ORIGIN_X:
 			r[0] = r_refdef.vieworg[0];
 			break;
-		case CSQC_VF_ORIGIN_Y:
+		case VF_ORIGIN_Y:
 			r[0] = r_refdef.vieworg[1];
 			break;
-		case CSQC_VF_ORIGIN_Z:
+		case VF_ORIGIN_Z:
 			r[0] = r_refdef.vieworg[2];
 			break;
-		case CSQC_VF_ANGLES:
+		case VF_ANGLES:
 			VectorCopy(r_refdef.viewangles, r);
 			break;
-		case CSQC_VF_ANGLES_X:
+		case VF_ANGLES_X:
 			r[0] = r_refdef.viewangles[0];
 			break;
-		case CSQC_VF_ANGLES_Y:
+		case VF_ANGLES_Y:
 			r[0] = r_refdef.viewangles[1];
 			break;
-		case CSQC_VF_ANGLES_Z:
+		case VF_ANGLES_Z:
 			r[0] = r_refdef.viewangles[2];
 			break;
-		case CSQC_VF_CL_VIEWANGLES:
+		case VF_CL_VIEWANGLES:
 			VectorCopy(cl.viewangles, r);
 			break;
-		case CSQC_VF_CL_VIEWANGLES_X:
+		case VF_CL_VIEWANGLES_X:
 			r[0] = cl.viewangles[0];
 			break;
-		case CSQC_VF_CL_VIEWANGLES_Y:
+		case VF_CL_VIEWANGLES_Y:
 			r[0] = cl.viewangles[1];
 			break;
-		case CSQC_VF_CL_VIEWANGLES_Z:
+		case VF_CL_VIEWANGLES_Z:
 			r[0] = cl.viewangles[2];
 			break;
-		case CSQC_VF_VIEWPORT:
+		case VF_VIEWPORT:
 			r[0] = r_refdef.vrect.width;
 			r[1] = r_refdef.vrect.height;
 			break;
-		case CSQC_VF_MIN:
+		case VF_MIN:
 			r[0] = r_refdef.vrect.x;
 			r[1] = r_refdef.vrect.y;
 			break;
-		case CSQC_VF_MIN_X:
+		case VF_MIN_X:
 			r[0] = r_refdef.vrect.x;
 			break;
-		case CSQC_VF_MIN_Y:
+		case VF_MIN_Y:
 			r[0] = r_refdef.vrect.y;
 			break;
-		case CSQC_VF_SIZE:
+		case VF_SIZE:
 			r[0] = r_refdef.vrect.width;
 			r[1] = r_refdef.vrect.height;
 			break;
-		case CSQC_VF_SIZE_X:
+		case VF_SIZE_X:
 			r[0] = r_refdef.vrect.width;
 			break;
-		case CSQC_VF_SIZE_Y:
+		case VF_SIZE_Y:
 			r[0] = r_refdef.vrect.height;
 			break;
 		default:

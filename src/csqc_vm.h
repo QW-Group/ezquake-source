@@ -218,4 +218,37 @@ char *CSQCVM_ArgStr(int idx);
 // Out of range and NaN give INT_MIN, as an x86 conversion does.
 int CSQCVM_DoubleToInt(double d);
 
+// The view properties of setproperty and getproperty, by their standard numbers.
+enum {
+	VF_MIN = 1, // viewport top-left (x, y)
+	VF_MIN_X = 2,
+	VF_MIN_Y = 3,
+	VF_SIZE = 4, // viewport (width, height)
+	VF_SIZE_X = 5,
+	VF_SIZE_Y = 6,
+	VF_VIEWPORT = 7, // set as MIN and SIZE, read as SIZE
+	VF_FOV = 8, // (fov_x, fov_y)
+	VF_FOV_X = 9,
+	VF_FOV_Y = 10,
+	VF_ORIGIN = 11,
+	VF_ORIGIN_X = 12,
+	VF_ORIGIN_Y = 13,
+	VF_ORIGIN_Z = 14,
+	VF_ANGLES = 15,
+	VF_ANGLES_X = 16,
+	VF_ANGLES_Y = 17,
+	VF_ANGLES_Z = 18,
+	VF_DRAWWORLD = 19,
+	VF_DRAWENGINESBAR = 20,
+	VF_DRAWCROSSHAIR = 21,
+	VF_CL_VIEWANGLES = 33,
+	VF_CL_VIEWANGLES_X = 34,
+	VF_CL_VIEWANGLES_Y = 35,
+	VF_CL_VIEWANGLES_Z = 36,
+	VF_PERSPECTIVE = 200,
+	VF_AFOV = 203,
+	VF_SCREENVSIZE = 204,
+	VF_SCREENPSIZE = 205
+};
+
 #endif /* CSQC_VM_H */
