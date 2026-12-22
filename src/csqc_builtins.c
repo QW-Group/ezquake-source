@@ -3580,12 +3580,21 @@ static void CSQC_Cvar_Defstring(void)
 	CSQCVM_SetRetStr((v && v->defaultvalue) ? v->defaultvalue : "");
 }
 
+// What the config writer keeps, without its few named exceptions.
+static qbool CSQCVM_CvarSaved(const cvar_t *v)
+{
+	if (v->flags & CVAR_USER_CREATED) {
+		return !(v->flags & CVAR_MOD_CREATED);
+	}
+	if (v->flags & (CVAR_ROM | CVAR_INIT)) {
+		return false;
+	}
+	return !v->group || (strcmp(v->group->name, CVAR_GROUP_NO_GROUP) && strcmp(v->group->name, CVAR_GROUP_SERVERINFO));
+}
+
 /*
  float(string cvarname) cvar_type = #495
- Flags: EXISTS=1 SAVED=2 PRIVATE=4 ENGINE=8 HASDESCRIPTION=16 READONLY=32.
- SAVED = CVAR_ARCHIVE|CVAR_USER_ARCHIVE; PRIVATE = CVAR_NOTFROMSERVER or
- read-guarded (CVAR_NOUNSAFEEXPAND); ENGINE = not user/mod created; READONLY =
- CVAR_ROM. HASDESCRIPTION is never set.
+ EXISTS 1, SAVED 2, PRIVATE 4, ENGINE 8, HASDESCRIPTION 16, READONLY 32.
 */
 static void CSQC_Cvar_Type(void)
 {
@@ -3598,19 +3607,22 @@ static void CSQC_Cvar_Type(void)
 	}
 	v = (name && name[0]) ? Cvar_Find(name) : NULL;
 	if (v) {
-		ret |= 1; // EXISTS
-		if (v->flags & (CVAR_ARCHIVE | CVAR_USER_ARCHIVE)) {
-			ret |= 2; // SAVED
+		ret |= 1;
+		if (CSQCVM_CvarSaved(v)) {
+			ret |= 2;
 		}
-		if (v->flags & CVAR_ROM) {
-			ret |= 32; // READONLY
+		if (v->flags & (CVAR_NOTFROMSERVER | CVAR_NOUNSAFEEXPAND)) {
+			ret |= 4;
 		}
-		if (!(v->flags & (CVAR_USER_CREATED | CVAR_MOD_CREATED))) {
-			ret |= 8; // ENGINE
+		if (!(v->flags & CVAR_USER_CREATED)) {
+			ret |= 8;
 		}
-	}
-	if ((v && (v->flags & CVAR_NOTFROMSERVER)) || CSQC_CvarReadDenied(name)) {
-		ret |= 4; // PRIVATE
+		if (Help_VarDescriptionText(v->name)) {
+			ret |= 16;
+		}
+		if (v->flags & (CVAR_ROM | CVAR_INIT)) {
+			ret |= 32;
+		}
 	}
 	vm->globals[OFS_RETURN] = ret;
 }
