@@ -78,7 +78,6 @@ int CSQC_Client_EntityEntNum(struct pr1vm_s *vm, int slot); // .entnum of an are
 qbool CSQC_Client_EntUsed(int slot);   // slot in use (network or spawn)
 void CSQC_Client_LinkBounds(struct pr1vm_s *vm, int slot); // recompute .absmin/.absmax
 int CSQC_Client_EntSpawnBase(void);   // first usable slot (1)
-int CSQC_Client_EntUsedCount(void);
 int CSQC_Client_FindField(struct pr1vm_s *vm, const char *name); // field offset in float words / -1
 // Hot-path offset cache: resolved once when the module loads; builtins read the
 // array instead of scanning globaldefs/fielddefs by name every frame.

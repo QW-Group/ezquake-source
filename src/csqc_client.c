@@ -3904,16 +3904,6 @@ int CSQC_Client_EntSpawnBase(void)
 	return 1; // first usable pool slot (0 = world)
 }
 
-int CSQC_Client_EntUsedCount(void)
-{
-	int e, n = 0;
-
-	for (e = CSQCVM_EntNext(&s_csqc.vm, 0); e; e = CSQCVM_EntNext(&s_csqc.vm, e)) {
-		n++;
-	}
-	return n;
-}
-
 /*
 =================
 CSQC_Client_EntNum

@@ -5995,12 +5995,15 @@ static void CSQC_Checkbottom(void)
 static void CSQC_Coredump(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	int e, used = 0;
 	if (!vm) {
 		return;
 	}
-	Con_Printf("coredump (CSQC): funcs %d globals %d fields %d pool_used %d\n",
-		vm->progs->numfunctions, vm->progs->numglobals, vm->progs->numfielddefs,
-		CSQC_Client_EntUsedCount());
+	for (e = CSQCVM_EntNext(vm, 0); e; e = CSQCVM_EntNext(vm, e)) {
+		used++;
+	}
+	Con_Printf("coredump (%s): funcs %d globals %d fields %d pool_used %d\n",
+		CSQCVM_Rules(vm)->label, vm->progs->numfunctions, vm->progs->numglobals, vm->progs->numfielddefs, used);
 }
 
 /*
