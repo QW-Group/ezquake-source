@@ -11,6 +11,18 @@ translation units only.
 
 #include "pr1vm.h"
 
+// The mouse as one client module has it.
+typedef struct csqcvm_mouse_s {
+	qbool absolute; // it asked for a pointer position instead of motion
+	char image[MAX_QPATH]; // its cursor
+	float hotspot[2];
+	float scale;
+	float move_x, move_y; // motion since its last getmousepos
+} csqcvm_mouse_t;
+
+void CSQCVM_SetCursor(csqcvm_mouse_t *mouse, const char *image, float hotspot_x, float hotspot_y, float scale);
+qbool CSQCVM_DrawCursor(const csqcvm_mouse_t *mouse); // false when the image does not load
+
 // What one client VM instance keeps outside the shared pr1vm_t, so the core carries
 // no client data: its strings, its temp strings and what its builtins work on.
 // vm->host_udata points here.
@@ -29,6 +41,7 @@ typedef struct csqc_strpool_s {
 	int gc_threshold; // collect when numtmp exceeds this
 	struct csqc_tokens_s *tokens; // this instance's tokenizer store, made on first use
 	const struct csqcvm_rules_s *rules; // set before the module runs
+	csqcvm_mouse_t mouse;
 } csqc_strpool_t;
 
 // What one kind of module may do in the builtins every client VM shares.

@@ -345,18 +345,6 @@ static int s_numbufs;
 // Stored by the module; applied in in_sdl2.c.
 static float s_sens_scale = 1;
 
-// #343 setcursormode: the module's cursor state. While usecursor=1 and the module
-// is active in-game (CSQC_Client_CSQCCursor), the mouse is free (vid_sdl2 does not
-// hand it to the OS cursor) and SCR_DrawCursor draws the module's cursor.
-typedef struct
-{
-	qbool usecursor;
-	char cursorimage[MAX_QPATH];
-	float hotspot[2];
-	float scale;
-} csqc_cursormode_t;
-static csqc_cursormode_t s_cursormode;
-
 // Client edict arena: an arbitrary slot pool; the server number lives in .entnum
 // (map s_numslot: number->slot). Slot 0 = world. s_own - entity owned by the
 // module (spawn, or a network entity handed over on remove / self change). A
@@ -1689,47 +1677,29 @@ void CSQC_Client_SwapClipArea(csqc_cliparea_t *area)
 	*area = active;
 }
 
-void CSQC_Client_SetCursorMode(qbool usecursor, const char *image, float hotspot_x, float hotspot_y, float scale)
+void CSQCVM_SetCursor(csqcvm_mouse_t *mouse, const char *image, float hotspot_x, float hotspot_y, float scale)
 {
-	// Only stored here; CSQC_Client_CSQCCursor() decides when it takes effect.
-	s_cursormode.usecursor = usecursor;
-	// Without an image argument the previous image/hotspot/scale are kept.
-	if (!image) {
-		return;
-	}
-	strlcpy(s_cursormode.cursorimage, image, sizeof(s_cursormode.cursorimage));
-	s_cursormode.hotspot[0] = hotspot_x;
-	s_cursormode.hotspot[1] = hotspot_y;
-	s_cursormode.scale = (scale > 0) ? scale : 1;
+	strlcpy(mouse->image, image, sizeof(mouse->image));
+	mouse->hotspot[0] = hotspot_x;
+	mouse->hotspot[1] = hotspot_y;
+	mouse->scale = (scale > 0) ? scale : 1;
 }
 
-qbool CSQC_Client_CursorRequested(void)
-{
-	return s_cursormode.usecursor;
-}
-
-// #344: raw mouse motion since the last getmousepos, in vid.conwidth units.
-static float s_mousemove_x, s_mousemove_y;
-
+// #344: mouse motion for getmousepos, in vid.conwidth units.
 void CSQC_Client_AccumMouseDelta(float dx, float dy)
 {
 	CSQC_Client_ScaleCursorDelta(&dx, &dy);
-	s_mousemove_x += dx;
-	s_mousemove_y += dy;
+	s_csqc.strpool.mouse.move_x += dx;
+	s_csqc.strpool.mouse.move_y += dy;
 }
 
-void CSQC_Client_TakeMouseDelta(float *x, float *y)
-{
-	*x = s_mousemove_x;
-	*y = s_mousemove_y;
-	s_mousemove_x = s_mousemove_y = 0;
-}
-
+// While true the mouse stays grabbed (vid_sdl2 does not hand it to the OS cursor) and
+// SCR_DrawCursor draws the module's cursor.
 qbool CSQC_Client_CSQCCursor(void)
 {
 	// The module cursor only applies in the game frame (key_game): when the engine
 	// console/menu is open their own cursor/mouse take priority.
-	return s_cursormode.usecursor && s_csqc.loaded && !s_csqc.errored && key_dest == key_game;
+	return s_csqc.strpool.mouse.absolute && s_csqc.loaded && !s_csqc.errored && key_dest == key_game;
 }
 
 // Mouse position/delta are returned in vid.conwidth units (as Draw_* and
@@ -1783,32 +1753,44 @@ float CSQC_Client_SensitivityScale(void)
 	return s_sens_scale;
 }
 
-void CSQC_Client_DrawCursor(void)
+qbool CSQCVM_DrawCursor(const csqcvm_mouse_t *mouse)
 {
 	extern double cursor_x, cursor_y;
 	mpic_t *pic;
 	float scale, x, y;
 
-	if (!CSQC_Client_CSQCCursor()) {
+	if (!mouse->image[0] || !CSQC_Client_PicSafe(mouse->image)) {
+		return false;
+	}
+	pic = Draw_CachePicSafe(mouse->image, false, false);
+	if (!pic) {
+		pic = Draw_CachePicSafe(mouse->image, false, true); // tga/png
+	}
+	if (!pic) {
+		return false;
+	}
+	// The hotspot is the cursor "tip" in image pixels (multiplied by the scale), so the
+	// position points at the click point. The cursor position is in vid.conwidth units
+	// (as Draw_*), while cursor_x/y is in render-2D.
+	scale = (mouse->scale > 0) ? mouse->scale : 1;
+	x = (float)cursor_x * CSQC_Client_CursorScaleX() - mouse->hotspot[0] * scale;
+	y = (float)cursor_y * CSQC_Client_CursorScaleY() - mouse->hotspot[1] * scale;
+	Draw_SColoredSubPic2(x, y, pic, 0, 0, pic->width, pic->height, scale, scale, 255, 255, 255, 1);
+	return true;
+}
+
+void CSQC_Client_DrawCursor(void)
+{
+	extern double cursor_x, cursor_y;
+	const csqcvm_mouse_t *mouse = &s_csqc.strpool.mouse;
+	float scale, x, y;
+
+	if (!CSQC_Client_CSQCCursor() || CSQCVM_DrawCursor(mouse)) {
 		return;
 	}
-	// scale <= 0 -> 1; hotspot is the cursor "tip" in image pixels (multiplied by
-	// the scale), so the position points at the click point. The cursor position
-	// is in vid.conwidth units (as Draw_*), while cursor_x/y is in render-2D.
-	scale = (s_cursormode.scale > 0) ? s_cursormode.scale : 1;
-	x = (float)cursor_x * CSQC_Client_CursorScaleX() - s_cursormode.hotspot[0] * scale;
-	y = (float)cursor_y * CSQC_Client_CursorScaleY() - s_cursormode.hotspot[1] * scale;
-
-	if (s_cursormode.cursorimage[0] && CSQC_Client_PicSafe(s_cursormode.cursorimage)) {
-		pic = Draw_CachePicSafe(s_cursormode.cursorimage, false, false);
-		if (!pic) {
-			pic = Draw_CachePicSafe(s_cursormode.cursorimage, false, true); // tga/png
-		}
-		if (pic) {
-			Draw_SColoredSubPic2(x, y, pic, 0, 0, pic->width, pic->height, scale, scale, 255, 255, 255, 1);
-			return;
-		}
-	}
+	scale = (mouse->scale > 0) ? mouse->scale : 1;
+	x = (float)cursor_x * CSQC_Client_CursorScaleX() - mouse->hotspot[0] * scale;
+	y = (float)cursor_y * CSQC_Client_CursorScaleY() - mouse->hotspot[1] * scale;
 	// No image - default crosshair (visually like the ezquake cursor).
 	{
 		color_t c = RGBA_TO_COLOR(0, 255, 0, 255);
@@ -9010,10 +8992,6 @@ void CSQC_Client_Disconnect(void)
 	CSQC_Client_ClearRegistrations();
 	// before the memset, while the pointers are still in place
 	CSQC_Client_FreeArena();
-	s_cursormode.usecursor = false;
-	s_cursormode.cursorimage[0] = 0;
-	s_cursormode.scale = 0;
-	s_mousemove_x = s_mousemove_y = 0;
 	s_sens_scale = 1;
 	CSQC_Client_BufReset();
 	CSQC_Client_DeltaReset();

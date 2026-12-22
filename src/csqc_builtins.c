@@ -95,6 +95,11 @@ static const csqcvm_rules_t *CSQCVM_Rules(const pr1vm_t *vm)
 	return ((const csqc_strpool_t *)vm->host_udata)->rules;
 }
 
+static csqcvm_mouse_t *CSQCVM_Mouse(const pr1vm_t *vm)
+{
+	return &((csqc_strpool_t *)vm->host_udata)->mouse;
+}
+
 // Q_ftoi for the 64-bit integer that sprintf prints.
 static long long CSQCVM_FloatToInt64(float value)
 {
@@ -3269,16 +3274,19 @@ static void CSQC_Getplayerkeyfloat(void)
 static void CSQC_Setcursormode(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	float *g;
+	csqcvm_mouse_t *mouse;
+	const float *hotspot;
+	char *image;
 	if (!vm) {
 		return;
 	}
-	g = vm->globals;
-	CSQC_Client_SetCursorMode(g[OFS_PARM0] != 0,
-		vm->argc > 1 ? CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM1]) : NULL,
-		vm->argc > 2 ? g[OFS_PARM2] : 0,
-		vm->argc > 2 ? g[OFS_PARM2 + 1] : 0,
-		vm->argc > 2 ? g[OFS_PARM2 + 2] : 0);
+	mouse = CSQCVM_Mouse(vm);
+	mouse->absolute = vm->globals[OFS_PARM0] != 0;
+	if (vm->argc > 1) {
+		image = CSQCVM_Str(OFS_PARM1);
+		hotspot = vm->argc > 2 ? &vm->globals[OFS_PARM2] : vec3_origin;
+		CSQCVM_SetCursor(mouse, image ? image : "", hotspot[0], hotspot[1], hotspot[2]);
+	}
 }
 
 /*
@@ -3289,12 +3297,16 @@ static void CSQC_Setcursormode(void)
 static void CSQC_Getmousepos(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	float x = 0, y = 0;
+	csqcvm_mouse_t *mouse;
+	float x, y;
 	if (!vm) {
 		return;
 	}
-	CSQC_Client_TakeMouseDelta(&x, &y);
-	if (CSQC_Client_CursorRequested()) {
+	mouse = CSQCVM_Mouse(vm);
+	x = mouse->move_x;
+	y = mouse->move_y;
+	mouse->move_x = mouse->move_y = 0;
+	if (mouse->absolute) {
 		CSQC_Client_GetCursorPos(&x, &y);
 	}
 	vm->globals[OFS_RETURN] = x;

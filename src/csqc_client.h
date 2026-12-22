@@ -284,17 +284,13 @@ void CSQC_Client_DrawFontScaleReset(void); // after a module in either VM is fre
 qbool CSQC_Client_PrecachePic(const char *name);
 qbool CSQC_Client_PicSafe(const char *name); // .lmp header/size pre-check
 
-// #343 setcursormode: module cursor state and drawing. While the CSQC cursor is
-// active, the mouse grab logic honors CSQC_Client_CSQCCursor() and SCR_DrawCursor
-// draws the module's cursor (image/hotspot/scale). #344 reads the pointer
-// position.
-void CSQC_Client_SetCursorMode(qbool usecursor, const char *image, float hotspot_x, float hotspot_y, float scale);
+// #343 setcursormode: while the CSQC cursor is active, the mouse grab logic honors
+// CSQC_Client_CSQCCursor() and SCR_DrawCursor draws the module's cursor. #344 reads
+// the pointer position. The state is the csqcvm_mouse_t of the module.
 qbool CSQC_Client_CSQCCursor(void);  // usecursor=1 && module loaded && in game
 void CSQC_Client_DrawCursor(void);   // draw the module cursor (SCR_DrawCursor)
 void CSQC_Client_GetCursorPos(float *x, float *y); // pointer position (#344)
-qbool CSQC_Client_CursorRequested(void); // module's setcursormode bit, regardless of key_dest
 void CSQC_Client_AccumMouseDelta(float dx, float dy); // raw render-2D motion (in_sdl2.c)
-void CSQC_Client_TakeMouseDelta(float *x, float *y); // motion since the last call, then reset
 void CSQC_Client_ScaleCursorDelta(float *x, float *y); // render-2D -> vid.conwidth (mouse delta)
 void CSQC_Client_SetSensitivityScale(float scale); // #346 setsensitivityscaler
 float CSQC_Client_SensitivityScale(void); // sensitivity multiplier (1 when inactive)
