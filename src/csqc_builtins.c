@@ -7442,8 +7442,7 @@ static void CSQC_Cprint(void)
 	SCR_CenterPrint(buf);
 }
 
-/* float() isserver = #350 - 1 if the built-in server is running. Never returns 0.5
-   (single-player vs. listen server is not distinguished). */
+/* float() isserver = #350 - 0 without the built-in server, 0.5 with one client slot, else 1 */
 static void CSQC_Isserver(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -7451,7 +7450,12 @@ static void CSQC_Isserver(void)
 		return;
 	}
 #ifndef CLIENTONLY
-	vm->globals[OFS_RETURN] = sv.state != ss_dead;
+	if (sv.state == ss_dead) {
+		vm->globals[OFS_RETURN] = 0;
+	}
+	else {
+		vm->globals[OFS_RETURN] = maxclients.value == 1 ? 0.5f : 1;
+	}
 #else
 	vm->globals[OFS_RETURN] = 0; // this build has no server
 #endif
