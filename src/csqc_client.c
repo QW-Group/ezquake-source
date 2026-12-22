@@ -1762,6 +1762,9 @@ qbool CSQCVM_DrawCursor(const csqcvm_mouse_t *mouse)
 	mpic_t *pic;
 	float scale, x, y;
 
+	if (!strcmp(mouse->image, "none")) {
+		return true;
+	}
 	if (!mouse->image[0] || !CSQC_Client_PicSafe(mouse->image)) {
 		return false;
 	}

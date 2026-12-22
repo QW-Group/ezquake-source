@@ -3268,8 +3268,8 @@ static void CSQC_Getplayerkeyfloat(void)
  While usecursor=1 and the module is active in-game, the mouse stays grabbed and
  SCR_DrawCursor draws the module's cursor (image/hotspot/scale); 0 returns the
  mouse to the engine. Scale is read from hotspot.z and the separate scale
- argument is ignored; scale <= 0 -> 1. Without a cursorimage argument only
- usecursor changes.
+ argument is ignored; scale <= 0 -> 1. The image "none" draws nothing. Without a
+ cursorimage argument only usecursor changes.
 */
 static void CSQC_Setcursormode(void)
 {

@@ -21,7 +21,8 @@ typedef struct csqcvm_mouse_s {
 } csqcvm_mouse_t;
 
 void CSQCVM_SetCursor(csqcvm_mouse_t *mouse, const char *image, float hotspot_x, float hotspot_y, float scale);
-qbool CSQCVM_DrawCursor(const csqcvm_mouse_t *mouse); // false when the image does not load
+// False when the image does not load; the image "none" draws nothing.
+qbool CSQCVM_DrawCursor(const csqcvm_mouse_t *mouse);
 
 // What one client VM instance keeps outside the shared pr1vm_t, so the core carries
 // no client data: its strings, its temp strings and what its builtins work on.
