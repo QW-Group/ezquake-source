@@ -333,7 +333,7 @@ void GLC_HudPrepareImages(void)
 	if (buffers.supported && !R_BufferReferenceIsValid(r_buffer_hud_image_index_data)) {
 		R_BindVertexArray(vao_none);
 		if (!R_BufferReferenceIsValid(r_buffer_hud_image_index_data)) {
-			unsigned int data[MAX_MULTI_IMAGE_BATCH * 6 * 3];
+			unsigned int* data = Q_malloc(MAX_MULTI_IMAGE_BATCH * 6 * 3 * sizeof(unsigned int));
 			int pos, i;
 
 			for (i = 0, pos = 0; i < MAX_MULTI_IMAGE_BATCH * 3; ++i) {
@@ -352,6 +352,7 @@ void GLC_HudPrepareImages(void)
 				}
 			}
 			buffers.Create(r_buffer_hud_image_index_data, buffertype_index, "hudimage-elements", pos * sizeof(unsigned int), data, bufferusage_reuse_many_frames);
+			Q_free(data);
 			extraIndexesPerImage = GL_Supported(R_SUPPORT_PRIMITIVERESTART) ? 1 : 2;
 		}
 	}
