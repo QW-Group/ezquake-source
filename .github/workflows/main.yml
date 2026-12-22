@@ -184,7 +184,7 @@ jobs:
       uses: lukka/run-cmake@v10
       with:
         configurePreset: ${{ matrix.configurePreset }}
-        configurePresetAdditionalArgs: ${{ matrix.product == 'ezquakesv' && '["-DEZQUAKE_SERVER_ONLY=ON"]' || '[]' }}
+        configurePresetAdditionalArgs: ${{ matrix.product == 'ezquakesv' && '["-DCMAKE_COMPILE_WARNING_AS_ERROR=ON", "-DEZQUAKE_SERVER_ONLY=ON"]' || '["-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"]' }}
         buildPreset: ${{ matrix.buildPreset }}
         buildPresetAdditionalArgs: ${{ matrix.product == 'ezquakesv' && '["--target", "ezquakesv"]' || '[]' }}
       env:
@@ -203,6 +203,7 @@ jobs:
         # Read package metadata for the target libraries instead of the build host.
         export PKG_CONFIG_LIBDIR="/usr/lib/$multiarch/pkgconfig:/usr/share/pkgconfig"
         cmake --preset "$CONFIGURE_PRESET" -DGIT_SUBMODULE=OFF \
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
           -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR="${CROSS_COMPILER%%-*}" \
           -DCMAKE_C_COMPILER="$CROSS_COMPILER" -DCMAKE_LIBRARY_PATH="/usr/lib/$multiarch"
         cmake --build --preset "$BUILD_PRESET" --target ezquakesv --parallel
@@ -267,7 +268,7 @@ jobs:
           PKG_RWHICH_DATABASE=no pkg install -y cmake-core curl git minizip ninja pcre2 pkgconf
         run: |
           git config --global --add safe.directory "$PWD"
-          cmake --preset server-only
+          cmake --preset server-only -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
           cmake --build --preset server-only-release --parallel
           tar -C build-server-only/Release -cf build-server-only/Release/ezquakesv.tar ezquakesv
 
