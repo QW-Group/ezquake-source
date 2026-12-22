@@ -7334,17 +7334,25 @@ static qbool CSQC_Is_Integral(float f)
 	return f >= -2147483648.0f && f < 2147483648.0f && f == (float)(int)f;
 }
 
-// A field value as entity text holds it. buf is for the types that have no text of
-// their own.
-static const char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, char *buf, size_t size)
+// A field value as entity text holds it; long strings are cut to fit CSQC_ENTFIELD_TEXT.
+#define CSQC_ENTFIELD_TEXT 4096
+static char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, char *buf, size_t size)
 {
 	const float *f = (const float *)v;
 	const char *s;
+	size_t n = 0;
 
 	switch (type) {
 		case ev_string:
 			s = CSQC_Client_GetString(vm, v[0]);
-			return s ? s : "";
+			for (; s && *s && n + 2 < size; s++) {
+				if (*s == '\n' || *s == '"' || *s == '\\') {
+					buf[n++] = '\\';
+				}
+				buf[n++] = *s == '\n' ? 'n' : *s;
+			}
+			buf[n] = 0;
+			break;
 		case ev_vector:
 			if (CSQC_Is_Integral(f[0]) && CSQC_Is_Integral(f[1]) && CSQC_Is_Integral(f[2])) {
 				snprintf(buf, size, "%d %d %d", (int)f[0], (int)f[1], (int)f[2]);
@@ -7401,7 +7409,7 @@ static void CSQC_Getentityfieldstring(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	const csqcvm_entfield_t *f;
-	char buf[512];
+	char buf[CSQC_ENTFIELD_TEXT];
 	float *slot;
 	if (!vm) {
 		return;
@@ -7412,7 +7420,7 @@ static void CSQC_Getentityfieldstring(void)
 		CSQCVM_SetRetStr("");
 		return;
 	}
-	CSQCVM_SetRetStr((char *)CSQC_Entfield_String(vm, f->type, (const int *)&slot[f->ofs], buf, sizeof(buf)));
+	CSQCVM_SetRetStr(CSQC_Entfield_String(vm, f->type, (const int *)&slot[f->ofs], buf, sizeof(buf)));
 }
 
 /* float(float fieldnum, entity ent, string s) putentityfieldstring = #500 */
