@@ -117,6 +117,134 @@ static void MenuQC_Validstring(void)
 	}
 }
 
+// An altstr is a list of quoted strings: "'first' 'second'".
+static const char *MenuQC_AltstrArg(int ofs)
+{
+	const char *s = CSQCVM_Str(ofs);
+
+	return s ? s : "";
+}
+
+// Moves into quoted string n and copies what it passes to *out, without the
+// backslashes. An escaped quote counts as a quote here.
+static const char *MenuQC_AltstrSeek(const char *s, int n, char **out)
+{
+	unsigned int quotes = (unsigned int)n * 2 + 1;
+
+	for (; *s && quotes; s++) {
+		if (*s == '\\' && !*++s) {
+			break;
+		}
+		if (*s == '\'') {
+			quotes--;
+		}
+		if (out) {
+			*(*out)++ = *s;
+		}
+	}
+	return s;
+}
+
+/* float(string altstr) altstr_count = #82 */
+static void MenuQC_Altstr_Count(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	const char *s;
+	int quotes = 0;
+
+	if (!vm) {
+		return;
+	}
+	for (s = MenuQC_AltstrArg(OFS_PARM0); *s; s++) {
+		if (*s == '\\') {
+			if (!*++s) {
+				break;
+			}
+		}
+		else if (*s == '\'') {
+			quotes++;
+		}
+	}
+	vm->globals[OFS_RETURN] = quotes / 2;
+}
+
+/* string(string s) altstr_prepare = #83 - s with its quotes escaped */
+static void MenuQC_Altstr_Prepare(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	const char *s;
+	char *text, *out;
+
+	if (!vm) {
+		return;
+	}
+	s = MenuQC_AltstrArg(OFS_PARM0);
+	text = out = (char *)Q_malloc(strlen(s) * 2 + 1);
+	for (; *s; s++) {
+		if (*s == '\'') {
+			*out++ = '\\';
+		}
+		*out++ = *s;
+	}
+	*out = 0;
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], text);
+	Q_free(text);
+}
+
+/* string(string altstr, float n) altstr_get = #84 - string n without its escapes, "" past the last */
+static void MenuQC_Altstr_Get(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	const char *s;
+	char *text, *out;
+
+	if (!vm) {
+		return;
+	}
+	s = MenuQC_AltstrSeek(MenuQC_AltstrArg(OFS_PARM0), Q_ftoi(vm->globals[OFS_PARM1]), NULL);
+	text = out = (char *)Q_malloc(strlen(s) + 1);
+	for (; *s && *s != '\''; s++) {
+		if (*s == '\\' && !*++s) {
+			break;
+		}
+		*out++ = *s;
+	}
+	*out = 0;
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], text);
+	Q_free(text);
+}
+
+/*
+ string(string altstr, float n, string value) altstr_set = #85
+ altstr with string n replaced; past the last, value goes at the end without quotes.
+*/
+static void MenuQC_Altstr_Set(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	const char *s, *value;
+	char *text, *out;
+	size_t size;
+
+	if (!vm) {
+		return;
+	}
+	s = MenuQC_AltstrArg(OFS_PARM0);
+	value = MenuQC_AltstrArg(OFS_PARM2);
+	size = strlen(s) + strlen(value) + 1;
+	text = out = (char *)Q_malloc(size);
+	s = MenuQC_AltstrSeek(s, Q_ftoi(vm->globals[OFS_PARM1]), &out);
+	for (; *s && *s != '\''; s++) {
+		if (*s == '\\' && !*++s) {
+			break;
+		}
+	}
+	*out = 0;
+	strlcat(text, value, size);
+	strlcat(text, s, size);
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], text);
+	Q_free(text);
+}
+
 /*
  void(string cmd, ...) localcmd = #13
  Appended to the command buffer as given, run after the module returns.
@@ -459,6 +587,10 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 62, (builtin_t)MenuQC_Clientstate); // #62 float() clientstate
 	PR1VM_RegisterBuiltin(vm, 71, (builtin_t)MenuQC_Cvar_String); // #71 string(string name) cvar_string
 	PR1VM_RegisterBuiltin(vm, 81, (builtin_t)MenuQC_Validstring); // #81 float(string s) validstring
+	PR1VM_RegisterBuiltin(vm, 82, (builtin_t)MenuQC_Altstr_Count); // #82 float(string altstr) altstr_count
+	PR1VM_RegisterBuiltin(vm, 83, (builtin_t)MenuQC_Altstr_Prepare); // #83 string(string s) altstr_prepare
+	PR1VM_RegisterBuiltin(vm, 84, (builtin_t)MenuQC_Altstr_Get); // #84 string(string altstr, float n) altstr_get
+	PR1VM_RegisterBuiltin(vm, 85, (builtin_t)MenuQC_Altstr_Set); // #85 string(string altstr, float n, string value) altstr_set
 	PR1VM_RegisterBuiltin(vm, 349, (builtin_t)MenuQC_Isdemo); // #349 float() isdemo
 	PR1VM_RegisterBuiltin(vm, 352, (builtin_t)MenuQC_Registercommand); // #352 void(string name, optional string description) registercommand
 	PR1VM_RegisterBuiltin(vm, 601, (builtin_t)MenuQC_Setkeydest); // #601 void(float dest) setkeydest

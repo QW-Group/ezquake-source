@@ -132,16 +132,18 @@ void MenuQC_CancelRequests(void)
  float(string url, float id, optional string content_type, optional string data, optional float strbuf) uri_get = #513
  float(...) uri_post = #513
  1 when the request is on its way; URI_Get_Callback gets the reply. A content
- type makes it a POST of data.
+ type makes it a POST of data, or of the strings in the buffer strbuf with data
+ between them.
 */
 static void MenuQC_Uri_Get(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	const char *url, *type = "", *data = "";
+	char *joined = NULL;
 	cl_http_request_t q;
 	menuqc_request_t *r;
 	float id;
-	int self;
+	int self, buf;
 
 	if (!vm) {
 		return;
@@ -165,10 +167,12 @@ static void MenuQC_Uri_Get(void)
 		Con_Printf("MenuQC: uri_get(\"%s\", %g): too many requests on their way\n", url, id);
 		return;
 	}
-	// There are no string buffers to take a body from.
-	if (*type && vm->argc > 4 && Q_ftoi(vm->globals[OFS_PARM4])) {
-		Con_DPrintf("MenuQC: uri_post: no such string buffer\n");
-		return;
+	if (*type && vm->argc > 4 && (buf = Q_ftoi(vm->globals[OFS_PARM4]))) {
+		if (!(joined = CSQC_Client_BufImplode(vm, buf, data))) {
+			Con_DPrintf("MenuQC: uri_post: no such string buffer\n");
+			return;
+		}
+		data = joined;
 	}
 	self = PR1VM_FindGlobal(vm, "self");
 	r = (menuqc_request_t *)Q_malloc(sizeof(*r));
@@ -185,7 +189,9 @@ static void MenuQC_Uri_Get(void)
 	q.timeout = MENUQC_WEB_TIMEOUT;
 	q.done = MenuQC_WebDone;
 	q.ctx = r;
-	if (!(r->http = CL_HTTP_Start(&q))) {
+	r->http = CL_HTTP_Start(&q); // copies the body
+	Q_free(joined);
+	if (!r->http) {
 		Q_free(r);
 		return;
 	}

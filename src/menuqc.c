@@ -120,7 +120,9 @@ static void MenuQC_SetBind(int key, const char *binding)
 }
 
 // The user installed the module: it sees and sets their binds, not one csprogs.dat put over them.
-static const csqcvm_rules_t s_menu_rules = { "MenuQC", MenuQC_CreateModCvar, NULL, true, Key_UserBinding, MenuQC_SetBind };
+static const csqcvm_rules_t s_menu_rules = {
+	"MenuQC", MenuQC_CreateModCvar, NULL, true, Key_UserBinding, MenuQC_SetBind, MenuQC_LimitMessage
+};
 
 // The menu has no state frames: fail as on an unknown opcode.
 static void MenuQC_StateOp(pr1vm_t *vm, float frame, func_t func)
@@ -162,6 +164,7 @@ static void MenuQC_Free(void)
 	MenuQC_RemoveCommands();
 	PR1VM_UnLoad(&s_menu.vm);
 	CSQC_Client_FreeTempStrings(&s_menu.strpool);
+	CSQC_Client_BufReset(&s_menu.strpool);
 	Q_free(s_menu.globals_owned);
 	MenuQC_FreeScene();
 	MenuQC_FreeEnts();

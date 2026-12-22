@@ -4443,8 +4443,8 @@ static const struct {
 	{ "DP_QC_SPRINTF", { { 627, 627 } } },
 	{ "DP_QC_STRFTIME", { { 478, 478 } } },
 	{ "DP_QC_STRINGBUFFERS", {
-		{ 460, 0 }, { 461, 0 }, { 462, 0 }, { 463, 0 }, { 464, 0 }, { 465, 0 }, { 466, 0 }, { 467, 0 },
-		{ 468, 0 }, { 469, 0 }
+		{ 460, 440 }, { 461, 441 }, { 462, 442 }, { 463, 443 }, { 464, 444 }, { 465, 445 }, { 466, 446 },
+		{ 467, 447 }, { 468, 448 }, { 469, 449 }
 	} },
 	{ "DP_QC_STRINGCOLORFUNCTIONS", { { 476, 476 }, { 477, 477 } } },
 	{ "DP_QC_STRING_CASE_FUNCTIONS", { { 480, 480 }, { 481, 481 } } },
@@ -8506,6 +8506,16 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 343, (builtin_t)CSQC_Setcursormode); // #343 void(float usecursor, optional string cursorimage, optional vector hotspot) setcursormode
 	PR1VM_RegisterBuiltin(vm, 353, (builtin_t)CSQC_Wasfreed); // #353 float(entity e) wasfreed
 	PR1VM_RegisterBuiltin(vm, 354, (builtin_t)CSQC_Serverkey); // #354 string(string key) serverkey
+	PR1VM_RegisterBuiltin(vm, 440, (builtin_t)CSQC_Buf_Create); // #440 strbuf(optional string type, optional float flags) buf_create
+	PR1VM_RegisterBuiltin(vm, 441, (builtin_t)CSQC_Buf_Del); // #441 void(strbuf bufhandle) buf_del
+	PR1VM_RegisterBuiltin(vm, 442, (builtin_t)CSQC_Buf_Getsize); // #442 float(strbuf bufhandle) buf_getsize
+	PR1VM_RegisterBuiltin(vm, 443, (builtin_t)CSQC_Buf_Copy); // #443 void(strbuf bufhandle_from, strbuf bufhandle_to) buf_copy
+	PR1VM_RegisterBuiltin(vm, 444, (builtin_t)CSQC_Buf_Sort); // #444 void(strbuf bufhandle, float sortprefixlen, float backward) buf_sort
+	PR1VM_RegisterBuiltin(vm, 445, (builtin_t)CSQC_Buf_Implode); // #445 string(strbuf bufhandle, string glue) buf_implode
+	PR1VM_RegisterBuiltin(vm, 446, (builtin_t)CSQC_Bufstr_Get); // #446 string(strbuf bufhandle, float string_index) bufstr_get
+	PR1VM_RegisterBuiltin(vm, 447, (builtin_t)CSQC_Bufstr_Set); // #447 void(strbuf bufhandle, float string_index, string str) bufstr_set
+	PR1VM_RegisterBuiltin(vm, 448, (builtin_t)CSQC_Bufstr_Add); // #448 float(strbuf bufhandle, string str, float order) bufstr_add
+	PR1VM_RegisterBuiltin(vm, 449, (builtin_t)CSQC_Bufstr_Free); // #449 void(strbuf bufhandle, float string_index) bufstr_free
 	PR1VM_RegisterBuiltin(vm, 451, (builtin_t)CSQC_Iscachedpic); // #451 float(string name) iscachedpic
 	PR1VM_RegisterBuiltin(vm, 452, (builtin_t)CSQC_Precache_Pic); // #452 string(string name, optional float flags) precache_pic
 	PR1VM_RegisterBuiltin(vm, 453, (builtin_t)CSQC_Freepic); // #453 void(string name) free_pic
