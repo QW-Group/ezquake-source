@@ -656,6 +656,9 @@ static qbool CSQCVM_AutocvarApply(pr1vm_t *vm, const csqcvm_autocvar_t *ac, cons
 	if (ac->type == ev_float) {
 		g[0] = var->value;
 	}
+	else if (ac->type == CSQCVM_EV_INTEGER) {
+		*(int *)g = var->integer;
+	}
 	else if (ac->type == ev_vector) {
 		const char *s = var->string;
 		int i;
@@ -725,6 +728,10 @@ void CSQCVM_FindAutocvars(pr1vm_t *vm)
 			if (!value) {
 				value = "";
 			}
+		}
+		else if (type == CSQCVM_EV_INTEGER) {
+			snprintf(buf, sizeof(buf), "%d", *(int *)g);
+			value = buf;
 		}
 		else {
 			continue;
