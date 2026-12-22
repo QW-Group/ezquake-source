@@ -7329,6 +7329,11 @@ static void CSQC_Entityfieldtype(void)
 	vm->globals[OFS_RETURN] = f ? f->type : 0;
 }
 
+static qbool CSQC_Is_Integral(float f)
+{
+	return f >= -2147483648.0f && f < 2147483648.0f && f == (float)(int)f;
+}
+
 // A field value as entity text holds it. buf is for the types that have no text of
 // their own.
 static const char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, char *buf, size_t size)
@@ -7347,6 +7352,13 @@ static const char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, cha
 			snprintf(buf, size, "entity %d", v[0] / vm->edict_size);
 			break;
 		case ev_float:
+			if (CSQC_Is_Integral(f[0])) {
+				snprintf(buf, size, "%d", (int)f[0]);
+			}
+			else {
+				snprintf(buf, size, "%f", f[0]);
+			}
+			break;
 		default:
 			CSQC_Q_Ftoa(buf, size, f[0]);
 			break;
