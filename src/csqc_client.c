@@ -443,33 +443,30 @@ qbool CSQC_Client_AllowWireModelName(const char *name)
 // module unload. A hostile module could otherwise create unbounded cvars or names
 // with metacharacters that end up in the user config.
 #define CSQC_MAX_MODULE_CVARS 256
-static char s_module_cvars[CSQC_MAX_MODULE_CVARS][128];
+static char s_module_cvars[CSQC_MAX_MODULE_CVARS][CSQCVM_MAX_NAME];
 static int s_module_cvar_count;
 
-static qbool CSQC_Client_ValidModuleCvarName(const char *name)
+qbool CSQCVM_ValidName(const char *name)
 {
-	static const char *bad = "\" ;$\\^";
-	int i;
+	const unsigned char *s = (const unsigned char *)name;
+	int len;
 
-	if (!name || !name[0] || strlen(name) >= 128) {
+	if (!s) {
 		return false;
 	}
-	if (strchr(name, '\r') || strchr(name, '\n') || strchr(name, '\t')) {
-		return false;
-	}
-	for (i = 0; bad[i]; i++) {
-		if (strchr(name, bad[i])) {
+	for (len = 0; s[len]; len++) {
+		if (len >= CSQCVM_MAX_NAME - 1 || s[len] <= ' ' || strchr("\"$;^\\", s[len])) {
 			return false;
 		}
 	}
-	return true;
+	return len > 0;
 }
 
 static qbool CSQC_Client_RegisterModuleCvar(const char *name)
 {
 	int i;
 
-	if (!CSQC_Client_ValidModuleCvarName(name)) {
+	if (!CSQCVM_ValidName(name)) {
 		return false;
 	}
 	for (i = 0; i < s_module_cvar_count; i++) {
@@ -480,7 +477,7 @@ static qbool CSQC_Client_RegisterModuleCvar(const char *name)
 	if (s_module_cvar_count >= CSQC_MAX_MODULE_CVARS) {
 		return false;
 	}
-	strlcpy(s_module_cvars[s_module_cvar_count], name, 128);
+	strlcpy(s_module_cvars[s_module_cvar_count], name, sizeof(s_module_cvars[0]));
 	s_module_cvar_count++;
 	return true;
 }
@@ -716,7 +713,7 @@ static void CSQC_Client_FindAutocvars(pr1vm_t *vm)
 			continue;
 		}
 		if (!var) {
-			if (s_autocvars_created >= CSQC_MAX_AUTOCVARS || !CSQC_Client_ValidModuleCvarName(name) ||
+			if (s_autocvars_created >= CSQC_MAX_AUTOCVARS || !CSQCVM_ValidName(name) ||
 				Cmd_Exists((char *)name) || Cmd_FindAlias(name)) {
 				continue;
 			}
@@ -1808,6 +1805,11 @@ void CSQC_Client_RegisterCommand(const char *cmd)
 		if (!strcmp(s_csqc.cmds[i], cmd)) {
 			return;     // already registered
 		}
+	}
+
+	if (!CSQCVM_ValidName(cmd)) {
+		Con_DPrintf("CSQC: registercommand: not a usable name\n");
+		return;
 	}
 
 	// Reject a name that collides with an existing cvar: commands resolve before

@@ -85,6 +85,11 @@ qbool CSQCVM_HasExtension(pr1vm_t *vm, const char *name, qbool menu);
 // rejections ("CSQC: csprogs.dat"). The host pads vm->globals by two zero words.
 qbool PR1VM_LoadClientV6(pr1vm_t *vm, const byte *data, int filesize, const char *label, const csqcvm_namedbuiltins_t *named);
 
+// A name a module may give a cvar or a command: shorter than CSQCVM_MAX_NAME, and none
+// of the characters that end or change a word on a command line or in a config.
+#define CSQCVM_MAX_NAME 128
+qbool CSQCVM_ValidName(const char *name);
+
 // Builtin argument and return helpers on the executing VM (PR1VM_Active); idx
 // counts arguments, ofs is a globals offset (OFS_PARM0, ...).
 pr1vm_t *CSQCVM_Active(void);
