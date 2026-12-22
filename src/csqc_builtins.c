@@ -7422,13 +7422,38 @@ static char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, char *buf
 	return buf;
 }
 
+// "name", or "0:name" as CSQC_Entfield_String writes it; 0 for none.
+static int CSQC_Find_Function(pr1vm_t *vm, const char *s)
+{
+	const char *colon = strchr(s, ':'), *name;
+	int i;
+
+	if (colon) {
+		if (atoi(s)) {
+			return 0;
+		}
+		s = colon + 1;
+	}
+	for (i = 1; i < vm->progs->numfunctions; i++) {
+		name = CSQC_Client_GetString(vm, vm->functions[i].s_name);
+		if (name && !strcmp(name, s)) {
+			return i;
+		}
+	}
+	return 0;
+}
+
 // The reverse; false when s is no value of the type.
 static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, char *s)
 {
 	float *f = (float *)v;
 	float vec[3] = { 0, 0, 0 };
-	int i;
+	const csqcvm_entfield_t *fields;
+	int i, count;
 
+	if (!s) {
+		s = "";
+	}
 	switch (type) {
 		case ev_string:
 			// An ordinary temp string: the GC keeps it alive while the field (or
@@ -7436,22 +7461,51 @@ static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, char *s)
 			PR1VM_ClientSetString(vm, v, s);
 			return true;
 		case ev_vector:
-			if (!s || sscanf(s, "%f %f %f", &vec[0], &vec[1], &vec[2]) <= 0) {
+			if (sscanf(s, "%f %f %f", &vec[0], &vec[1], &vec[2]) <= 0) {
 				return false;
 			}
 			VectorCopy(vec, f);
 			return true;
 		case ev_entity:
-			if (s && !strncmp(s, "entity ", 7)) {
+			if (!strncmp(s, "entity ", 7)) {
 				s += 7; // the text of etos
 			}
-			i = s ? atoi(s) : 0;
+			i = atoi(s);
 			v[0] = (i > 0 && i < vm->max_edicts) ? i * vm->edict_size : 0;
 			return true;
 		case ev_float:
-		default:
-			f[0] = (s && s[0]) ? (float)atof(s) : 0;
+			f[0] = (float)atof(s);
 			return true;
+		case ev_function:
+			if (s[0] && s[1] == ':' && !s[2]) {
+				v[0] = 0;
+				return true;
+			}
+			i = CSQC_Find_Function(vm, s);
+			if (!i) {
+				Con_Printf("Can't find function %s\n", s);
+				return false;
+			}
+			v[0] = i;
+			return true;
+		case ev_field:
+			fields = CSQCVM_EntFields(vm, &count);
+			for (i = 0; i < count && strcmp(fields[i].name, s); i++) {
+			}
+			if (i == count) {
+				Con_Printf("Can't find field %s\n", s);
+				return false;
+			}
+			v[0] = fields[i].ofs;
+			return true;
+		case CSQCVM_EV_INTEGER:
+			v[0] = (int)strtol(s, NULL, 0);
+			return true;
+		case CSQCVM_EV_UINT:
+			v[0] = (int)strtoul(s, NULL, 0);
+			return true;
+		default:
+			return false;
 	}
 }
 
