@@ -20,6 +20,7 @@
 #include <strings.h>
 #endif
 #include "keys.h"
+#include "help.h"
 #include "qsound.h"
 #include "cl_tent.h"
 #include "r_part_script.h"
@@ -3547,27 +3548,35 @@ static void CSQC_Stoh(void)
 	*(int *)&vm->globals[OFS_RETURN] = (int)strtoul(s ? s : "", NULL, 16);
 }
 
+// The cvar a module reads, made without a value when missing; NULL when its name is
+// refused or reads of it are guarded.
+static cvar_t *CSQCVM_FindOrCreateCvar(pr1vm_t *vm, const char *name)
+{
+	cvar_t *v;
+
+	if (!name || !name[0]) {
+		return NULL;
+	}
+	v = Cvar_Find(name);
+	if (!v) {
+		v = CSQCVM_Rules(vm)->create_cvar(name, "");
+	}
+	return v && !(v->flags & CVAR_NOUNSAFEEXPAND) ? v : NULL;
+}
+
 /*
  string(string cvarname) cvar_defstring = #482
- Creates the cvar if missing; returns its default value ("" if none or read-guarded).
- A cvar made by registercvar(name, value) reports value as its default.
+ Creates the cvar if missing; "" when read-guarded. A cvar made by
+ registercvar(name, value) reports value as its default.
 */
 static void CSQC_Cvar_Defstring(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	char *name = CSQCVM_Str(OFS_PARM0);
 	cvar_t *v;
 	if (!vm) {
 		return;
 	}
-	if (CSQC_CvarReadDenied(name)) {
-		CSQCVM_SetRetStr("");
-		return;
-	}
-	v = (name && name[0]) ? Cvar_Find(name) : NULL;
-	if (!v && name && name[0]) {
-		v = CSQCVM_Rules(vm)->create_cvar(name, "");
-	}
+	v = CSQCVM_FindOrCreateCvar(vm, CSQCVM_Str(OFS_PARM0));
 	CSQCVM_SetRetStr((v && v->defaultvalue) ? v->defaultvalue : "");
 }
 
@@ -3576,7 +3585,7 @@ static void CSQC_Cvar_Defstring(void)
  Flags: EXISTS=1 SAVED=2 PRIVATE=4 ENGINE=8 HASDESCRIPTION=16 READONLY=32.
  SAVED = CVAR_ARCHIVE|CVAR_USER_ARCHIVE; PRIVATE = CVAR_NOTFROMSERVER or
  read-guarded (CVAR_NOUNSAFEEXPAND); ENGINE = not user/mod created; READONLY =
- CVAR_ROM. HASDESCRIPTION is never set (cvars have no description).
+ CVAR_ROM. HASDESCRIPTION is never set.
 */
 static void CSQC_Cvar_Type(void)
 {
@@ -3608,15 +3617,21 @@ static void CSQC_Cvar_Type(void)
 
 /*
  string(string cvarname) cvar_description = #518
- Always "": cvar_t has no description.
+ From the help files, "" without one or when read-guarded. Creates the cvar if missing.
 */
 static void CSQC_Cvar_Description(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	const char *desc = NULL;
+	cvar_t *v;
 	if (!vm) {
 		return;
 	}
-	CSQCVM_SetRetStr("");
+	v = CSQCVM_FindOrCreateCvar(vm, CSQCVM_Str(OFS_PARM0));
+	if (v) {
+		desc = Help_VarDescriptionText(v->name);
+	}
+	CSQCVM_SetRetStr(desc ? (char *)desc : "");
 }
 
 /*

@@ -22,6 +22,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 // variable description
 void Help_VarDescription (const char *varname, char* buf, size_t bufsize);
+// The help file's description text, NULL when there is none.
+const char *Help_VarDescriptionText(const char *varname);
 
 // initialize help system
 void Help_Init (void);
