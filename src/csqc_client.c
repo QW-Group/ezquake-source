@@ -779,11 +779,22 @@ qbool CSQC_Client_AllowModuleSound(const char *name)
 	return true;
 }
 
+static void CSQC_Client_LimitMessage(const char *fmt, ...)
+{
+	char msg[1024];
+	va_list args;
+
+	va_start(args, fmt);
+	vsnprintf(msg, sizeof(msg), fmt, args);
+	va_end(args);
+	Con_DPrintf("%s", msg);
+}
+
 // The module comes from the server: its cvars and sounds are counted, binds that hold a
 // secret are hidden and the binds it sets are not saved.
 static const csqcvm_rules_t s_csqc_rules = {
 	"CSQC", CSQC_Client_CreateModuleCvar, CSQC_Client_AllowModuleSound, false, CSQC_GetBind, Key_SetBindingModule,
-	CSQC_Client_Abort
+	CSQC_Client_LimitMessage, CSQC_Client_Abort
 };
 
 // Extended CSQC stats 32..255 (clientstat/pointerstat from mvdsv). Standard 0..31
@@ -8844,8 +8855,9 @@ int CSQC_Client_BufGetSize(pr1vm_t *vm, int handle)
 
 #define CSQC_MAX_BUF_INDEX	(1024 * 1024)	// sanity limit
 
-static qbool CSQC_Client_BufEnsure(csqc_buf_t *b, int idx)
+static qbool CSQC_Client_BufEnsure(pr1vm_t *vm, csqc_buf_t *b, int idx)
 {
+	const csqcvm_rules_t *rules = ((const csqc_strpool_t *)vm->host_udata)->rules;
 	char **ns;
 	int ncap;
 
@@ -8853,7 +8865,7 @@ static qbool CSQC_Client_BufEnsure(csqc_buf_t *b, int idx)
 		return true;
 	}
 	if (idx > CSQC_MAX_BUF_INDEX) {
-		Con_DPrintf("CSQC: string buffer index %d outside sanity range\n", idx);
+		rules->limit_message("%s: string buffer index %d outside sanity range\n", rules->label, idx);
 		return false;
 	}
 	ncap = idx + 256;
@@ -8867,11 +8879,11 @@ static qbool CSQC_Client_BufEnsure(csqc_buf_t *b, int idx)
 	return true;
 }
 
-static qbool CSQC_Client_BufStore(csqc_buf_t *b, int idx, const char *s)
+static qbool CSQC_Client_BufStore(pr1vm_t *vm, csqc_buf_t *b, int idx, const char *s)
 {
 	char *c;
 
-	if (idx < 0 || !CSQC_Client_BufEnsure(b, idx)) {
+	if (idx < 0 || !CSQC_Client_BufEnsure(vm, b, idx)) {
 		return false;
 	}
 	c = Q_strdup(s ? s : "");
@@ -8903,7 +8915,7 @@ int CSQC_Client_BufAdd(pr1vm_t *vm, int handle, const char *s, int order)
 			}
 		}
 	}
-	return CSQC_Client_BufStore(b, idx, s) ? idx : -1;
+	return CSQC_Client_BufStore(vm, b, idx, s) ? idx : -1;
 }
 
 const char *CSQC_Client_BufGet(pr1vm_t *vm, int handle, int idx)
@@ -8920,7 +8932,7 @@ int CSQC_Client_BufSet(pr1vm_t *vm, int handle, int idx, const char *s)
 {
 	csqc_buf_t *b = CSQC_Client_BufAt(vm, handle);
 
-	return b ? CSQC_Client_BufStore(b, idx, s) : 0;
+	return b ? CSQC_Client_BufStore(vm, b, idx, s) : 0;
 }
 
 // Leaves a hole; later indices and num stay put.

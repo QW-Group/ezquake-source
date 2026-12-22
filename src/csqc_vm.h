@@ -63,6 +63,7 @@ typedef struct csqcvm_rules_s {
 	// The bind of a key, NULL for none and for one the module may not see.
 	char *(*get_bind)(int key);
 	void (*set_bind)(int key, const char *binding);
+	void (*limit_message)(const char *fmt, ...); // the module ran into one of our limits
 	void (*fatal)(const char *msg); // a bad entity argument; NULL: PR_RunError
 } csqcvm_rules_t;
 
