@@ -26,6 +26,7 @@
 #include "r_part_script.h"
 #include "gl_model.h"
 #include "r_buffers.h"
+#include "r_local.h"
 #include "tr_types.h"
 #include "crc.h"
 #include "sha1.h"
@@ -6864,17 +6865,46 @@ static void CSQC_Getmousetarget(void)
 	vm->globals[OFS_RETURN] = CSQC_Client_CSQCCursor() ? 2 : 1;
 }
 
-/* vector(float vidmode, optional float forfullscreen) getresolution = #608 -
-   returns the current resolution (mode list is not enumerated) */
+/*
+ vector(float vidmode, optional float forfullscreen) getresolution = #608
+ The sizes of the display's modes, smallest first, -1 for the desktop's; z is the pixel
+ aspect. '0 0 0' past the last. Windowed or fullscreen, the list is the same.
+*/
 static void CSQC_Getresolution(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	int mode, i, w, h, hz, width = 0, height = 0;
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN + 0] = vid.width;
-	vm->globals[OFS_RETURN + 1] = vid.height;
-	vm->globals[OFS_RETURN + 2] = 0;
+	mode = Q_ftoi(vm->globals[OFS_PARM0]);
+	if (mode == -1) {
+		const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(VID_GetDisplayID(VID_DisplayNumber(r_fullscreen.integer == 1)));
+
+		if (desktop) {
+			width = VID_DisplayModePixelWidth(desktop);
+			height = VID_DisplayModePixelHeight(desktop);
+		}
+	}
+	else if (mode >= 0) {
+		// The engine lists the largest first, and a size once for each refresh rate.
+		for (i = VID_GetModeIndexCount() - 1; i >= 0 && VID_GetModeInfo(i, &w, &h, &hz); i--) {
+			if (w == width && h == height) {
+				continue;
+			}
+			width = w;
+			height = h;
+			if (--mode < 0) {
+				break;
+			}
+		}
+		if (mode >= 0) {
+			width = height = 0;
+		}
+	}
+	vm->globals[OFS_RETURN + 0] = width;
+	vm->globals[OFS_RETURN + 1] = height;
+	vm->globals[OFS_RETURN + 2] = width && height ? 1 : 0;
 }
 
 /* vector() getbindmaps = #631 - no bindmaps: (0,0,0) */
