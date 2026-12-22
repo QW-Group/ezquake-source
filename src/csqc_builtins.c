@@ -6799,42 +6799,72 @@ static void CSQC_Argv_End_Index(void)
  modifiers or video mode enumeration; those builtins are no-ops or approximations.
 */
 
-/* string(float keynum) getkeybind = #342 - bound command or "" */
+// Bind maps 1 to 8 hold no binds here. Any other number is the map in use, except that
+// getkeybind has nothing above 8 either.
+#define CSQCVM_ALT_BINDMAPS 8
+
+// Shift, alt and ctrl combinations: a key's one bind runs with any of them held.
+#define CSQCVM_MODIFIER_STATES 8
+
+static int CSQCVM_OptionalInt(const pr1vm_t *vm, int arg, int value)
+{
+	return vm->argc > arg ? Q_ftoi(vm->globals[OFS_PARM0 + arg * 3]) : value;
+}
+
+/*
+ string(float keynum, optional float bindmap, optional float modifier) getkeybind = #342
+ Every modifier state reads the key's bind.
+*/
 static void CSQC_Getkeybind(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int keynum;
+	int keynum, bindmap, modifier;
 	if (!vm) {
 		return;
 	}
 	keynum = CSQCVM_KeyArg(vm, OFS_PARM0);
+	bindmap = CSQCVM_OptionalInt(vm, 1, 0);
+	modifier = bindmap < 0 ? 0 : CSQCVM_OptionalInt(vm, 2, 0);
+	if (bindmap > 0 || modifier < 0 || modifier >= CSQCVM_MODIFIER_STATES) {
+		keynum = -1;
+	}
 	CSQCVM_SetRetStr(keynum >= 0 ? CSQCVM_Rules(vm)->get_bind(keynum) : NULL);
 }
 
-/* void(float keynum, string binding, optional float bindmap) setkeybind = #630 */
-
+/*
+ void(float keynum, string binding, optional float bindmap, optional float modifier) setkeybind = #630
+ Modifier -1 (all states, the default) and 0 set the bind; a bind for one state only is ignored.
+*/
 static void CSQC_Setkeybind(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int keynum;
+	int keynum, bindmap, modifier;
 	char *binding;
 	if (!vm) {
 		return;
 	}
 	keynum = CSQCVM_KeyArg(vm, OFS_PARM0);
 	binding = CSQCVM_Str(OFS_PARM1);
+	bindmap = CSQCVM_OptionalInt(vm, 2, 0);
+	modifier = CSQCVM_OptionalInt(vm, 3, -1);
+	if ((bindmap > 0 && bindmap <= CSQCVM_ALT_BINDMAPS) || (modifier != 0 && modifier != -1)) {
+		return;
+	}
 	if (keynum >= 0) {
 		CSQCVM_Rules(vm)->set_bind(keynum, binding ? binding : "");
 	}
 }
 
 // The keys bound to command, alone or followed by arguments or another command.
-static int CSQCVM_FindKeys(const pr1vm_t *vm, const char *command, int *keys, int max)
+static int CSQCVM_FindKeys(const pr1vm_t *vm, const char *command, int bindmap, int *keys, int max)
 {
 	size_t len = strlen(command);
 	const char *b;
 	int key, count = 0;
 
+	if (bindmap > 0 && bindmap <= CSQCVM_ALT_BINDMAPS) {
+		return 0;
+	}
 	for (key = 0; key < CSQCVM_NUMKEYS && count < max; key++) {
 		b = CSQCVM_Rules(vm)->get_bind(key);
 		if (b && !strncmp(b, command, len) && (!b[len] || b[len] == ' ' || b[len] == ';')) {
@@ -6864,7 +6894,7 @@ static void CSQC_Findkeysforcommand(void)
 		return;
 	}
 	command = CSQCVM_Str(OFS_PARM0);
-	count = CSQCVM_FindKeys(vm, command ? command : "", keys, CSQCVM_FINDKEYS);
+	count = CSQCVM_FindKeys(vm, command ? command : "", CSQCVM_OptionalInt(vm, 1, 0), keys, CSQCVM_FINDKEYS);
 	for (i = 0; i < count || i < CSQCVM_FINDKEYS_MIN; i++) {
 		o += snprintf(buf + o, sizeof(buf) - o, " '%d'", i < count ? CSQC_Client_KeynumToQC(keys[i]) : -1);
 	}
@@ -7865,7 +7895,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 515, (builtin_t)CSQC_Argv_Start_Index); // #515 float(float idx) argv_start_index
 	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
 
-	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum) getkeybind (EXT_CSQC)
+	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum, optional float bindmap, optional float modifier) getkeybind (EXT_CSQC)
 	PR1VM_RegisterBuiltin(vm, 520, (builtin_t)CSQC_Keynumtostring); // #520 string(float keynum) keynumtostring_omgwtf
 	PR1VM_RegisterBuiltin(vm, 521, (builtin_t)CSQC_Findkeysforcommand); // #521 string(string command, optional float bindmap) findkeysforcommand
 	PR1VM_RegisterBuiltin(vm, 603, (builtin_t)CSQC_Setmousetarget); // #603 void(float trg) setmousetarget
@@ -7874,7 +7904,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 609, (builtin_t)CSQC_Keynumtostring); // #609 string(float keynum) keynumtostring_menu
 	PR1VM_RegisterBuiltin(vm, 610, (builtin_t)CSQC_Findkeysforcommand); // #610 string(string command, optional float bindmap) findkeysforcommand_dp
 	PR1VM_RegisterBuiltin(vm, 614, (builtin_t)CSQC_Stringtokeynum); // #614 float(string key) stringtokeynum_menu
-	PR1VM_RegisterBuiltin(vm, 630, (builtin_t)CSQC_Setkeybind); // #630 void(float keynum, string binding, optional float bindmap) setkeybind
+	PR1VM_RegisterBuiltin(vm, 630, (builtin_t)CSQC_Setkeybind); // #630 void(float keynum, string binding, optional float bindmap, optional float modifier) setkeybind
 	PR1VM_RegisterBuiltin(vm, 631, (builtin_t)CSQC_Getbindmaps); // #631 vector() getbindmaps
 	PR1VM_RegisterBuiltin(vm, 632, (builtin_t)CSQC_Setbindmaps); // #632 float(vector bindmaps) setbindmaps
 
