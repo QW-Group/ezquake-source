@@ -49,6 +49,38 @@ int Sys_remove (char *path)
 	return remove(path);
 }
 
+FILE *Sys_FOpenRegular(const char *path)
+{
+	FILE *file = NULL;
+	struct _stat st;
+	int fd;
+
+	// Reject device and pipe paths before a CRT open can wait for them.
+	if (_stat(path, &st))
+		return NULL;
+	if ((st.st_mode & _S_IFMT) != _S_IFREG) {
+		errno = EINVAL;
+		return NULL;
+	}
+	fd = _open(path, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+	if (fd < 0) {
+		return NULL;
+	}
+	if (_fstat(fd, &st) == 0) {
+		if ((st.st_mode & _S_IFMT) == _S_IFREG)
+			file = _fdopen(fd, "rb");
+		else
+			errno = EINVAL;
+	}
+	if (!file) {
+		int error = errno;
+
+		_close(fd);
+		errno = error;
+	}
+	return file;
+}
+
 FILE *Sys_FOpenExclusive(const char *path)
 {
 	// Legacy MSVCRT does not support the exclusive "x" mode in fopen.
@@ -323,6 +355,11 @@ char * Sys_getcwd (char *buf, int bufsize)
         return buf;
     else
         return NULL;
+}
+
+qbool Sys_AbsolutePath(const char *path, char *absolute, size_t size)
+{
+	return *path && _fullpath(absolute, path, size) != NULL;
 }
 
 char *Sys_fullpath(char *absPath, const char *relPath, int maxLength)

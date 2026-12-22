@@ -139,6 +139,12 @@ void UI_DrawBox(int x, int y, int w, int h)
 	Draw_TextBox(x, y, w / 8 - 1, h / 8 - 1);
 }
 
+void UI_DrawHintBox(int x, int y, int w, int h)
+{
+	UI_DrawColoredAlphaBox(x, y, w, h, RGBA_TO_COLOR(92, 75, 43, 220));
+	UI_DrawColoredAlphaBox(x + 1, y + 1, w - 2, h - 2, RGBA_TO_COLOR(24, 21, 18, 245));
+}
+
 qbool UI_PrintTextBlock(int x, int y, int w, int h, const char* text, qbool red)
 {
 	int letters_per_line = w / 8;	// Letters per line.

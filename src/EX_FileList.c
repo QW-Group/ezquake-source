@@ -1411,7 +1411,6 @@ qbool FL_Mouse_Event(filelist_t *fl, const mouse_state_t *ms)
 }
 
 //
-// This is used only in FL_Draw below, EX_browser.c has Add_Column2
 //
 static void Add_Column(char *line, int *pos, char *t, int w)
 {

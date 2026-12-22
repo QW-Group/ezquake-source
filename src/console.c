@@ -40,6 +40,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "fonts.h"
 #include "rulesets.h"
 #include "menu.h"
+#include "sb_backend.h"
 
 #define     MINIMUM_CONBUFSIZE     (1 << 15)
 #define     DEFAULT_CONBUFSIZE     (1 << 16)
@@ -242,6 +243,8 @@ void Con_ToggleConsole_f (void) {
 		if (!SCR_NEED_CONSOLE_BACKGROUND)
 			key_dest = key_dest_beforecon;
 	} else {
+		if (key_dest == key_menu && m_state == m_multiplayer)
+			SB_BackendCancelAdd();
 		key_dest_beforecon = key_dest;
 		key_dest = key_console;
 

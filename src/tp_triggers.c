@@ -100,7 +100,7 @@ f_trigger_t f_triggers[] = {
  
 #define num_f_triggers	(sizeof(f_triggers) / sizeof(f_triggers[0]))
  
-void TP_ExecTrigger (const char *trigger)
+static void TP_QueueTrigger(const char *trigger, qbool insert)
 {
 	int i, j, numteammates = 0;
 	cmd_alias_t *alias;
@@ -133,12 +133,27 @@ void TP_ExecTrigger (const char *trigger)
  
 	if ((alias = Cmd_FindAlias (trigger))) {
 		if (!(f_triggers[i].restricted && Rulesets_RestrictTriggers ())) {
-			Cbuf_AddTextEx(alias->flags & ALIAS_SERVER ? &cbuf_svc : &cbuf_main,
-				va("%s\n", alias->value));
+			cbuf_t *target = alias->flags & ALIAS_SERVER ? &cbuf_svc : &cbuf_main;
+			const char *text = va("%s\n", alias->value);
+
+			if (insert && target == &cbuf_main)
+				Cbuf_InsertTextEx(target, text);
+			else
+				Cbuf_AddTextEx(target, text);
 		}
 	}
 }
  
+void TP_ExecTrigger(const char *trigger)
+{
+	TP_QueueTrigger(trigger, false);
+}
+
+void TP_InsertTrigger(const char *trigger)
+{
+	TP_QueueTrigger(trigger, true);
+}
+
 /******************************* SOUND TRIGGERS *******************************/
  
 //Find and execute sound triggers. A sound trigger must be terminated by either a CR or LF.

@@ -47,7 +47,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define ADDSET_NUMBER(label, var, min, max, step) { stt_num, label, false, &var, min, max, step, NULL, NULL, NULL, NULL }
 
 // intnumber: same like number, but we change a "int", not a "cvar_t"
-#define ADDSET_INTNUMBER(label, var, min, max, step) { stt_intnum, label, false, (cvar_t *) &var, min, max, step, NULL, NULL, NULL, NULL }
+#define ADDSET_INTNUMBER_HELP(text, var, low, high, increment, help) \
+	{ .type = stt_intnum, .label = text, .cvar = (cvar_t *)&(var), \
+	  .min = low, .max = high, .step = increment, .description = help }
+#define ADDSET_INTNUMBER(label, var, min, max, step) ADDSET_INTNUMBER_HELP(label, var, min, max, step, NULL)
 
 // enum: custom name for each custom value .. works like "named", but you specify the range of values too
 #define ADDSET_ENUM(label, var, strs) { stt_enum, label, false, &var, 0, (sizeof(strs)/sizeof(char*))/2-1, 1, NULL, NULL, NULL, strs }
@@ -141,6 +144,7 @@ typedef struct {
 	int width;                 // last drawn width
 	int height;                // last drawn height
 	qbool mini;                // minimalistic version (doesn't display help and has infinite scrolling)
+	const cvar_t *compact_help; // optional visibility toggle for the compact bottom help box
 } settings_page;
 
 char* SettingColorName(int color);

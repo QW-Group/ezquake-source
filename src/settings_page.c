@@ -502,13 +502,14 @@ static void RecalcPositions(settings_page* page)
 
 static int Setting_DrawHelpBox(int x, int y, int w, int h, settings_page* page, qbool full)
 {
-	setting* s;
+	const setting *s = &page->settings[page->marked];
 	char buf[2048];
 	const char *helptext = "";
 	int maxh;
 	const char *cp;
-
-	s = page->settings + page->marked;
+	int padding_y = page->compact_help ? LETW / 2 : LETW;
+	int title_height = full && page->compact_help && s->label && s->label[0] ? LINEHEIGHT : 0;
+	int text_height;
 
 	switch (s->type) {
 		case stt_bool:
@@ -545,17 +546,31 @@ static int Setting_DrawHelpBox(int x, int y, int w, int h, settings_page* page, 
 		maxh = (int) ((((double) strlen(helptext) / (w / LETW - 2)) + 2) * 1.33) * LETW;
 		cp = helptext;
 		while (*cp) { if (*cp++ == '\n') maxh += LETW; } // add new line for each newline
-		maxh = max((HELPLINES + 2) * LETW, maxh);
+		maxh = max((HELPLINES + 2) * LETW, maxh) + title_height;
 		if (maxh < h) {
 			y += h - maxh;
 			h = maxh;
 		}
 	}
 
-	UI_DrawBox(x, y, w, h);
+	text_height = h - padding_y * 2 - title_height;
+	if (page->compact_help) {
+		UI_DrawHintBox(x, y, w, h);
+		if (!full)
+			text_height -= LINEHEIGHT;
+	} else {
+		UI_DrawBox(x, y, w, h);
+	}
 
-	if (!UI_PrintTextBlock(x + LETW, y + LETW, w - LETW*2, h - LETW*2, helptext, false) && !full)
-		UI_Print(x + LETW, y + h - LETW, "Press [F1] to read more...", true);
+	if (title_height)
+		UI_Print(x + LETW, y + padding_y, va("%.*s", max(0, w / LETW - 2), s->label), true);
+
+	if (!UI_PrintTextBlock(x + LETW, y + padding_y + title_height, w - LETW*2, text_height, helptext, false) && !full) {
+		if (page->compact_help)
+			UI_Print(x + LETW, y + h - padding_y - LINEHEIGHT, "\x90" "F1\x91 Read more", false);
+		else
+			UI_Print(x + LETW, y + h - LETW, "Press [F1] to read more...", true);
+	}
 
 	return h;
 }
@@ -750,6 +765,8 @@ qbool Settings_Key(settings_page* tab, int key, wchar unichar)
 
 		case K_F1:
 		case K_INS:
+			     if (tab->compact_help && !tab->compact_help->integer)
+				     return false;
 			     switch (tab->mode) {
 				     case SPM_NORMAL: tab->mode = SPM_VIEWHELP; return true;
 				     case SPM_VIEWHELP: tab->mode = SPM_NORMAL; return true;
@@ -820,8 +837,10 @@ void Settings_Draw(int x, int y, int w, int h, settings_page* tab)
 	int ch;
 	//int nexttop;
 	int hbh = 0;	// help box height
+	int help_width = w;
+	qbool help_enabled = !tab->compact_help || tab->compact_help->integer;
 	setting *set;
-	qbool active;
+	qbool active, resized;
 	static qbool prev_adv_state = false;
 
 	if (!tab->count) return;
@@ -842,18 +861,25 @@ void Settings_Draw(int x, int y, int w, int h, settings_page* tab)
 	}
 
 	w -= tab->scrollbar->width;
+	if (!tab->compact_help)
+		help_width = w;
 
-	if (!tab->mini) {
+	if (!help_enabled && tab->mode == SPM_VIEWHELP)
+		tab->mode = SPM_NORMAL;
+	if (!tab->mini && help_enabled) {
 		if (tab->mode != SPM_VIEWHELP) {
 			hbh = HELPLINES * LINEHEIGHT;
-			h -= Setting_DrawHelpBox(x, y + h - hbh, w, hbh, tab, false);
+			h -= Setting_DrawHelpBox(x, y + h - hbh, help_width, hbh, tab, false);
 		} else {
 			hbh = h - LINEHEIGHT * 4;
-			h -= Setting_DrawHelpBox(x, y + h - hbh, w, hbh, tab, true);
+			h -= Setting_DrawHelpBox(x, y + h - hbh, help_width, hbh, tab, true);
 		}
 	}
 
+	resized = tab->compact_help && tab->mode == SPM_NORMAL && h != tab->height;
 	tab->width = w; tab->height = h;
+	if (resized && h >= STHeight(tab->settings + tab->marked))
+		CheckViewpoint(tab);
 
 	Settings_AdjustScrollBar(tab);
 	if (tab->height < Settings_PageHeight(tab))
@@ -908,6 +934,11 @@ qbool Settings_Mouse_Event(settings_page *page, const mouse_state_t *ms)
 {
 	int nmark;
 	int omark = page->marked;
+
+	if (page->compact_help && page->mode == SPM_NORMAL && !page->scrollbar->mouselocked && ms->y >= page->height) {
+		// Block activation via Settings_Key, but let key-up clear a press that closed F1 help.
+		return ms->button_down == 1;
+	}
 
 	// scrollbar associated with this page handles the event
 	// page has to be in normal mode and user is already scrolling or
@@ -980,6 +1011,7 @@ void Settings_Init(settings_page *page, setting *arr, int size, const char* name
 	page->mode = SPM_NORMAL;
 	page->scrollbar = ScrollBar_Create(NULL, name);
 	page->mini = false;
+	page->compact_help = NULL;
 
 	for (i = 0; i < size; i++) {
 		if (arr[i].type == stt_advmark) advancedmode = true;

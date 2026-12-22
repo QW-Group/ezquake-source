@@ -186,7 +186,8 @@
     "syntax": "\"locname\""
   },
   "addserver": {
-    "description": "Server Browser: This allows you to add a server to the UNBOUND source.\nThis can be used to quickly bookmark servers."
+    "description": "Adds a server to the temporary Unbound source and opens its card in the server browser.",
+    "syntax": "<address>"
   },
   "alias": {
     "description": "Used to create a reference to a command or list of commands.\nWhen used without parameters, displays all current aliases.",
@@ -408,7 +409,9 @@
     "syntax": "<address>"
   },
   "connectbr": {
-    "description": "Connects to given server via fastest available path (ping-wise)."
+    "description": "Connects using the best route available to the server browser. Uses the current spectator setting.",
+    "remarks": "Refresh with sb_findroutes 1 to calculate routes. The browser can also use its saved routes. If no route is ready for the address, the client tries a direct connection.",
+    "syntax": "<address>"
   },
   "contrast": {
     "description": "Legacy alias for the cvar `gl_contrast`. Contrast multiplier applied to the rendered framebuffer (typical range 1 to 3). Prefer `gl_contrast` in new configs."
@@ -1233,7 +1236,9 @@
     "syntax": "<address>"
   },
   "observebr": {
-    "description": "Connects to given server as spectator via fastest available path (ping-wise)."
+    "description": "Connects as a spectator using the same best route as connectbr.",
+    "remarks": "Refresh with sb_findroutes 1 to calculate routes. The browser can also use its saved routes. If no route is ready for the address, the client tries a direct connection.",
+    "syntax": "<address>"
   },
   "observeqtv": {
     "description": "Connects to a QTV stream for the specified server IP, or for the currently viewed server if no argument is given. Usage: `observeqtv [ip]`. Looks up the server address in the cached QTV list and issues a `qtvplay <link>` command when a matching entry is found. Requires the QTV list cache to be ready (run `qtv_update` first if not); prints an error if the cache is still being rebuilt, or \"No QTV stream address found for ...\" if no matching entry is in the cache."
@@ -1515,45 +1520,46 @@
   "say_team": {
     "description": "Broadcasts a string to teammates.\n\nExample:\nsay_team stop boring!"
   },
-  "sb_buildpingtree": {
-    "description": "Builds the ping tree used by the server browser to determine optimal routes to game servers via QW proxies. Runs a two-phase background process: Phase 1 initialises the tree and reads data from the server browser immediately; Phase 2 queries proxies for their ping data and runs Dijkstra's algorithm to compute shortest paths. Prints progress messages to the console. If a build is already in progress, prints \"Ping Tree is still being built...\" and returns without restarting."
+  "sb_cancel": {
+    "description": "Cancels pending source and server refreshes and route calculation. Clears the active routes."
   },
   "sb_pingsdump": {
-    "description": "Dumps a list of pairs (IP address, ping) into the console based on the current content of the Server Browser list."
+    "description": "Prints server addresses and their measured direct UDP ping in milliseconds."
   },
   "sb_proxygetpings": {
-    "description": "Queries a QW proxy server at the given IP address and prints the ping list it reports for all servers it knows about. Usage: `sb_proxygetpings <ip>`. Useful for diagnosing proxy-assisted ping measurements in the server browser. Output is written to the console and terminates with \"End of list.\""
+    "description": "Queries a QW proxy for the server pings it reports and prints them in the console.",
+    "syntax": "<address>"
   },
   "sb_refresh": {
-    "description": "Causes Server Browser refresh ping and status info for all servers."
+    "description": "Updates the selected sources and polls their servers. Use info to refresh status for the current or cached list, or supply a file to poll the addresses in that file.",
+    "remarks": "With info, a full refresh may be needed if no list is available. If sb_findroutes is enabled and routes are missing, info also pings the current servers to calculate routes.",
+    "syntax": "[info|file]"
   },
   "sb_sourceadd": {
-    "arguments": [
-      {
-        "description": "Name of the source",
-        "name": "name"
-      },
-      {
-        "description": "(IP) address of master server or filename of the server list file",
-        "name": "source"
-      },
-      {
-        "description": "\"master\" for master server or \"file\" for server list file",
-        "name": "type"
-      }
-    ],
-    "description": "Adds new server list source.",
-    "syntax": "<name> <source> <type>"
+    "description": "Adds a named file, HTTP list or UDP master to the source catalog. Once the catalog has been read, the command saves and selects the new source alongside the current selection. Earlier additions stay in memory and give precedence to definitions loaded from disk. Relative file names are read from ezquake/sb/ first, then from sb/ in the game search path. Absolute paths are used directly. If the type is omitted, HTTP and HTTPS URLs are treated as URL sources and other values as files.",
+    "syntax": "<name> <file|URL|address> [file|url|master]"
+  },
+  "sb_sourceedit": {
+    "description": "Adds or removes a numeric server address in a writable file source.",
+    "syntax": "<name> <add|remove> <numeric address>"
   },
   "sb_sourcemark": {
-    "description": "Marks \"source-name\" as selected server source list.",
+    "description": "Marks the named source as selected, keeping any other selections. Used when restoring the source selection from a config.",
     "syntax": "<source-name>"
   },
+  "sb_sourceselect": {
+    "description": "Selects only the named source.",
+    "syntax": "<name>"
+  },
   "sb_sourcesupdate": {
-    "description": "Reload server lists from all marked server sources."
+    "description": "Forces a reload of the selected source lists, including fresh master lists."
+  },
+  "sb_sourcetoggle": {
+    "description": "Toggles selection of the named source.",
+    "syntax": "<name>"
   },
   "sb_sourceunmarkall": {
-    "description": "Unmarks all servers sources."
+    "description": "Clears the source selection. Used when restoring the source selection from a config."
   },
   "score_difference": {
     "description": "HUD element which displays the frag difference between you (your team) and your enemy (enemy team)."

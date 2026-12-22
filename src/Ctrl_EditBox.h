@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef __CTRL_EDITBOX_H__
 #define __CTRL_EDITBOX_H__
 
-#define MAX_EDITTEXT 255
+#define MAX_EDITTEXT (MAX_OSPATH)
 
 typedef struct CEditBox_s
 {

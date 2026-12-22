@@ -27,7 +27,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "server.h"
 #endif
 #include "menu.h"
-#include "EX_browser.h"
 #include "Ctrl_Tab.h"
 #include "menu_demo.h"
 #include "menu_proxy.h"
@@ -278,6 +277,9 @@ static qbool M_Mouse_Select(const menu_window_t *uw, const mouse_state_t *m, int
 //=============================================================================
 
 void M_EnterMenu (int state) {
+	if (m_state == m_multiplayer && state != m_multiplayer)
+		Menu_MultiPlayer_CloseCard();
+
 	if (key_dest != key_menu) {
 		m_topmenu = state;
 		if (state != m_proxy) {
@@ -293,6 +295,8 @@ void M_EnterMenu (int state) {
 	key_dest = key_menu;
 	m_state = state;
 	m_entersound = true;
+	if (state == m_multiplayer)
+		Menu_MultiPlayer_Open();
 }
 
 static void M_ToggleHeadMenus(int type)
@@ -342,6 +346,8 @@ void M_LeaveMenu (int parent) {
 void M_LeaveMenus (void) {
 //	m_entersound = true; // fixme: which value we must set ???
 
+	if (m_state == m_multiplayer)
+		Menu_MultiPlayer_CloseCard();
 	m_topmenu = m_none;
 	m_state   = m_none;
 	key_dest  = key_game;
@@ -1254,7 +1260,7 @@ qbool M_MultiPlayerSub_Mouse_Event(const mouse_state_t *ms)
 }
 
 void M_Menu_Browser_f (void) {
-	M_EnterMenu(m_multiplayer);
+	Menu_MultiPlayer_SwitchToServersTab();
 }
 
 void M_Menu_MultiPlayer_f (void)
@@ -1290,7 +1296,6 @@ void M_Init (void) {
 	Cvar_Register(&menu_botmatch_mod_old);
 
 	Cvar_Register(&menu_marked_bgcolor);
-	Browser_Init();
 	Cvar_ResetCurrentGroup();
 	Menu_Help_Init();	// help_files module
 	Menu_Demo_Init();	// menu_demo module

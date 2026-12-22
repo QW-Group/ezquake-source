@@ -11,10 +11,10 @@ BUILD_LOG=/tmp/ezquake-build.log
 
 SKIP_DEPS="${SKIP_DEPS:-0}"
 
-PKGS_DEB="git cmake build-essential libsdl3-0 libsdl3-dev libjansson-dev libexpat1-dev libcurl4-openssl-dev libpng-dev libjpeg-dev libspeex-dev libspeexdsp-dev libopus-dev libfreetype-dev libsndfile1-dev libpcre2-dev libminizip-dev"
-PKGS_RPM="pcre2-devel cmake mesa-libGL-devel SDL3-devel make gcc jansson-devel expat-devel libcurl-devel libpng-devel libjpeg-turbo-devel speex-devel speexdsp-devel opus-devel freetype-devel libsndfile-devel minizip-devel"
-PKGS_ARCH="base-devel cmake libpng libjpeg-turbo sdl3 expat libcurl-compat freetype2 speex speexdsp opus jansson libsndfile minizip"
-PKGS_VOID="base-devel cmake SDL3-devel pcre2-devel jansson-devel expat-devel libcurl-devel libpng-devel libjpeg-turbo-devel speex-devel speexdsp-devel opus-devel freetype-devel libsndfile-devel minizip"
+PKGS_DEB="git cmake build-essential libsdl3-0 libsdl3-dev libjansson-dev libexpat1-dev libc-ares-dev libcurl4-openssl-dev libpng-dev libjpeg-dev libspeex-dev libspeexdsp-dev libopus-dev libfreetype-dev libsndfile1-dev libpcre2-dev libminizip-dev"
+PKGS_RPM="pcre2-devel cmake mesa-libGL-devel SDL3-devel make gcc jansson-devel expat-devel c-ares-devel libcurl-devel libpng-devel libjpeg-turbo-devel speex-devel speexdsp-devel opus-devel freetype-devel libsndfile-devel minizip-devel"
+PKGS_ARCH="base-devel cmake libpng libjpeg-turbo sdl3 expat c-ares libcurl-compat freetype2 speex speexdsp opus jansson libsndfile minizip"
+PKGS_VOID="base-devel cmake SDL3-devel pcre2-devel jansson-devel expat-devel c-ares-devel libcurl-devel libpng-devel libjpeg-turbo-devel speex-devel speexdsp-devel opus-devel freetype-devel libsndfile-devel minizip"
 
 CPU=$(uname -m | sed -e s/i.86/i386/ -e s/amd64/x86_64/ -e s/sun4u/sparc64/ -e s/arm.*/arm/ -e s/sa110/arm/ -e s/alpha/axp/)
 

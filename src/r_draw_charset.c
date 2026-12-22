@@ -815,6 +815,56 @@ static float Draw_TextCacheAddCharacter(float x, float y, wchar ch, float scale,
 	return FontCharacterWidthWide(ch, scale, proportional);
 }
 
+void Draw_SizedCharacter(float x, float y, int num, float width, float height, qbool flip_y)
+{
+	const mpic_t* pic = &char_textures[0].glyphs[(unsigned char)num];
+	byte white[4] = { 255, 255, 255, 255 };
+	float t = flip_y ? pic->th : pic->tl;
+	float tex_height = flip_y ? pic->tl - pic->th : pic->th - pic->tl;
+
+	if (R_TextureReferenceIsValid(pic->texnum)) {
+		R_DrawImage(x, y, width, height, pic->sl, t, pic->sh - pic->sl, tex_height, white, false, pic->texnum, true, false);
+	}
+}
+
+void Draw_StringVerticalGradient(float x, float y, const char* text, color_t top, color_t bottom)
+{
+	const charset_t* charset = &char_textures[0];
+	byte top_rgba[4], bottom_rgba[4];
+	byte colors[12][4];
+	int band, component;
+	int bands = sizeof(colors) / sizeof(colors[0]);
+	float width = charset->custom_scale_x * 8;
+	float height = charset->custom_scale_y * 8 / bands;
+
+	// Each band samples the same glyph atlas with the usual text filtering.
+	COLOR_TO_RGBA(top, top_rgba);
+	COLOR_TO_RGBA(bottom, bottom_rgba);
+	for (band = 0; band < bands; ++band) {
+		for (component = 0; component < 4; ++component) {
+			colors[band][component] = top_rgba[component] + (bottom_rgba[component] - top_rgba[component]) * band / (bands - 1);
+		}
+	}
+	for (; *text; ++text) {
+		wchar ch = char2wc((unsigned char)*text);
+
+		if (FontAlterCharCoordsWide(&x, &y, ch, false, 1, false)) {
+			const mpic_t* pic = &charset->glyphs[ch & 0xFF];
+			float tex_height;
+
+			if (!R_TextureReferenceIsValid(pic->texnum)) {
+				pic = &charset->glyphs['*'];
+			}
+			tex_height = (pic->th - pic->tl) / bands;
+			for (band = 0; band < bands; ++band) {
+				R_DrawImage(x, y + band * height, width, height, pic->sl, pic->tl + band * tex_height,
+					pic->sh - pic->sl, tex_height, colors[band], false, pic->texnum, true, false);
+			}
+			x += width;
+		}
+	}
+}
+
 // x, y					= Pixel position of char.
 // num					= The character to draw.
 // scale				= The scale of the character.
