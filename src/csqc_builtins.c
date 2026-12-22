@@ -7444,10 +7444,9 @@ static int CSQC_Find_Function(pr1vm_t *vm, const char *s)
 }
 
 // The reverse; false when s is no value of the type.
-static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, char *s)
+static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, const char *s)
 {
 	float *f = (float *)v;
-	float vec[3] = { 0, 0, 0 };
 	const csqcvm_entfield_t *fields;
 	int i, count;
 
@@ -7458,13 +7457,15 @@ static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, char *s)
 		case ev_string:
 			// An ordinary temp string: the GC keeps it alive while the field (or
 			// any other global/field) references it.
-			PR1VM_ClientSetString(vm, v, s);
+			PR1VM_ClientSetString(vm, v, (char *)s);
 			return true;
 		case ev_vector:
-			if (sscanf(s, "%f %f %f", &vec[0], &vec[1], &vec[2]) <= 0) {
-				return false;
+			// Every space ends a component, and one without a number is 0.
+			for (i = 0; i < 3; i++) {
+				f[i] = *s == ' ' ? 0 : (float)atof(s);
+				s = strchr(s, ' ');
+				s = s ? s + 1 : "";
 			}
-			VectorCopy(vec, f);
 			return true;
 		case ev_entity:
 			if (!strncmp(s, "entity ", 7)) {
