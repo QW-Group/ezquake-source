@@ -1023,7 +1023,7 @@ static qbool SB_ReplaceRoster(sb_browser_row_t *row, sb_roster_t *roster)
 		roster = NULL;
 		size = 0;
 	}
-	// The parser zeroes each roster allocation, including unused bytes in names.
+	// The parser zeroes each roster allocation, including unused bytes in names and skins.
 	changed = SB_RosterSize(old) != size || (size && memcmp(old, roster, size));
 	free((void *)old);
 	row->roster = roster;

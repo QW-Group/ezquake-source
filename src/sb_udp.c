@@ -378,6 +378,9 @@ static const char *SB_StatusNumber(const char *text, int *number)
 	return end;
 }
 
+// The card's scores follow the player records.
+SDL_COMPILE_TIME_ASSERT(sb_card_score_alignment, sizeof(sb_player_t) % sizeof(size_t) == 0);
+
 static sb_roster_t *SB_ParseRoster(char *lines, sb_server_info_t *status, size_t budget, qbool card)
 {
 	sb_roster_t *roster = NULL;
@@ -399,7 +402,7 @@ static sb_roster_t *SB_ParseRoster(char *lines, sb_server_info_t *status, size_t
 		scores = (sb_card_score_t *)(roster->players + count);
 	while (*lines) {
 		char *end = strchr(lines, '\n');
-		const char *field, *name, *name_end;
+		const char *field, *name, *name_end, *skin, *skin_end;
 		int userid, frags, ping, minutes, top, bottom;
 
 		*end = 0;
@@ -416,10 +419,10 @@ static sb_roster_t *SB_ParseRoster(char *lines, sb_server_info_t *status, size_t
 		if (*name != '"' || !(name_end = strchr(++name, '"')))
 			goto invalid;
 		field = name_end + 1;
-		field += strspn(field, " \t");
-		if (*field != '"' || !(field = strchr(field + 1, '"')))
+		skin = field + strspn(field, " \t");
+		if (*skin != '"' || !(skin_end = strchr(++skin, '"')))
 			goto invalid;
-		field = SB_StatusNumber(field + 1, &top);
+		field = SB_StatusNumber(skin_end + 1, &top);
 		if (field)
 			field = SB_StatusNumber(field, &bottom);
 		if (!field)
@@ -439,6 +442,12 @@ static sb_roster_t *SB_ParseRoster(char *lines, sb_server_info_t *status, size_t
 			++index;
 			player->userid = userid;
 			player->spectator = ping <= 0;
+			player->frags = frags;
+			player->minutes = minutes;
+			player->ping = ping;
+			player->top = top;
+			player->bottom = bottom;
+			memcpy(player->skin, skin, min((size_t)(skin_end - skin), sizeof(player->skin) - 1));
 			if (player->spectator) {
 				if (length >= 3 && !memcmp(name, "\\s\\", 3)) {
 					name += 3;
