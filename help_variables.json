@@ -19807,6 +19807,50 @@
       "group-id": "43",
       "type": "float"
     },
+    "sv_allowed_rulesets": {
+      "default": "",
+      "desc": "List allowed rulesets for players, separated by spaces, e.g. conservative smackdown. Leave empty to allow all rulesets.",
+      "group-id": "43",
+      "type": "string"
+    },
+    "sv_allowed_rulesets_action": {
+      "default": "0",
+      "desc": "Choose what happens when a player's ruleset does not match sv_allowed_rulesets.",
+      "group-id": "43",
+      "type": "enum",
+      "values": [
+        {
+          "description": "Reject the join request and show the player the allowed rulesets.",
+          "name": "0"
+        },
+        {
+          "description": "Allow the player to join and broadcast a warning to everyone.",
+          "name": "1"
+        }
+      ]
+    },
+    "sv_allowed_versions": {
+      "default": "",
+      "desc": "Set minimum client versions for players. Use >= to include the specified version or > to require a newer one. Both compare only major.minor.patch. Separate rules with ||, e.g. ezquake >= 3.6.9 || unezquake > 2.0.5. Leave empty to allow all clients.",
+      "group-id": "43",
+      "type": "string"
+    },
+    "sv_allowed_versions_action": {
+      "default": "0",
+      "desc": "Choose what happens when a player's client version does not match sv_allowed_versions.",
+      "group-id": "43",
+      "type": "enum",
+      "values": [
+        {
+          "description": "Reject the join request and show the player the allowed versions.",
+          "name": "0"
+        },
+        {
+          "description": "Allow the player to join and broadcast a warning to everyone.",
+          "name": "1"
+        }
+      ]
+    },
     "sv_allowlastscores": {
       "group-id": "43",
       "type": ""
