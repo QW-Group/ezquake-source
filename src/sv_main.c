@@ -209,10 +209,6 @@ cvar_t sv_serveme_fix = { "sv_serveme_fix", "1", CVAR_ROM };
 #ifdef FTE_PEXT_FLOATCOORDS
 cvar_t sv_bigcoords = {"sv_bigcoords", "", CVAR_SERVERINFO};
 #endif
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-// Only enabled on KTX mod (see sv_init)
-cvar_t sv_pext_mvdsv_serversideweapon = { "sv_pext_mvdsv_serversideweapon", "1" };
-#endif
 
 cvar_t sv_extlimits = { "sv_extlimits", "2" };
 
@@ -1728,7 +1724,7 @@ static void SVC_DirectConnect (void)
 #endif // PROTOCOL_VERSION_FTE2
 
 #ifdef PROTOCOL_VERSION_MVD1
-	newcl->mvdprotocolextensions1 = mvdext_supported1;
+	newcl->mvdprotocolextensions1 = mvdext_supported1 & svs.mvdprotocolextension1;
 #endif
 
 	newcl->_userinfo_ctx_.max      = MAX_CLIENT_INFOS;
@@ -4093,9 +4089,6 @@ void SV_InitLocal (void)
 	}
 	Cvar_Register (&sv_pext_replacementdeltas);
 	OnChange_replacementdeltas(&sv_pext_replacementdeltas, sv_pext_replacementdeltas.string, NULL);
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-	Cvar_Register (&sv_pext_mvdsv_serversideweapon);
-#endif
 
 #ifdef FTE_PEXT_TRANS
 	Cvar_Register(&sv_pext_ezquake_verfortrans);
@@ -4194,14 +4187,8 @@ void SV_InitLocal (void)
 #ifdef MVD_PEXT1_HIGHLAGTELEPORT
 	svs.mvdprotocolextension1 |= MVD_PEXT1_HIGHLAGTELEPORT;
 #endif
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-	svs.mvdprotocolextension1 |= MVD_PEXT1_SERVERSIDEWEAPON;
-#endif
 #ifdef MVD_PEXT1_HIDDEN_MESSAGES
 	svs.mvdprotocolextension1 |= MVD_PEXT1_HIDDEN_MESSAGES;
-#endif
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON2
-	svs.mvdprotocolextension1 |= MVD_PEXT1_SERVERSIDEWEAPON2;
 #endif
 
 	Info_SetValueForStarKey (svs.info, "*version", SERVER_NAME " " SERVER_VERSION, svs.info_size);

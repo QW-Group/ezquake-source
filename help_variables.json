@@ -1223,12 +1223,6 @@
         }
       ]
     },
-    "cl_debug_weapon_view": {
-      "default": "0",
-      "desc": "Views the client-side weapon debugging messages, if stored in .mvd.",
-      "group-id": "0",
-      "type": "boolean"
-    },
     "cl_delay_packet": {
       "default": "0",
       "desc": "Client will delay incoming and outgoing packets, allowing user to increase his ping in the game.",
@@ -2291,12 +2285,6 @@
       "default": "1",
       "desc": "If set, enable support for FTE's entity scale protocol extension.\nAllows the server to scale models.",
       "group-id": "21",
-      "type": "boolean"
-    },
-    "cl_pext_serversideweapon": {
-      "default": "0",
-      "desc": "When 1, requests the MVD PEXT1 server-side weapon selection extension during connect; if the server does not support it, weapon scripts fall back to client-side execution.",
-      "group-id": "0",
       "type": "boolean"
     },
     "cl_pext_warndemos": {

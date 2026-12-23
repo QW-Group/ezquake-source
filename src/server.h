@@ -278,10 +278,6 @@ typedef struct
 #define LOGIN_FLAG_LENGTH            8
 #define LOGIN_MIN_RETRY_TIME         5    // 1 login attempt per x seconds
 
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-#define MAX_WEAPONSWITCH_OPTIONS    10
-#endif
-
 // Serverinfo keys still to send, from pos to len of the size bytes at data. An entry is the
 // length of the value the receiver holds for the key, an int, then the key and a zero.
 typedef struct serverinfo_keys_s {
@@ -500,20 +496,6 @@ typedef struct client_s
 	int             lastteleport_outgoingseq; // outgoing sequence# when the player teleported
 	int             lastteleport_incomingseq; // incoming sequence# when the player teleported
 	float           lastteleport_teleportyaw; // new yaw angle, post-teleport
-#endif
-
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-	// server-side weapons extension
-	int             weaponswitch_sequence_set; // need to remember what packet current choices were sent in for forgetorder
-	qbool           weaponswitch_pending;
-	int             weaponswitch_hide;         // 0=none, 1=hide axe, 2=hide SG
-	qbool           weaponswitch_hide_on_death;// switch back to 2 1 when dying
-	qbool           weaponswitch_wasfiring;    // fire pressed on previous frame (will only hide if so)
-
-	qbool           weaponswitch_enabled;      // allow user to disable while connected
-	int             weaponswitch_mode;         // user preference
-	qbool           weaponswitch_forgetorder;  // if set, decide best weapon immediately and don't rank on fire
-	byte            weaponswitch_priority[MAX_WEAPONSWITCH_OPTIONS];
 #endif
 
 	qbool           mvd_write_usercmds;
