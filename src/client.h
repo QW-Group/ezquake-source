@@ -777,9 +777,6 @@ typedef struct {
 
 	// Weapon preferences
 	int         weapon_order[MAXWEAPONS];
-	int         weapon_order_clientside[MAXWEAPONS];
-	int         weapon_order_sequence_set;
-	qbool       weapon_order_use_clientside;
 
 	// anti-rollover weapon firing
 	int         ar_weapon_orders[MAX_ANTIROLLOVER_LEVELS][MAXWEAPONS];

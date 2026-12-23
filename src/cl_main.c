@@ -89,7 +89,6 @@ static void Cl_Reset_Min_fps_f(void);
 void CL_QWURL_ProcessChallenge(const char *parameters);
 
 // cl_input.c
-void onchange_pext_serversideweapon(cvar_t* var, char* value, qbool* cancel);
 void onchange_hud_performance_average(cvar_t* var, char* value, qbool* cancel);
 
 #ifdef MVD_PEXT1_HIDDEN_MESSAGES
@@ -129,9 +128,6 @@ cvar_t  cl_download_csprogs = { "cl_download_csprogs", "1", CVAR_ARCHIVE | CVAR_
 #endif
 cvar_t  cl_pext_warndemos = { "cl_pext_warndemos", "1", CVAR_NOTFROMSERVER }; // if set, user will be warned when saving demos that are not backwards compatible
 cvar_t  cl_pext_lagteleport = { "cl_pext_lagteleport", "1", CVAR_NOTFROMSERVER }; // server-side adjustment of yaw angle through teleports
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-cvar_t  cl_pext_serversideweapon = { "cl_pext_serversideweapon", "0", CVAR_NOTFROMSERVER, onchange_pext_serversideweapon }; // server-side weapon selection
-#endif
 #endif
 #ifdef FTE_PEXT_256PACKETENTITIES
 cvar_t	cl_pext_256packetentities = {"cl_pext_256packetentities", "1", CVAR_NOTFROMSERVER};
@@ -298,9 +294,6 @@ cvar_t cl_debug_antilag_ghost   = { "cl_debug_antilag_ghost", "0" };
 cvar_t cl_debug_antilag_self    = { "cl_debug_antilag_self", "0" };
 cvar_t cl_debug_antilag_lines   = { "cl_debug_antilag_lines", "0" };
 cvar_t cl_debug_antilag_send    = { "cl_debug_antilag_send", "0" };
-
-// weapon-switching debugging
-cvar_t cl_debug_weapon_view     = { "cl_debug_weapon_view", "0" };
 
 /// persistent client state
 clientPersistent_t	cls;
@@ -603,12 +596,6 @@ unsigned int CL_SupportedMVDExtensions1(void)
 	}
 #endif
 
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-	if (cl_pext_serversideweapon.integer) {
-		extensions_supported |= MVD_PEXT1_SERVERSIDEWEAPON;
-	}
-#endif
-
 #ifdef MVD_PEXT1_DEBUG_ANTILAG
 	if (cl_debug_antilag_send.integer) {
 		extensions_supported |= MVD_PEXT1_DEBUG_ANTILAG;
@@ -717,20 +704,11 @@ static void CL_PextList_f(void)
 #ifdef MVD_PEXT1_HIGHLAGTELEPORT
 		{ MVD_PEXT1_HIGHLAGTELEPORT, "MVD_PEXT1_HIGHLAGTELEPORT" },
 #endif
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-		{ MVD_PEXT1_SERVERSIDEWEAPON, "MVD_PEXT1_SERVERSIDEWEAPON" },
-#endif
-#ifdef MVD_PEXT1_DEBUG_WEAPON
-		{ MVD_PEXT1_DEBUG_WEAPON, "MVD_PEXT1_DEBUG_WEAPON" },
-#endif
 #ifdef MVD_PEXT1_DEBUG_ANTILAG
 		{ MVD_PEXT1_DEBUG_ANTILAG, "MVD_PEXT1_DEBUG_ANTILAG" },
 #endif
 #ifdef MVD_PEXT1_HIDDEN_MESSAGES
 		{ MVD_PEXT1_HIDDEN_MESSAGES, "MVD_PEXT1_HIDDEN_MESSAGES" },
-#endif
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON2
-		{ MVD_PEXT1_SERVERSIDEWEAPON2, "MVD_PEXT1_SERVERSIDEWEAPON2" },
 #endif
 		{ 0, NULL }
 	};
@@ -2255,9 +2233,6 @@ static void CL_InitLocal(void)
 #ifdef MVD_PEXT1_HIGHLAGTELEPORT
 	Cvar_Register(&cl_pext_lagteleport);
 #endif
-#ifdef MVD_PEXT1_SERVERSIDEWEAPON
-	Cvar_Register(&cl_pext_serversideweapon);
-#endif
 #endif // PROTOCOL_VERSION_FTE
 #ifdef FTE_PEXT_256PACKETENTITIES
 	Cvar_Register(&cl_pext_256packetentities);
@@ -2314,9 +2289,6 @@ static void CL_InitLocal(void)
 	Cvar_Register(&cl_debug_antilag_self);
 	Cvar_Register(&cl_debug_antilag_lines);
 	Cvar_Register(&cl_debug_antilag_send);
-
-	// debugging weapons
-	Cvar_Register(&cl_debug_weapon_view);
 
 	snprintf(st, sizeof(st), "ezQuake %i", REVISION);
 

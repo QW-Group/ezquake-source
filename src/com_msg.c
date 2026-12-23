@@ -828,53 +828,6 @@ void MSG_ReadSkip(int bytes)
 	}
 }
 
-#ifndef SERVERONLY
-byte MSG_EncodeMVDSVWeaponFlags(int deathmatch, int weaponmode, int weaponhide, qbool weaponhide_axe, qbool forgetorder, qbool forgetondeath, int max_impulse)
-{
-	byte flags = clc_mvd_weapon_switching;
-	qbool hide = ((weaponhide == 1) || ((weaponhide == 2) && (deathmatch == 1)));
-
-	if (weaponmode == 3) {
-		weaponmode = (deathmatch == 1 ? 1 : 0);
-	}
-	else if (weaponmode == 4) {
-		weaponmode = (deathmatch == 1 ? 2 : 0);
-	}
-
-	if (weaponmode == 1) {
-		flags |= clc_mvd_weapon_mode_presel;
-	}
-	else if (weaponmode == 2) {
-		flags |= clc_mvd_weapon_mode_iffiring;
-	}
-
-	if (forgetorder) {
-		flags |= clc_mvd_weapon_forget_ranking;
-	}
-
-	if (hide) {
-		if (weaponhide_axe) {
-			flags |= clc_mvd_weapon_hide_axe;
-		}
-		else {
-			flags |= clc_mvd_weapon_hide_sg;
-		}
-	}
-
-	flags |= (forgetondeath ? clc_mvd_weapon_reset_on_death : 0);
-
-	flags |= (max_impulse >= 16 ? clc_mvd_weapon_full_impulse : 0);
-
-	return flags;
-}
-
-void MSG_DecodeMVDSVWeaponFlags(int flags, int* weaponmode, int* weaponhide, qbool* forgetorder, int* sequence)
-{
-
-}
-
-#endif
-
 /* FTE's null state uses identity appearance values, unlike legacy QW. */
 void MSG_RD_InitState(rd_entity_state_t *state)
 {
