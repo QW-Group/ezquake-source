@@ -260,7 +260,7 @@ void R_Texture_Init(void)
 		if (gltextures[i].texnum) {
 			renderer.TextureDelete(gltextures[i].reference);
 		}
-		Q_free(gltextures[i].pathname);
+		Q_free(gltextures[i].source);
 	}
 
 	memset(gltextures, 0, sizeof(gltextures));
@@ -291,7 +291,7 @@ void R_DeleteTexture(texture_ref* texture)
 	}
 
 	// Free structure, updated linked list so we can re-use this slot
-	Q_free(gltextures[texture->index].pathname);
+	Q_free(gltextures[texture->index].source);
 	memset(&gltextures[texture->index], 0, sizeof(gltextures[0]));
 	gltextures[texture->index].next_free = next_free_texture;
 	next_free_texture = texture->index;
@@ -466,10 +466,7 @@ gltexture_t* R_TextureAllocateSlot(r_texture_type_id type, const char* identifie
 	glt->texture_width = gl_width;
 	glt->texture_height = gl_height;
 	glt->miplevels = miplevels;
-	Q_free(glt->pathname);
-	if (bpp == 4 && fs_netpath[0]) {
-		glt->pathname = Q_strdup(fs_netpath);
-	}
+	Q_free(glt->source);
 
 	// Allocate storage
 	if (!glt->storage_allocated && !glt->is_array) {

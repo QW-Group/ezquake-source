@@ -243,7 +243,6 @@ char *va(const char *format, ...); // does a varargs printf into a temp buffer
 
 extern int fs_filepos;
 extern char *com_filesearchpath;
-extern char	fs_netpath[MAX_OSPATH];
 struct cache_user_s;
 
 extern char	com_gamedir[MAX_OSPATH];

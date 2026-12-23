@@ -112,8 +112,7 @@ static char pscript_images[PSCRIPT_MAX_IMAGES][MAX_QPATH];
 static int pscript_numimages;
 
 // The images types loaded lately, misses included. Many types share one
-// particle font, and R_LoadTextureImage reads and converts the file on every
-// call.
+// particle font, and R_LoadTextureImage looks for its file on every call.
 #define PSCRIPT_IMAGE_CACHE 16
 static struct {
 	char identifier[MAX_QPATH];

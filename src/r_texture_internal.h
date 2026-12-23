@@ -11,7 +11,7 @@ typedef struct gltexture_s {
 	// 
 	r_texture_type_id type;
 	char        identifier[MAX_QPATH];
-	char*       pathname;
+	char*       source;           // what the image was loaded from, NULL when not known
 	int         image_width, image_height;
 	int         texture_width, texture_height;
 	int         texmode;

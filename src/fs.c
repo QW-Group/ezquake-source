@@ -79,7 +79,6 @@ char *com_filesearchpath;
 */
 
 int		fs_filepos;
-char	fs_netpath[MAX_OSPATH];
 
 // WARNING: if u add some FS related global variable then made appropriate change to FS_ShutDown() too, if required.
 
@@ -327,12 +326,11 @@ int FS_FOpenPathFile (const char *filename, FILE **file) {
 
 	*file = NULL;
 	fs_filepos = 0;
-	fs_netpath[0] = 0;
 
 	if ((*file = fopen (filename, "rb"))) {
 
 		if (developer.value)
-			Sys_Printf ("FindFile: %s\n", fs_netpath);
+			Sys_Printf ("FindFile: %s\n", filename);
 
 		return (int)FS_FileLength(*file);
 	}
