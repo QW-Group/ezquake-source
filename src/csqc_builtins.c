@@ -4626,7 +4626,7 @@ static const csqcvm_builtinname_t csqc_named_builtins[] = {
 	{ "checkbuiltin", CSQCVM_BUILTIN_CHECKBUILTIN },
 	{ "argc", CSQC_BUILTIN_ARGC },
 	{ "getplayerkeyfloat", CSQC_BUILTIN_GETPLAYERKEYFLOAT },
-	{ "serverkeyfloat", CSQC_BUILTIN_SERVERKEYFLOAT },
+	{ "serverkeyfloat", CSQCVM_BUILTIN_SERVERKEYFLOAT },
 	{ "findkeysforcommandex", CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX },
 	{ "getcursormode", CSQCVM_BUILTIN_GETCURSORMODE },
 	{ NULL, 0 }
@@ -8404,7 +8404,7 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_ARGC, (builtin_t)CSQC_Argc); // #0 float() argc
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_GETPLAYERKEYFLOAT, (builtin_t)CSQC_Getplayerkeyfloat); // #0 getplayerkeyfloat
-	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 serverkeyfloat
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 serverkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
 	PR1VM_MarkBuiltinStub(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
@@ -8583,6 +8583,7 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_HTOS, (builtin_t)CSQC_Htos); // #0 string(int i) htos
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 float(string key, optional float assumevalue) serverkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_ITOF, (builtin_t)CSQC_Itof); // #0 float(int i, optional float shift, optional float bits) itof
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FTOI, (builtin_t)CSQC_Ftoi); // #0 int(float f) ftoi
 }

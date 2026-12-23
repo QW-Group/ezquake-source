@@ -26,6 +26,7 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "stoh", CSQCVM_BUILTIN_STOH },
 	{ "htos", CSQCVM_BUILTIN_HTOS },
 	{ "getcursormode", CSQCVM_BUILTIN_GETCURSORMODE },
+	{ "serverkeyfloat", CSQCVM_BUILTIN_SERVERKEYFLOAT },
 	{ "findkeysforcommandex", CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX },
 	{ "clipboard_set", MENUQC_BUILTIN_CLIPBOARD_SET },
 	{ "search_getfilesize", MENUQC_BUILTIN_SEARCH_GETFILESIZE },
