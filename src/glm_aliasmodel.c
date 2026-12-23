@@ -504,7 +504,7 @@ void GLM_DrawAliasModelFrame(
 		R_TextureReferenceInvalidate(texture);
 	}
 
-	if (r_refdef2.drawCaustics && R_PointIsUnderwater(ent->origin)) {
+	if (r_refdef2.drawCaustics && !r_refdef.noworld && R_PointIsUnderwater(ent->origin)) {
 		render_effects |= RF_CAUSTICS;
 	}
 

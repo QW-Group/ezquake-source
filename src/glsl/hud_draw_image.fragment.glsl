@@ -9,6 +9,7 @@ EZ_LAYOUT_BINDING(0) uniform sampler2D tex;
 in vec2 TextureCoord;
 in vec4 Colour;
 in float AlphaTest;
+in float Additive;
 #ifdef MIXED_SAMPLING
 flat in int IsNearest;
 #endif
@@ -38,4 +39,10 @@ void main()
 #endif
 
 	frag_colour = texColor * Colour;
+
+	// Additive: the alpha scales the colour once more, and the blend adds it
+	if (Additive != 0) {
+		frag_colour.rgb *= frag_colour.a;
+		frag_colour.a = 0.0;
+	}
 }

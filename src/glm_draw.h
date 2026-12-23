@@ -37,7 +37,8 @@ typedef struct glm_polygon_framedata_s {
 	int polygonCount;
 } glm_polygon_framedata_t;
 
-#define MAX_MULTI_IMAGE_BATCH 4096
+// Pictures, characters, fills and lines one frame can queue for 2D drawing
+#define MAX_MULTI_IMAGE_BATCH 16384
 typedef enum {
 	imagetype_image,
 	imagetype_circle,

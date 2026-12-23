@@ -141,6 +141,8 @@ typedef struct {
 	float		fov_x, fov_y;
 	
 	int			ambientlight;
+
+	qbool		noworld;			// an entity scene, which has no world
 } refdef_t;
 
 typedef enum {
@@ -216,5 +218,38 @@ qbool R_CSQC_EntityVisible(entity_t *ent);
 void R_CSQC_ApplyModuleView(void);
 void R_NewMap(qbool vid_restart);
 void R_NewMapPreLoad(void);
+
+// Alias models loaded outside the map's model lists, kept in the alias model buffers (r_aliasmodel_mesh.c)
+typedef enum {
+	r_alias_keeper_csqc = 1,
+	r_alias_keeper_menu = 2
+} r_alias_keeper_t;
+qbool R_KeepAliasModel(struct model_s *mod, r_alias_keeper_t keeper);
+void R_ReleaseAliasModels(r_alias_keeper_t keeper);
+int R_KeptAliasModelCount(void);
+struct model_s *R_KeptAliasModel(int i);
+void R_AliasModelListedLate(struct model_s *mod);
+qbool R_AliasModelInBuffers(struct model_s *mod);
+void R_AliasModelBuffersFrame(void);
+
+// Alias model entities seen from a camera of their own, drawn into a rectangle among 2D drawing
+typedef struct r_entity_scene_s {
+	float x, y, width, height; // in 2D drawing units
+	vec3_t origin;
+	vec3_t angles;
+	float fov_x, fov_y;        // degrees, or the view's width and height in units when orthographic
+	float near_clip, far_clip; // far_clip 0 means the renderer's far plane
+	qbool orthographic;
+	double time;
+	entity_t *entities;
+	texture_ref *skins;        // per entity, drawn in place of the model's skin when valid; may be NULL
+	int count;
+} r_entity_scene_t;
+
+void R_RenderEntityScene(const r_entity_scene_t *scene);
+
+// Skins of alias models in other colours for entity scenes (r_aliasmodel_skins.c)
+texture_ref R_SceneSkin(struct model_s *mod, int skinnum, int top, int bottom);
+void R_SceneSkinsClear(void);
 
 void R_PushDlights(void);

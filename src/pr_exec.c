@@ -478,8 +478,12 @@ static qbool PR1VM_ClientBadEdict(pr1vm_t *vm, int e)
 {
 	int idx;
 
-	if (!vm->abortbuf_valid || vm->edict_size <= 0) {
+	if (!vm->abortbuf_valid) {
 		return false;
+	}
+	// A module without entity fields has no entity storage to address.
+	if (vm->edict_size <= 0) {
+		return true;
 	}
 	idx = e / vm->edict_size;
 	return (e < 0 || idx >= vm->max_edicts);

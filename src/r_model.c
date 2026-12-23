@@ -141,6 +141,18 @@ static void Mod_ClearVisBuffers(model_t *mod)
 	mod->vis_rowbytes = 0;
 }
 
+// The model whose loader runs, so that a load an error cuts off can start over.
+static model_t *mod_loading;
+
+void Mod_ResetCutOffLoad(void)
+{
+	if (mod_loading) {
+		mod_loading->needload = true;
+		Mod_ClearVisBuffers(mod_loading);
+		mod_loading = NULL;
+	}
+}
+
 void Mod_ClearAll(void)
 {
 	int i;
@@ -205,12 +217,17 @@ void Mod_TouchModel(char *name)
 	Mod_FindName(name);
 }
 
-void Mod_ReloadModels(qbool vid_restart)
+static void Mod_ReloadListedModels(qbool crash)
 {
 	int i;
 
 	for (i = 1; i < MAX_MODELS; ++i) {
 		model_t* mod = cl.model_precache[i];
+
+		// a placeholder for a file the client lacks, which its download loads
+		if (mod && mod->type == mod_unknown) {
+			continue;
+		}
 
 		if (mod && (mod == cl.worldmodel || !mod->isworldmodel)) {
 			if (mod->type == mod_alias || mod->type == mod_alias3) {
@@ -219,7 +236,7 @@ void Mod_ReloadModels(qbool vid_restart)
 					Q_free(mod->cached_data);
 				}
 			}
-			Mod_LoadModel(mod, true);
+			Mod_LoadModel(mod, crash);
 		}
 	}
 
@@ -233,7 +250,7 @@ void Mod_ReloadModels(qbool vid_restart)
 					Q_free(mod->cached_data);
 				}
 			}
-			Mod_LoadModel(mod, true);
+			Mod_LoadModel(mod, crash);
 		}
 	}
 
@@ -247,9 +264,30 @@ void Mod_ReloadModels(qbool vid_restart)
 					Q_free(mod->cached_data);
 				}
 			}
-			Mod_LoadModel(mod, true);
+			Mod_LoadModel(mod, crash);
 		}
 	}
+
+	// a kept model whose file went missing is left out, not an error
+	for (i = 0; i < R_KeptAliasModelCount(); i++) {
+		model_t* mod = R_KeptAliasModel(i);
+
+		if (mod && mod->vertsInVBO && !mod->temp_vbo_buffer) {
+			Q_free(mod->cached_data);
+			Mod_LoadModel(mod, false);
+		}
+	}
+}
+
+void Mod_ReloadModels(qbool vid_restart)
+{
+	Mod_ReloadListedModels(true);
+}
+
+// Leaves out a model whose file went missing
+void Mod_ReloadPresentModels(void)
+{
+	Mod_ReloadListedModels(false);
 }
 
 //Loads a model into the cache
@@ -261,6 +299,7 @@ static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 	int namelen;
 	int filesize;
 	int ident;
+	model_t *outer;
 
 	if (!mod->needload) {
 		if (mod->type == mod_alias || mod->type == mod_alias3 || mod->type == mod_sprite) {
@@ -306,6 +345,8 @@ static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 
 	// call the apropriate loader
 	mod->needload = false;
+	outer = mod_loading;
+	mod_loading = mod;
 
 	ident = LittleLong(*((unsigned *)buf));
 	switch (ident) {
@@ -336,6 +377,7 @@ static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 		Mod_LoadBrushModel(mod, buf, filesize);
 		break;
 	}
+	mod_loading = outer;
 
 	PScript_UpdateModelEffects(mod);
 

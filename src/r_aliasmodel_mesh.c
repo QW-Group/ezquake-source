@@ -130,6 +130,8 @@ extern cvar_t gl_program_aliasmodels;
 #define R_GLSLAliasModelRendering() (1)
 #endif
 
+static int alias_buffers_build; // counts the builds of the alias model buffers
+
 void R_AliasModelPopulateVBO(model_t* mod, vbo_model_vert_t* aliasModelBuffer, int position)
 {
 	// Don't delete if using immediate mode as we loop over them ourselves
@@ -137,6 +139,7 @@ void R_AliasModelPopulateVBO(model_t* mod, vbo_model_vert_t* aliasModelBuffer, i
 		memcpy(aliasModelBuffer + position, mod->temp_vbo_buffer, mod->vertsInVBO * sizeof(vbo_model_vert_t));
 
 		mod->vbo_start = position;
+		mod->vbo_build = alias_buffers_build;
 		Q_free(mod->temp_vbo_buffer);
 	}
 }
@@ -184,6 +187,122 @@ static void R_ImportModelToVBO(model_t* mod, vbo_model_vert_t* aliasmodel_data, 
 	}
 }
 
+// Alias models loaded outside the map's model lists, which every build of the alias model buffers takes too.
+// An entry stays while a keeper claims it; each keeper is a bit of its own.
+typedef struct kept_alias_model_s {
+	model_t *mod;
+	int keepers;
+} kept_alias_model_t;
+
+static kept_alias_model_t *kept_models;
+static int kept_model_count;
+static int kept_model_size;
+static qbool alias_buffers_outdated; // the map's model lists gained an alias model since the last build
+
+// Fails only for a model that is not an alias model
+qbool R_KeepAliasModel(model_t *mod, r_alias_keeper_t keeper)
+{
+	int i;
+
+	if (!mod || mod->type != mod_alias) {
+		return false;
+	}
+	for (i = 0; i < kept_model_count; ++i) {
+		if (kept_models[i].mod == mod) {
+			kept_models[i].keepers |= keeper;
+			return true;
+		}
+	}
+	if (kept_model_count == kept_model_size) {
+		kept_model_size = kept_model_size ? kept_model_size * 2 : 64;
+		kept_models = Q_realloc(kept_models, kept_model_size * sizeof(kept_models[0]));
+	}
+	kept_models[kept_model_count].mod = mod;
+	kept_models[kept_model_count].keepers = keeper;
+	++kept_model_count;
+	return true;
+}
+
+// Ends the keeper's claims; a model nobody keeps stays in the buffers until the next build
+void R_ReleaseAliasModels(r_alias_keeper_t keeper)
+{
+	int i, count = 0;
+
+	for (i = 0; i < kept_model_count; ++i) {
+		kept_models[i].keepers &= ~keeper;
+		if (kept_models[i].keepers) {
+			kept_models[count++] = kept_models[i];
+		}
+	}
+	kept_model_count = count;
+}
+
+int R_KeptAliasModelCount(void)
+{
+	return kept_model_count;
+}
+
+// NULL when the model's file can't be loaded (any more)
+model_t *R_KeptAliasModel(int i)
+{
+	model_t *mod = kept_models[i].mod;
+
+	return mod->cached_data || Mod_ForNameTolerant(mod->name, false) ? mod : NULL;
+}
+
+// The map's model lists gained a model after the alias model buffers were built
+void R_AliasModelListedLate(model_t *mod)
+{
+	if (mod && mod->type == mod_alias) {
+		alias_buffers_outdated = true;
+	}
+}
+
+// Whether the vertices of an alias model are where its draws read them from
+qbool R_AliasModelInBuffers(model_t *mod)
+{
+	if (!buffers.supported || !mod || !(mod->cached_data || Mod_ForNameTolerant(mod->name, false)) || mod->type != mod_alias) {
+		return false;
+	}
+	if (R_GLSLAliasModelRendering()) {
+		return mod->vbo_build == alias_buffers_build && !mod->temp_vbo_buffer && R_BufferReferenceIsValid(r_buffer_aliasmodel_vertex_data);
+	}
+	// lerped from the model's own vertices into a pose buffer that grows as needed
+	return true;
+}
+
+// Builds the alias model buffers again when a model they should hold is missing from them.
+// Runs before anything of a frame is drawn, so no draw of the frame reads replaced buffers.
+void R_AliasModelBuffersFrame(void)
+{
+	double start;
+	int i;
+
+	if (!buffers.supported || !R_GLSLAliasModelRendering()) {
+		return;
+	}
+	for (i = 0; i < kept_model_count && !alias_buffers_outdated; ++i) {
+		model_t *mod = R_KeptAliasModel(i);
+
+		if (mod && mod->type == mod_alias && !R_AliasModelInBuffers(mod)) {
+			alias_buffers_outdated = true;
+		}
+	}
+	if (!alias_buffers_outdated) {
+		return;
+	}
+
+	// an error in the reload is not raised again every frame
+	alias_buffers_outdated = false;
+	start = Sys_DoubleTime();
+	Mod_ReloadPresentModels();
+	if (!R_BufferReferenceIsValid(r_buffer_instance_number)) {
+		R_CreateInstanceVBO();
+	}
+	R_CreateAliasModelVBO();
+	Com_DPrintf("Alias model buffers built again in %.1f ms\n", (Sys_DoubleTime() - start) * 1000);
+}
+
 // Adds the vertices of an alias model to the length of the vertex buffer,
 // which must fit in the int size in bytes that buffers.Create takes
 static void R_AddAliasModelVertices(const model_t *mod, int *vbo_length)
@@ -216,6 +335,12 @@ void R_CreateAliasModelVBO(void)
 		R_AddAliasModelVertices(Mod_CustomModel(i, false), &required_vbo_length);
 	}
 
+	for (i = 0; i < kept_model_count; ++i) {
+		R_AddAliasModelVertices(R_KeptAliasModel(i), &required_vbo_length);
+	}
+	++alias_buffers_build;
+	alias_buffers_outdated = false;
+
 	// Go back through all models, populating VBO content
 	aliasModelData = Q_malloc(required_vbo_length * sizeof(vbo_model_vert_t));
 
@@ -240,6 +365,14 @@ void R_CreateAliasModelVBO(void)
 
 	for (i = 0; i < custom_model_count; ++i) {
 		model_t* mod = Mod_CustomModel(i, false);
+
+		if (mod) {
+			R_ImportModelToVBO(mod, aliasModelData, &new_vbo_position);
+		}
+	}
+
+	for (i = 0; i < kept_model_count; ++i) {
+		model_t* mod = R_KeptAliasModel(i);
 
 		if (mod) {
 			R_ImportModelToVBO(mod, aliasModelData, &new_vbo_position);

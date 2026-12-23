@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "server.h"
 #endif
 #include "menu.h"
+#include "menuqc.h"
 #include "Ctrl_Tab.h"
 #include "menu_demo.h"
 #include "menu_proxy.h"
@@ -289,7 +290,7 @@ void M_EnterMenu (int state) {
 			scr_con_current = 0;
 		}
 	} else {
-		m_topmenu = m_none;
+		m_topmenu = MenuQC_TopMenu(state, m_topmenu);
 	}
 
 	key_dest = key_menu;
@@ -321,6 +322,9 @@ static void M_ToggleHeadMenus(int type)
 }
 
 void M_ToggleMenu_f (void) {
+	if (MenuQC_ToggleMenu()) {
+		return;
+	}
 	if (cls.state == ca_active) {
 		M_ToggleHeadMenus(m_ingame);
 	}
@@ -375,6 +379,9 @@ static qbool	newmainmenu = false;
 menu_window_t m_main_window;
 
 void M_Menu_Main_f (void) {
+	if (MenuQC_LeavePage(m_topmenu)) {
+		return;
+	}
 	M_EnterMenu (m_main);
 }
 
@@ -484,6 +491,9 @@ void M_Main_Key (int key) {
 	switch (key) {
 	case K_ESCAPE:
 	case K_MOUSE2:
+		if (MenuQC_LeavePage(m_topmenu)) {
+			break;
+		}
 		if (cls.state < ca_active)
 			key_dest = key_console;
 		else 
@@ -1306,19 +1316,19 @@ void M_Init (void) {
 	Cmd_AddCommand ("togglemenu", M_ToggleMenu_f);
 	Cmd_AddCommand ("toggleproxymenu", M_ToggleProxyMenu_f);
 
-	Cmd_AddCommand ("menu_main", M_Menu_Main_f);
+	MenuQC_AddMenuCommand("menu_main", M_Menu_Main_f);
 #ifndef CLIENTONLY
-	Cmd_AddCommand ("menu_singleplayer", M_Menu_SinglePlayer_f);
-	Cmd_AddCommand ("menu_load", M_Menu_Load_f);
-	Cmd_AddCommand ("menu_save", M_Menu_Save_f);
+	MenuQC_AddMenuCommand("menu_singleplayer", M_Menu_SinglePlayer_f);
+	MenuQC_AddMenuCommand("menu_load", M_Menu_Load_f);
+	MenuQC_AddMenuCommand("menu_save", M_Menu_Save_f);
 #endif
-	Cmd_AddCommand ("menu_multiplayer", M_Menu_MultiPlayer_f);
-	Cmd_AddCommand ("menu_slist", M_Menu_Browser_f);
-	Cmd_AddCommand ("menu_demos", M_Menu_Demos_f);
-	Cmd_AddCommand ("menu_options", M_Menu_Options_f);
-	Cmd_AddCommand ("help", M_Menu_Help_f);
-	Cmd_AddCommand ("menu_help", M_Menu_Help_f);
-	Cmd_AddCommand ("menu_quit", M_Menu_Quit_f);
+	MenuQC_AddMenuCommand("menu_multiplayer", M_Menu_MultiPlayer_f);
+	MenuQC_AddMenuCommand("menu_slist", M_Menu_Browser_f);
+	MenuQC_AddMenuCommand("menu_demos", M_Menu_Demos_f);
+	MenuQC_AddMenuCommand("menu_options", M_Menu_Options_f);
+	MenuQC_AddMenuCommand("help", M_Menu_Help_f);
+	MenuQC_AddMenuCommand("menu_help", M_Menu_Help_f);
+	MenuQC_AddMenuCommand("menu_quit", M_Menu_Quit_f);
 }
 
 void M_Shutdown(void)
@@ -1408,6 +1418,11 @@ void M_Draw(void)
 
 // Return true if the system should execute the key, false if we want it to pass to M_Keydown
 qbool Menu_ExecuteKey (int key) {
+	// The keys the menu module is not given run their bindings
+	if (MenuQC_HasKeys()) {
+		return true;
+	}
+
 	// This always turns into /togglemenu anyway
 	if (key == K_ESCAPE) {
 		return true;
@@ -1424,7 +1439,7 @@ qbool Menu_ExecuteKey (int key) {
 	}
 
 	// Other function keys should execute
-	if (key >= K_F1 && key <= K_F12)
+	if (Key_IsFunctionKey(key))
 		return true;
 
 	// Capture everything else

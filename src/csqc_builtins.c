@@ -20,22 +20,26 @@
 #include <strings.h>
 #endif
 #include "keys.h"
+#include "help.h"
 #include "qsound.h"
 #include "cl_tent.h"
 #include "r_part_script.h"
 #include "gl_model.h"
+#include "r_buffers.h"
+#include "r_local.h"
 #include "tr_types.h"
 #include "crc.h"
 #include "sha1.h"
 #include "screen.h"
 #include "pr1vm.h"
 #include "csqc_client.h"
+#include "csqc_vm.h"
 #include "utils.h"
 #include "sbar.h"
 #include "net.h"
 #include "wad.h"
 
-static pr1vm_t *CSQCVM_Active(void)
+pr1vm_t *CSQCVM_Active(void)
 {
 	return PR1VM_Active();
 }
@@ -59,16 +63,42 @@ extern void PF_min(void);
 extern void PF_max(void);
 extern void PF_bound(void);
 
-// One token store shared by every tokenizer (#441/#479/#514) and every reader
-// (#442, `argc`, #515/#516): a token is an offset span into s_tok_src plus its
-// parsed text, so argv and the index builtins cannot disagree.
+// One token store per VM, shared by its tokenizers (#441/#479/#514) and readers
+// (#442, `argc`, #515/#516): a token is an offset span into src plus its parsed
+// text, so argv and the index builtins cannot disagree.
 #define CSQC_TOK_SRC 2048
 #define CSQC_TOK_MAX 128
-static char s_tok_src[CSQC_TOK_SRC];
-static int s_tokn;
-static int s_tok_start[CSQC_TOK_MAX];
-static int s_tok_end[CSQC_TOK_MAX];
-static char s_tok_text[CSQC_TOK_MAX][CSQC_TOK_SRC];
+typedef struct csqc_tokens_s {
+	char src[CSQC_TOK_SRC];
+	int n;
+	int start[CSQC_TOK_MAX];
+	int end[CSQC_TOK_MAX];
+	char text[CSQC_TOK_MAX][CSQC_TOK_SRC];
+} csqc_tokens_t;
+
+// The store of the VM's string pool, made on the first tokenize when make is set.
+static csqc_tokens_t *CSQC_Tokens(pr1vm_t *vm, qbool make)
+{
+	csqc_strpool_t *pool = (csqc_strpool_t *)vm->host_udata;
+
+	if (!pool) {
+		return NULL;
+	}
+	if (!pool->tokens && make) {
+		pool->tokens = (csqc_tokens_t *)Q_malloc(sizeof(*pool->tokens));
+	}
+	return pool->tokens;
+}
+
+static const csqcvm_rules_t *CSQCVM_Rules(const pr1vm_t *vm)
+{
+	return ((const csqc_strpool_t *)vm->host_udata)->rules;
+}
+
+static csqcvm_mouse_t *CSQCVM_Mouse(const pr1vm_t *vm)
+{
+	return &((csqc_strpool_t *)vm->host_udata)->mouse;
+}
 
 // Q_ftoi for the 64-bit integer that sprintf prints.
 static long long CSQCVM_FloatToInt64(float value)
@@ -76,7 +106,7 @@ static long long CSQCVM_FloatToInt64(float value)
 	return (long long)boundf(-9223372036854775808.0f, value, 9223371487098961920.0f);
 }
 
-static char *CSQCVM_Str(int ofs)
+char *CSQCVM_Str(int ofs)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (!vm) {
@@ -85,7 +115,7 @@ static char *CSQCVM_Str(int ofs)
 	return CSQC_Client_GetString(vm, *(int *)&vm->globals[ofs]);
 }
 
-static void CSQCVM_SetRetStr(char *s)
+void CSQCVM_SetRetStr(char *s)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
@@ -93,9 +123,30 @@ static void CSQCVM_SetRetStr(char *s)
 	}
 }
 
+int CSQCVM_ArgField(int ofs, const char *func)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	int f;
+
+	if (!vm) {
+		return -1;
+	}
+	f = *(int *)&vm->globals[ofs];
+	if (f >= 0 && f < vm->edict_size / (int)sizeof(int)) {
+		return f;
+	}
+	if (CSQCVM_Rules(vm)->fatal) {
+		CSQCVM_Rules(vm)->fatal(va("%s: bad field reference", func));
+	}
+	else {
+		PR_RunError("%s: bad field reference", func);
+	}
+	return -1;
+}
+
 // Concatenates string args from index `first` (PR1 convention: 3 float slots per
 // argument) into a static buffer.
-static char *CSQCVM_VarString(int first)
+char *CSQCVM_VarString(int first)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	static char out[2048];
@@ -259,6 +310,14 @@ static qbool CSQC_BindSensitive(const char *s)
 		}
 	}
 	return false;
+}
+
+// Users commonly keep rcon passwords in binds; the whole string is withheld.
+char *CSQC_GetBind(int key)
+{
+	char *b = keybindings[key];
+
+	return CSQC_BindSensitive(b) ? NULL : b;
 }
 
 /*
@@ -496,38 +555,42 @@ static const char *CSQC_Parse_Token(const char *data, char *token, int tokenlen,
 }
 
 /*
- Tokenize into the single shared store, skipping all bytes <= ' ' before each token.
+ Tokenize into the VM's store, skipping all bytes <= ' ' before each token.
  Limits: source 2048 bytes, 128 tokens, 2048 bytes per parsed token.
 */
-static int CSQC_Tokenize_Source(const char *s, qbool qctokenize)
+static int CSQC_Tokenize_Source(pr1vm_t *vm, const char *s, qbool qctokenize)
 {
+	csqc_tokens_t *t = CSQC_Tokens(vm, true);
 	const char *p;
 	char *start;
 
-	s_tokn = 0;
-	if (!s) {
-		s_tok_src[0] = 0;
+	if (!t) {
 		return 0;
 	}
-	strlcpy(s_tok_src, s, sizeof(s_tok_src));
-	start = s_tok_src;
+	t->n = 0;
+	if (!s) {
+		t->src[0] = 0;
+		return 0;
+	}
+	strlcpy(t->src, s, sizeof(t->src));
+	start = t->src;
 	p = start;
-	while (s_tokn < CSQC_TOK_MAX) {
+	while (t->n < CSQC_TOK_MAX) {
 		while (*p && (unsigned char)*p <= ' ') {
 			p++;
 		}
 		if (!*p) {
 			break;
 		}
-		s_tok_start[s_tokn] = (int)(p - start);
-		p = CSQC_Parse_Token(p, s_tok_text[s_tokn], CSQC_TOK_SRC, qctokenize);
+		t->start[t->n] = (int)(p - start);
+		p = CSQC_Parse_Token(p, t->text[t->n], CSQC_TOK_SRC, qctokenize);
 		if (!p) {
 			break;
 		}
-		s_tok_end[s_tokn] = (int)(p - start);
-		s_tokn++;
+		t->end[t->n] = (int)(p - start);
+		t->n++;
 	}
-	return s_tokn;
+	return t->n;
 }
 
 /*
@@ -539,7 +602,7 @@ static void CSQC_Tokenize(void)
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = CSQC_Tokenize_Source(CSQCVM_Str(OFS_PARM0), true);
+	vm->globals[OFS_RETURN] = CSQC_Tokenize_Source(vm, CSQCVM_Str(OFS_PARM0), true);
 }
 
 /*
@@ -548,15 +611,18 @@ string(float n) argv = #442
 static void CSQC_Argv(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int n;
+	csqc_tokens_t *t;
+	int n, count;
 	if (!vm) {
 		return;
 	}
+	t = CSQC_Tokens(vm, false);
+	count = t ? t->n : 0;
 	n = Q_ftoi(vm->globals[OFS_PARM0]);
 	if (n < 0) {
-		n += s_tokn;
+		n += count;
 	}
-	CSQCVM_SetRetStr((n < 0 || n >= s_tokn) ? "" : s_tok_text[n]);
+	CSQCVM_SetRetStr((n < 0 || n >= count) ? "" : t->text[n]);
 }
 
 /*
@@ -565,10 +631,12 @@ float() argc = #0 (name-mapped only)
 static void CSQC_Argc(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	const csqc_tokens_t *t;
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = s_tokn;
+	t = CSQC_Tokens(vm, false);
+	vm->globals[OFS_RETURN] = t ? t->n : 0;
 }
 
 /*
@@ -787,32 +855,6 @@ static void CSQC_Strconv(void)
  Reads the current engine render state (r_refdef/cl/vid), not the view
  properties #303 stores. Set-only flags (DRAWWORLD etc.) read as 0.
  */
-#define CSQC_VF_MIN		1	// viewport top-left (x,y)
-#define CSQC_VF_MIN_X		2
-#define CSQC_VF_MIN_Y		3
-#define CSQC_VF_SIZE		4	// viewport width/height
-#define CSQC_VF_SIZE_X		5
-#define CSQC_VF_SIZE_Y		6
-#define CSQC_VF_VIEWPORT	7	// (width, height)
-#define CSQC_VF_FOV		8	// (fov_x, fov_y)
-#define CSQC_VF_FOV_X		9
-#define CSQC_VF_FOV_Y		10
-#define CSQC_VF_ORIGIN		11
-#define CSQC_VF_ORIGIN_X	12
-#define CSQC_VF_ORIGIN_Y	13
-#define CSQC_VF_ORIGIN_Z	14
-#define CSQC_VF_ANGLES		15
-#define CSQC_VF_ANGLES_X	16
-#define CSQC_VF_ANGLES_Y	17
-#define CSQC_VF_ANGLES_Z	18
-#define CSQC_VF_CL_VIEWANGLES	33
-#define CSQC_VF_CL_VIEWANGLES_X	34
-#define CSQC_VF_CL_VIEWANGLES_Y	35
-#define CSQC_VF_CL_VIEWANGLES_Z	36
-#define CSQC_VF_AFOV		203
-#define CSQC_VF_SCREENVSIZE	204
-#define CSQC_VF_SCREENPSIZE	205
-
 static void CSQC_Getproperty(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -831,88 +873,88 @@ static void CSQC_Getproperty(void)
 	// be stale before the first rendered frame.
 
 	switch (Q_ftoi(prop)) {
-		case CSQC_VF_SCREENVSIZE:
+		case VF_SCREENVSIZE:
 			// virtual size (vid.width/height; already scaled by r_conscale).
 			r[0] = vid.width;
 			r[1] = vid.height;
 			break;
-		case CSQC_VF_SCREENPSIZE:
+		case VF_SCREENPSIZE:
 			// physical framebuffer size
 			r[0] = glConfig.vidWidth;
 			r[1] = glConfig.vidHeight;
 			break;
-		case CSQC_VF_FOV:
+		case VF_FOV:
 			r[0] = r_refdef.fov_x;
 			r[1] = r_refdef.fov_y;
 			break;
-		case CSQC_VF_FOV_X:
+		case VF_FOV_X:
 			r[0] = r_refdef.fov_x;
 			break;
-		case CSQC_VF_FOV_Y:
+		case VF_FOV_Y:
 			r[0] = r_refdef.fov_y;
 			break;
-		case CSQC_VF_AFOV:
+		case VF_AFOV:
 			// no stored afov; approximate with the fov cvar.
 			r[0] = Cvar_Value("fov");
 			break;
-		case CSQC_VF_ORIGIN:
+		case VF_ORIGIN:
 			VectorCopy(r_refdef.vieworg, r);
 			break;
-		case CSQC_VF_ORIGIN_X:
+		case VF_ORIGIN_X:
 			r[0] = r_refdef.vieworg[0];
 			break;
-		case CSQC_VF_ORIGIN_Y:
+		case VF_ORIGIN_Y:
 			r[0] = r_refdef.vieworg[1];
 			break;
-		case CSQC_VF_ORIGIN_Z:
+		case VF_ORIGIN_Z:
 			r[0] = r_refdef.vieworg[2];
 			break;
-		case CSQC_VF_ANGLES:
+		case VF_ANGLES:
 			VectorCopy(r_refdef.viewangles, r);
 			break;
-		case CSQC_VF_ANGLES_X:
+		case VF_ANGLES_X:
 			r[0] = r_refdef.viewangles[0];
 			break;
-		case CSQC_VF_ANGLES_Y:
+		case VF_ANGLES_Y:
 			r[0] = r_refdef.viewangles[1];
 			break;
-		case CSQC_VF_ANGLES_Z:
+		case VF_ANGLES_Z:
 			r[0] = r_refdef.viewangles[2];
 			break;
-		case CSQC_VF_CL_VIEWANGLES:
+		case VF_CL_VIEWANGLES:
 			VectorCopy(cl.viewangles, r);
 			break;
-		case CSQC_VF_CL_VIEWANGLES_X:
+		case VF_CL_VIEWANGLES_X:
 			r[0] = cl.viewangles[0];
 			break;
-		case CSQC_VF_CL_VIEWANGLES_Y:
+		case VF_CL_VIEWANGLES_Y:
 			r[0] = cl.viewangles[1];
 			break;
-		case CSQC_VF_CL_VIEWANGLES_Z:
+		case VF_CL_VIEWANGLES_Z:
 			r[0] = cl.viewangles[2];
 			break;
-		case CSQC_VF_VIEWPORT:
+		case VF_VIEWPORT:
 			r[0] = r_refdef.vrect.width;
 			r[1] = r_refdef.vrect.height;
 			break;
-		case CSQC_VF_MIN:
+		case VF_MIN:
 			r[0] = r_refdef.vrect.x;
 			r[1] = r_refdef.vrect.y;
 			break;
-		case CSQC_VF_MIN_X:
+		case VF_MIN_X:
 			r[0] = r_refdef.vrect.x;
 			break;
-		case CSQC_VF_MIN_Y:
+		case VF_MIN_Y:
 			r[0] = r_refdef.vrect.y;
 			break;
-		case CSQC_VF_SIZE:
+		case VF_SIZE:
 			r[0] = r_refdef.vrect.width;
 			r[1] = r_refdef.vrect.height;
 			break;
-		case CSQC_VF_SIZE_X:
+		case VF_SIZE_X:
 			r[0] = r_refdef.vrect.width;
 			break;
-		case CSQC_VF_SIZE_Y:
+		case VF_SIZE_Y:
 			r[0] = r_refdef.vrect.height;
 			break;
 		default:
@@ -1005,7 +1047,8 @@ static void CSQC_Addentities(void)
  applied to r_refdef after V_CalcRefdef when CSQC is active (1-frame lag:
  CSQC_UpdateView runs in the HUD phase). VF_CL_VIEWANGLES (and _X/_Y/_Z) sets
  cl.viewangles. Other properties are no-ops.
- Returns 1 for a recognized VF_*, 0 otherwise.
+ Returns 1 for a recognized VF_*, 0 otherwise; without a value it sets nothing
+ and returns what getproperty does.
  */
 static void CSQC_Setproperty(void)
 {
@@ -1015,13 +1058,14 @@ static void CSQC_Setproperty(void)
 	if (!vm) {
 		return;
 	}
+	if (vm->argc < 2) {
+		CSQC_Getproperty();
+		return;
+	}
 	prop = Q_ftoi(vm->globals[OFS_PARM0]);
 	// after property: (argc-1) QC args, 3 words each; VF_VIEWPORT = vector+vector
 	// (position+size) = 6 words.
 	words = (vm->argc - 1) * 3;
-	if (words < 0) {
-		words = 0;
-	}
 	if (words > 6) {
 		words = 6;
 	}
@@ -1054,6 +1098,7 @@ static void CSQC_Drawstring(void)
 	float *g;
 	int r, gg, b;
 	float scale, alpha;
+	int flag;
 	char *s;
 	if (!vm) {
 		return;
@@ -1069,15 +1114,19 @@ static void CSQC_Drawstring(void)
 		gg = (int)(boundf(0, g[OFS_PARM0 + 10], 1) * 255.0f + 0.5f);
 		b = (int)(boundf(0, g[OFS_PARM0 + 11], 1) * 255.0f + 0.5f);
 		alpha = g[OFS_PARM0 + 12];
+		flag = Q_ftoi(g[OFS_PARM0 + 15]);
 	}
 	else {
 		// legacy DP: (pos, text, size, alpha [, flag])
 		r = gg = b = 255;
 		alpha = g[OFS_PARM0 + 9];
+		flag = (vm->argc >= 5) ? Q_ftoi(g[OFS_PARM0 + 12]) : 0;
 	}
 	// size.x over the 8px cell (0 => 1), times the drawfontscale x-multiplier.
 	scale = ((g[OFS_PARM0 + 6] > 0) ? g[OFS_PARM0 + 6] / 8.0f : 1) * CSQC_Client_DrawFontScaleX(vm);
+	CSQC_Client_SetDrawFlag(flag);
 	CSQC_Client_DrawText(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1], s, r, gg, b, alpha, scale);
+	CSQC_Client_SetDrawFlag(0);
 }
 
 /*
@@ -1168,11 +1217,13 @@ static void CSQC_Drawcharacter(void)
 	}
 	g = vm->globals;
 	scale = ((g[OFS_PARM0 + 6] > 0) ? g[OFS_PARM0 + 6] / 8.0f : 1) * CSQC_Client_DrawFontScaleX(vm);
+	CSQC_Client_SetDrawFlag((vm->argc >= 6) ? Q_ftoi(g[OFS_PARM0 + 15]) : 0);
 	CSQC_Client_DrawCharacter(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1], Q_ftoi(g[OFS_PARM0 + 3]),
 		(int)(boundf(0, g[OFS_PARM0 + 9], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 10], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 11], 1) * 255.0f + 0.5f),
 		g[OFS_PARM0 + 12], scale);
+	CSQC_Client_SetDrawFlag(0);
 	vm->globals[OFS_RETURN] = (g[OFS_PARM0 + 3] == 0) ? -1 : 1;
 }
 
@@ -1191,6 +1242,7 @@ static void CSQC_Drawpic(void)
 	}
 	g = vm->globals;
 	name = CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM0 + 3]);
+	CSQC_Client_SetDrawFlag((vm->argc >= 6) ? Q_ftoi(g[OFS_PARM0 + 15]) : 0);
 	vm->globals[OFS_RETURN] = CSQC_Client_DrawPic(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1],
 								  g[OFS_PARM0 + 6], g[OFS_PARM0 + 7], name,
 								  (int)(boundf(0, g[OFS_PARM0 + 9], 1) * 255.0f + 0.5f),
@@ -1199,6 +1251,7 @@ static void CSQC_Drawpic(void)
 								  g[OFS_PARM0 + 12])
 		? 1
 		: 0;
+	CSQC_Client_SetDrawFlag(0);
 }
 
 /*
@@ -1216,6 +1269,7 @@ static void CSQC_Drawsubpic(void)
 	}
 	g = vm->globals;
 	name = CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM0 + 6]);
+	CSQC_Client_SetDrawFlag((vm->argc >= 8) ? Q_ftoi(g[OFS_PARM0 + 21]) : 0);
 	CSQC_Client_DrawSubPic(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1],
 		g[OFS_PARM0 + 3], g[OFS_PARM0 + 4], name,
 		g[OFS_PARM0 + 9], g[OFS_PARM0 + 10], g[OFS_PARM0 + 12], g[OFS_PARM0 + 13],
@@ -1223,6 +1277,7 @@ static void CSQC_Drawsubpic(void)
 		(int)(boundf(0, g[OFS_PARM0 + 16], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 17], 1) * 255.0f + 0.5f),
 		g[OFS_PARM0 + 18]);
+	CSQC_Client_SetDrawFlag(0);
 	vm->globals[OFS_RETURN] = 1;
 }
 
@@ -1239,19 +1294,21 @@ static void CSQC_Drawfill(void)
 		return;
 	}
 	g = vm->globals;
+	CSQC_Client_SetDrawFlag((vm->argc >= 5) ? Q_ftoi(g[OFS_PARM0 + 12]) : 0);
 	CSQC_Client_DrawFill(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1],
 		g[OFS_PARM0 + 3], g[OFS_PARM0 + 4],
 		(int)(boundf(0, g[OFS_PARM0 + 6], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 7], 1) * 255.0f + 0.5f),
 		(int)(boundf(0, g[OFS_PARM0 + 8], 1) * 255.0f + 0.5f),
 		g[OFS_PARM0 + 9]);
+	CSQC_Client_SetDrawFlag(0);
 	vm->globals[OFS_RETURN] = 1;
 }
 
 /*
 void(float width, vector pos1, vector pos2, vector rgb, float alpha,
      optional float drawflag) drawline = #315
-Width is ignored (hairline).
+Width is ignored (hairline), and so is drawflag: lines always blend.
 */
 static void CSQC_Drawline(void)
 {
@@ -1387,7 +1444,9 @@ static void CSQC_Drawrawstring(void)
 	gg = (int)(boundf(0, g[OFS_PARM0 + 10], 1) * 255.0f + 0.5f);
 	b = (int)(boundf(0, g[OFS_PARM0 + 11], 1) * 255.0f + 0.5f);
 	scale = ((g[OFS_PARM0 + 6] > 0) ? g[OFS_PARM0 + 6] / 8.0f : 1) * CSQC_Client_DrawFontScaleX(vm);
+	CSQC_Client_SetDrawFlag((vm->argc >= 6) ? Q_ftoi(g[OFS_PARM0 + 15]) : 0);
 	CSQC_Client_DrawRawText(g[OFS_PARM0 + 0], g[OFS_PARM0 + 1], s, r, gg, b, g[OFS_PARM0 + 12], scale);
+	CSQC_Client_SetDrawFlag(0);
 }
 
 /* void(float x, float y, float width, float height) drawsetcliparea = #324 */
@@ -1986,8 +2045,24 @@ static void CSQC_Readentitynum(void)
 	vm->globals[OFS_RETURN] = CSQC_Client_ReadEntityNum();
 }
 
+#define CSQCVM_NUMKEYS ((int)(sizeof(keybindings) / sizeof(keybindings[0])))
+
+// The key of the QC key code at a globals offset, -1 when no key has it. A key without
+// a code of its own goes by its negated number.
+static int CSQCVM_KeyArg(const pr1vm_t *vm, int ofs)
+{
+	float code = vm->globals[ofs];
+	int key;
+
+	if (!(code > -CSQCVM_NUMKEYS)) { // also NaN
+		return -1;
+	}
+	key = CSQC_Client_QCToKeynum(Q_ftoi(code));
+	return key >= 0 && key < CSQCVM_NUMKEYS ? key : -1;
+}
+
 /*
- string(float keynum) keynumtostring = #340
+ string(float keynum) keynumtostring = #340, #520, #609
  #340/#341 take and return QC/DP key codes, translated to and from engine keynums.
 */
 static void CSQC_Keynumtostring(void)
@@ -1996,11 +2071,11 @@ static void CSQC_Keynumtostring(void)
 	if (!vm) {
 		return;
 	}
-	CSQCVM_SetRetStr(Key_KeynumToString(CSQC_Client_QCToKeynum(Q_ftoi(vm->globals[OFS_PARM0]))));
+	CSQCVM_SetRetStr(Key_KeynumToString(CSQCVM_KeyArg(vm, OFS_PARM0)));
 }
 
 /*
- float(string keyname) stringtokeynum = #341
+ float(string keyname) stringtokeynum = #341, #614
  Empty string or unknown name -> -1.
 */
 static void CSQC_Stringtokeynum(void)
@@ -2028,13 +2103,31 @@ static void CSQC_Isdemo(void)
 
 /*
  string(string key) serverkey = #354
- Synthetic keys ip/maxplayers/protocol/dlstate, otherwise serverinfo. protocol is a
- fixed "QuakeWorld[ demo]" string and dlstate is only the download percent.
+ Synthetic keys ip/servername/constate/pausestate/maxplayers/protocol/dlstate, otherwise
+ serverinfo. protocol is a fixed "QuakeWorld[ demo]" string and dlstate is only the
+ download percent.
 */
 static const char *CSQC_Serverkey_Value(const char *key, char *buf, size_t bufsize)
 {
 	if (!strcmp(key, "ip")) {
 		return cls.demoplayback ? cls.demoname : NET_AdrToString(cls.netchan.remote_address);
+	}
+	if (!strcmp(key, "servername")) {
+		return cls.servername;
+	}
+	if (!strcmp(key, "constate")) {
+		if (cls.state == ca_active) {
+			return "active";
+		}
+#ifndef CLIENTONLY
+		if (sv.state != ss_dead) {
+			return "connecting";
+		}
+#endif
+		return cls.state == ca_disconnected ? "disconnected" : "connecting";
+	}
+	if (!strcmp(key, "pausestate")) {
+		return cl.paused ? "1" : "0";
 	}
 	if (!strcmp(key, "maxplayers")) {
 		snprintf(buf, bufsize, "%d", cl.sv_maxclients);
@@ -2176,13 +2269,13 @@ static void CSQC_Edict_Num(void)
  String buffers #460-469 (DP). Storage lives in csqc_client.c and deep-copies
  strings; these are thin wrappers.
 */
-static int CSQCVM_ArgInt(int idx)
+int CSQCVM_ArgInt(int idx)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	return (vm && vm->argc > idx) ? Q_ftoi(vm->globals[OFS_PARM0 + idx * 3]) : 0;
 }
 
-static char *CSQCVM_ArgStr(int idx)
+char *CSQCVM_ArgStr(int idx)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (!vm || vm->argc <= idx) {
@@ -2205,7 +2298,7 @@ static void CSQC_Buf_Create(void)
 		vm->globals[OFS_RETURN] = -1;
 		return;
 	}
-	vm->globals[OFS_RETURN] = CSQC_Client_BufCreate();
+	vm->globals[OFS_RETURN] = CSQC_Client_BufCreate(vm);
 }
 
 // void(strbuf bufhandle) buf_del = #461
@@ -2213,7 +2306,7 @@ static void CSQC_Buf_Del(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		CSQC_Client_BufDel(CSQCVM_ArgInt(0));
+		CSQC_Client_BufDel(vm, CSQCVM_ArgInt(0));
 	}
 }
 
@@ -2222,7 +2315,7 @@ static void CSQC_Buf_Getsize(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		vm->globals[OFS_RETURN] = CSQC_Client_BufGetSize(CSQCVM_ArgInt(0));
+		vm->globals[OFS_RETURN] = CSQC_Client_BufGetSize(vm, CSQCVM_ArgInt(0));
 	}
 }
 
@@ -2231,7 +2324,7 @@ static void CSQC_Buf_Copy(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		CSQC_Client_BufCopy(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
+		CSQC_Client_BufCopy(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
 	}
 }
 
@@ -2240,7 +2333,7 @@ static void CSQC_Buf_Sort(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		CSQC_Client_BufSort(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1), CSQCVM_ArgInt(2) != 0);
+		CSQC_Client_BufSort(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1), CSQCVM_ArgInt(2) != 0);
 	}
 }
 
@@ -2252,7 +2345,7 @@ static void CSQC_Buf_Implode(void)
 	if (!vm) {
 		return;
 	}
-	s = CSQC_Client_BufImplode(CSQCVM_ArgInt(0), CSQCVM_ArgStr(1));
+	s = CSQC_Client_BufImplode(vm, CSQCVM_ArgInt(0), CSQCVM_ArgStr(1));
 	CSQCVM_SetRetStr(s ? s : "");
 	Q_free(s);
 }
@@ -2265,7 +2358,7 @@ static void CSQC_Bufstr_Get(void)
 	if (!vm) {
 		return;
 	}
-	s = CSQC_Client_BufGet(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
+	s = CSQC_Client_BufGet(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
 	CSQCVM_SetRetStr((char *)(s ? s : ""));
 }
 
@@ -2278,7 +2371,7 @@ static void CSQC_Bufstr_Set(void)
 		return;
 	}
 	s = CSQCVM_ArgStr(2);
-	CSQC_Client_BufSet(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1), s ? s : "");
+	CSQC_Client_BufSet(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1), s ? s : "");
 }
 
 // float(strbuf bufhandle, string str, float order) bufstr_add = #468
@@ -2290,7 +2383,7 @@ static void CSQC_Bufstr_Add(void)
 		return;
 	}
 	s = CSQCVM_ArgStr(1);
-	vm->globals[OFS_RETURN] = CSQC_Client_BufAdd(CSQCVM_ArgInt(0), s ? s : "", CSQCVM_ArgInt(2));
+	vm->globals[OFS_RETURN] = CSQC_Client_BufAdd(vm, CSQCVM_ArgInt(0), s ? s : "", CSQCVM_ArgInt(2));
 }
 
 // void(strbuf bufhandle, float string_index) bufstr_free = #469
@@ -2298,7 +2391,7 @@ static void CSQC_Bufstr_Free(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (vm) {
-		CSQC_Client_BufFree(CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
+		CSQC_Client_BufFree(vm, CSQCVM_ArgInt(0), CSQCVM_ArgInt(1));
 	}
 }
 
@@ -2309,6 +2402,7 @@ static void CSQC_Bufstr_Free(void)
 static void CSQC_Localsound(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	qbool (*allow)(const char *name);
 	float *g;
 	char *name;
 	float vol;
@@ -2318,7 +2412,8 @@ static void CSQC_Localsound(void)
 	g = vm->globals;
 	name = CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM0]);
 	vol = (vm->argc > 2) ? g[OFS_PARM0 + 6] : 1;
-	if (name && name[0] && CSQC_Client_AllowModuleSound(name)) {
+	allow = CSQCVM_Rules(vm)->allow_sound;
+	if (name && name[0] && (!allow || allow(name))) {
 		S_LocalSoundWithVol(name, vol);
 	}
 }
@@ -3170,38 +3265,56 @@ static void CSQC_Getplayerkeyfloat(void)
  While usecursor=1 and the module is active in-game, the mouse stays grabbed and
  SCR_DrawCursor draws the module's cursor (image/hotspot/scale); 0 returns the
  mouse to the engine. Scale is read from hotspot.z and the separate scale
- argument is ignored; scale <= 0 -> 1. Without a cursorimage argument only
- usecursor changes.
+ argument is ignored; scale <= 0 -> 1. The image "none" draws nothing. Without a
+ cursorimage argument only usecursor changes.
 */
 static void CSQC_Setcursormode(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	float *g;
+	csqcvm_mouse_t *mouse;
+	const float *hotspot;
+	char *image;
 	if (!vm) {
 		return;
 	}
-	g = vm->globals;
-	CSQC_Client_SetCursorMode(g[OFS_PARM0] != 0,
-		vm->argc > 1 ? CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM1]) : NULL,
-		vm->argc > 2 ? g[OFS_PARM2] : 0,
-		vm->argc > 2 ? g[OFS_PARM2 + 1] : 0,
-		vm->argc > 2 ? g[OFS_PARM2 + 2] : 0);
+	mouse = CSQCVM_Mouse(vm);
+	mouse->absolute = vm->globals[OFS_PARM0] != 0;
+	if (vm->argc > 1) {
+		image = CSQCVM_Str(OFS_PARM1);
+		hotspot = vm->argc > 2 ? &vm->globals[OFS_PARM2] : vec3_origin;
+		CSQCVM_SetCursor(mouse, image ? image : "", hotspot[0], hotspot[1], hotspot[2]);
+	}
+}
+
+/* float(float effective) getcursormode = #0 - the module's mode, or with effective whether the pointer moves freely now */
+static void CSQC_Getcursormode(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	if (!vm) {
+		return;
+	}
+	vm->globals[OFS_RETURN] = (vm->globals[OFS_PARM0] != 0 ? CSQC_Client_MouseFree() : CSQCVM_Mouse(vm)->absolute) ? 1 : 0;
 }
 
 /*
  vector() getmousepos = #344
  Cursor position while the module has setcursormode(1), otherwise the mouse motion
- accumulated since the previous call. The accumulator is reset either way.
+ since the previous call as the mouse reported it, not scaled to the virtual screen.
+ The accumulator is reset either way.
 */
 static void CSQC_Getmousepos(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	float x = 0, y = 0;
+	csqcvm_mouse_t *mouse;
+	float x, y;
 	if (!vm) {
 		return;
 	}
-	CSQC_Client_TakeMouseDelta(&x, &y);
-	if (CSQC_Client_CursorRequested()) {
+	mouse = CSQCVM_Mouse(vm);
+	x = mouse->move_x;
+	y = mouse->move_y;
+	mouse->move_x = mouse->move_y = 0;
+	if (mouse->absolute) {
 		CSQC_Client_GetCursorPos(&x, &y);
 	}
 	vm->globals[OFS_RETURN] = x;
@@ -3498,36 +3611,107 @@ static void CSQC_Stoh(void)
 	*(int *)&vm->globals[OFS_RETURN] = (int)strtoul(s ? s : "", NULL, 16);
 }
 
+int CSQCVM_DoubleToInt(double d)
+{
+	return d > -2147483649.0 && d < 2147483648.0 ? (int)d : INT_MIN;
+}
+
+/*
+int(float f) ftoi = #0
+*/
+static void CSQC_Ftoi(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	if (!vm) {
+		return;
+	}
+	*(int *)&vm->globals[OFS_RETURN] = CSQCVM_DoubleToInt(vm->globals[OFS_PARM0]);
+}
+
+// The low 32 bits of a 64-bit conversion, as an x86 conversion to unsigned does.
+static unsigned int CSQC_FloatToUnsigned(float f)
+{
+	return f >= -9223372036854775808.0f && f < 9223372036854775808.0f ? (unsigned int)(long long)f : 0;
+}
+
+/*
+float(int i, optional float shift, optional float bits) itof = #0
+With more than one argument, the unsigned bits of i from shift on; shift and bits
+count modulo 32, as an x86 shift does, and 32 bits leave the value whole.
+*/
+static void CSQC_Itof(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	unsigned int value, shift, bits;
+	if (!vm) {
+		return;
+	}
+	if (vm->argc <= 1) {
+		vm->globals[OFS_RETURN] = (float)*(int *)&vm->globals[OFS_PARM0];
+		return;
+	}
+	value = *(unsigned int *)&vm->globals[OFS_PARM0];
+	shift = CSQC_FloatToUnsigned(vm->globals[OFS_PARM1]);
+	bits = CSQC_FloatToUnsigned(vm->globals[OFS_PARM2]);
+	value >>= shift & 31;
+	if (bits != 32) {
+		value &= (1u << (bits & 31)) - 1u;
+	}
+	vm->globals[OFS_RETURN] = (float)value;
+}
+
+qbool CSQCVM_CvarReadGuarded(pr1vm_t *vm, const cvar_t *v)
+{
+	return (v->flags & CVAR_NOUNSAFEEXPAND) || (v->teamplay && CSQCVM_Rules(vm)->hide_teamplay_cvars);
+}
+
+// The cvar a module reads, made without a value when missing; NULL when its name is
+// refused or reads of it are guarded.
+static cvar_t *CSQCVM_FindOrCreateCvar(pr1vm_t *vm, const char *name)
+{
+	cvar_t *v;
+
+	if (!name || !name[0]) {
+		return NULL;
+	}
+	v = Cvar_Find(name);
+	if (!v) {
+		v = CSQCVM_Rules(vm)->create_cvar(name, "");
+	}
+	return v && !CSQCVM_CvarReadGuarded(vm, v) ? v : NULL;
+}
+
 /*
  string(string cvarname) cvar_defstring = #482
- Creates the cvar if missing; returns its default value ("" if none or read-guarded).
- A cvar made by registercvar(name, value) reports value as its default.
+ Creates the cvar if missing; "" when read-guarded. A cvar made by
+ registercvar(name, value) reports value as its default.
 */
 static void CSQC_Cvar_Defstring(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	char *name = CSQCVM_Str(OFS_PARM0);
 	cvar_t *v;
 	if (!vm) {
 		return;
 	}
-	if (CSQC_CvarReadDenied(name)) {
-		CSQCVM_SetRetStr("");
-		return;
-	}
-	v = (name && name[0]) ? Cvar_Find(name) : NULL;
-	if (!v && name && name[0] && CSQC_Client_RegisterModuleCvar(name)) {
-		v = Cvar_Create(name, "", CVAR_MOD_CREATED);
-	}
+	v = CSQCVM_FindOrCreateCvar(vm, CSQCVM_Str(OFS_PARM0));
 	CSQCVM_SetRetStr((v && v->defaultvalue) ? v->defaultvalue : "");
+}
+
+// What the config writer keeps, without its few named exceptions.
+static qbool CSQCVM_CvarSaved(const cvar_t *v)
+{
+	if (v->flags & CVAR_USER_CREATED) {
+		return !(v->flags & CVAR_MOD_CREATED);
+	}
+	if (v->flags & (CVAR_ROM | CVAR_INIT)) {
+		return false;
+	}
+	return !v->group || (strcmp(v->group->name, CVAR_GROUP_NO_GROUP) && strcmp(v->group->name, CVAR_GROUP_SERVERINFO));
 }
 
 /*
  float(string cvarname) cvar_type = #495
- Flags: EXISTS=1 SAVED=2 PRIVATE=4 ENGINE=8 HASDESCRIPTION=16 READONLY=32.
- SAVED = CVAR_ARCHIVE|CVAR_USER_ARCHIVE; PRIVATE = CVAR_NOTFROMSERVER or
- read-guarded (CVAR_NOUNSAFEEXPAND); ENGINE = not user/mod created; READONLY =
- CVAR_ROM. HASDESCRIPTION is never set (cvars have no description).
+ EXISTS 1, SAVED 2, PRIVATE 4, ENGINE 8, HASDESCRIPTION 16, READONLY 32.
 */
 static void CSQC_Cvar_Type(void)
 {
@@ -3540,34 +3724,43 @@ static void CSQC_Cvar_Type(void)
 	}
 	v = (name && name[0]) ? Cvar_Find(name) : NULL;
 	if (v) {
-		ret |= 1; // EXISTS
-		if (v->flags & (CVAR_ARCHIVE | CVAR_USER_ARCHIVE)) {
-			ret |= 2; // SAVED
+		ret |= 1;
+		if (CSQCVM_CvarSaved(v)) {
+			ret |= 2;
 		}
-		if (v->flags & CVAR_ROM) {
-			ret |= 32; // READONLY
+		if ((v->flags & CVAR_NOTFROMSERVER) || CSQCVM_CvarReadGuarded(vm, v)) {
+			ret |= 4;
 		}
-		if (!(v->flags & (CVAR_USER_CREATED | CVAR_MOD_CREATED))) {
-			ret |= 8; // ENGINE
+		if (!(v->flags & CVAR_USER_CREATED)) {
+			ret |= 8;
 		}
-	}
-	if ((v && (v->flags & CVAR_NOTFROMSERVER)) || CSQC_CvarReadDenied(name)) {
-		ret |= 4; // PRIVATE
+		if (Help_VarDescriptionText(v->name)) {
+			ret |= 16;
+		}
+		if (v->flags & (CVAR_ROM | CVAR_INIT)) {
+			ret |= 32;
+		}
 	}
 	vm->globals[OFS_RETURN] = ret;
 }
 
 /*
  string(string cvarname) cvar_description = #518
- Always "": cvar_t has no description.
+ From the help files, "" without one or when read-guarded. Creates the cvar if missing.
 */
 static void CSQC_Cvar_Description(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	const char *desc = NULL;
+	cvar_t *v;
 	if (!vm) {
 		return;
 	}
-	CSQCVM_SetRetStr("");
+	v = CSQCVM_FindOrCreateCvar(vm, CSQCVM_Str(OFS_PARM0));
+	if (v) {
+		desc = Help_VarDescriptionText(v->name);
+	}
+	CSQCVM_SetRetStr(desc ? (char *)desc : "");
 }
 
 /*
@@ -4016,6 +4209,87 @@ static void CSQC_Strireplace(void)
 }
 
 /*
+ string(string in) uri_escape = #510
+ Every byte but A-Z a-z 0-9 . - _ ~ as %XX. Never cut; "" is a non-null string.
+*/
+static void CSQC_Uri_Escape(void)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	pr1vm_t *vm = CSQCVM_Active();
+	const unsigned char *s;
+	char *out, *o;
+
+	if (!vm) {
+		return;
+	}
+	s = (const unsigned char *)CSQCVM_Str(OFS_PARM0);
+	if (!s) {
+		s = (const unsigned char *)"";
+	}
+	out = o = (char *)Q_malloc(strlen((const char *)s) * 3 + 1);
+	for (; *s; s++) {
+		if ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || strchr(".-_~", *s)) {
+			*o++ = (char)*s;
+		}
+		else {
+			*o++ = '%';
+			*o++ = hex[*s >> 4];
+			*o++ = hex[*s & 15];
+		}
+	}
+	*o = 0;
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], out);
+	Q_free(out);
+}
+
+static int CSQC_HexDigit(int c)
+{
+	if (c >= '0' && c <= '9') {
+		return c - '0';
+	}
+	if (c >= 'a' && c <= 'f') {
+		return c - 'a' + 10;
+	}
+	if (c >= 'A' && c <= 'F') {
+		return c - 'A' + 10;
+	}
+	return -1;
+}
+
+/*
+ string(string in) uri_unescape = #511
+ %XX in either case; any other % is kept. A %00 ends the string.
+*/
+static void CSQC_Uri_Unescape(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	const char *s;
+	char *out, *o;
+	int hi, lo;
+
+	if (!vm) {
+		return;
+	}
+	s = CSQCVM_Str(OFS_PARM0);
+	if (!s) {
+		s = "";
+	}
+	out = o = (char *)Q_malloc(strlen(s) + 1);
+	while (*s) {
+		if (*s == '%' && (hi = CSQC_HexDigit((unsigned char)s[1])) >= 0 && (lo = CSQC_HexDigit((unsigned char)s[2])) >= 0) {
+			*o++ = (char)(hi * 16 + lo);
+			s += 3;
+		}
+		else {
+			*o++ = *s++;
+		}
+	}
+	*o = 0;
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], out);
+	Q_free(out);
+}
+
+/*
  void(string err, ...) error = #10
  developer!=0 - print and continue; developer==0 - fatal (host_error). No stack or
  self/edict dump.
@@ -4027,7 +4301,7 @@ static void CSQC_Error(void)
 	if (!vm) {
 		return;
 	}
-	Con_Printf("CSQC error: %s\n", s ? s : "");
+	Con_Printf("%s error: %s\n", CSQCVM_Rules(vm)->label, s ? s : "");
 	if (!developer.value && vm->host_error) {
 		vm->host_error(vm, s ? s : "error");
 	}
@@ -4099,12 +4373,9 @@ static void CSQC_Cvar_Set(void)
 	}
 	var = Cvar_Find(name);
 	if (!var) {
-		// FindOrGet: create if missing; validate/cap and keep it out of config.cfg
-		// (CVAR_MOD_CREATED is honoured by DumpVariables), delete on unload.
-		if (!CSQC_Client_RegisterModuleCvar(name)) {
-			return;
-		}
-		var = Cvar_Create(name, "", CVAR_MOD_CREATED);
+		// Kept out of config.cfg (CVAR_MOD_CREATED is honoured by DumpVariables)
+		// and deleted on unload.
+		var = CSQC_Client_CreateModuleCvar(name, "");
 	}
 	if (var && !(var->flags & CVAR_NOTFROMSERVER)) {
 		CSQC_Client_SetCvar(var, val);
@@ -4132,201 +4403,151 @@ static void CSQC_Registercvar(void)
 		vm->globals[OFS_RETURN] = 0;
 		return;
 	}
-	if (!CSQC_Client_RegisterModuleCvar(name)) {
-		vm->globals[OFS_RETURN] = 0;
-		return;
+	vm->globals[OFS_RETURN] = CSQC_Client_CreateModuleCvar(name, value ? value : "") != NULL;
+}
+
+/*
+ The extensions checkextension knows, one table for both client VMs. A member is a
+ builtin by its number in csprogs.dat and in menu.dat, 0 for a VM the extension is
+ not offered to. One without members promises behaviour, not builtins. Names use the
+ canonical spellings (including the '_' of _DP_TE_*).
+*/
+static const struct {
+	const char *name;
+	struct {
+		short csqc, menu;
+	} members[18]; // ends with 0, 0
+} csqcvm_extensions[] = {
+	{ "DP_CON_SET" },
+	{ "DP_CSQC_ROTATEMOVES", { { 638, 0 } } },
+	{ "DP_QC_ASINACOSATANATAN2TAN", { { 471, 471 }, { 472, 472 }, { 473, 473 }, { 474, 474 }, { 475, 475 } } },
+	{ "DP_QC_CHANGEPITCH", { { 63, 0 } } },
+	{ "DP_QC_COPYENTITY", { { 400, 47 } } },
+	{ "DP_QC_CRC16", { { 494, 494 } } },
+	{ "DP_QC_CVAR_DEFSTRING", { { 482, 89 } } },
+	{ "DP_QC_CVAR_STRING", { { 448, 71 } } },
+	{ "DP_QC_CVAR_TYPE", { { 495, 495 } } },
+	{ "DP_QC_EDICT_NUM", { { 459, 0 } } },
+	{ "DP_QC_ENTITYDATA", { { 496, 496 }, { 497, 497 }, { 498, 498 }, { 499, 499 }, { 500, 500 } } },
+	{ "DP_QC_ETOS", { { 65, 20 } } },
+	{ "DP_QC_FINDCHAIN", { { 402, 26 } } },
+	{ "DP_QC_FINDCHAINFLAGS", { { 450, 88 } } },
+	{ "DP_QC_FINDCHAINFLOAT", { { 403, 27 } } },
+	{ "DP_QC_FINDFLAGS", { { 449, 87 } } },
+	{ "DP_QC_FINDFLOAT", { { 98, 25 } } },
+	{ "DP_QC_FS_SEARCH", { { 0, 74 }, { 0, 75 }, { 0, 76 }, { 0, 77 } } },
+	{ "DP_QC_MINMAXBOUND", { { 94, 43 }, { 95, 44 }, { 96, 45 } } },
+	{ "DP_QC_MULTIPLETEMPSTRINGS" },
+	{ "DP_QC_RANDOMVEC", { { 91, 41 } } },
+	{ "DP_QC_SINCOSSQRTPOW", { { 60, 38 }, { 61, 39 }, { 62, 40 }, { 97, 46 } } },
+	{ "DP_QC_SPRINTF", { { 627, 627 } } },
+	{ "DP_QC_STRFTIME", { { 478, 478 } } },
+	{ "DP_QC_STRINGBUFFERS", {
+		{ 460, 440 }, { 461, 441 }, { 462, 442 }, { 463, 443 }, { 464, 444 }, { 465, 445 }, { 466, 446 },
+		{ 467, 447 }, { 468, 448 }, { 469, 449 }
+	} },
+	{ "DP_QC_STRINGCOLORFUNCTIONS", { { 476, 476 }, { 477, 477 } } },
+	{ "DP_QC_STRING_CASE_FUNCTIONS", { { 480, 480 }, { 481, 481 } } },
+	{ "DP_QC_STRREPLACE", { { 484, 484 }, { 485, 485 } } },
+	{ "DP_QC_TOKENIZEBYSEPARATOR", { { 479, 479 } } },
+	{ "DP_QC_TRACEBOX", { { 90, 0 } } },
+	{ "DP_QC_UNLIMITEDTEMPSTRINGS" },
+	{ "DP_QC_URI_ESCAPE", { { 510, 510 }, { 511, 511 } } },
+	{ "DP_QC_URI_GET", { { 0, 513 } } },
+	{ "DP_QC_URI_POST", { { 0, 513 } } },
+	{ "DP_QC_VECTOANGLES_WITH_ROLL", { { 51, 11 } } },
+	{ "DP_QC_VECTORVECTORS", { { 432, 0 } } },
+	{ "DP_REGISTERCVAR", { { 93, 42 } } },
+	{ "DP_SV_EFFECT", { { 404, 0 } } },
+	{ "DP_SV_POINTSOUND", { { 483, 0 } } },
+	{ "DP_SV_PRINT", { { 339, 339 } } },
+	{ "DP_TE_BLOOD", { { 405, 0 } } },
+	{ "DP_TE_CUSTOMFLASH", { { 417, 0 } } },
+	{ "DP_TE_EXPLOSIONRGB", { { 407, 0 } } },
+	{ "DP_TE_PARTICLECUBE", { { 408, 0 } } },
+	{ "DP_TE_PARTICLERAIN", { { 409, 0 } } },
+	{ "DP_TE_PARTICLESNOW", { { 410, 0 } } },
+	{ "DP_TE_SMALLFLASH", { { 416, 0 } } },
+	{ "DP_TE_SPARK", { { 411, 0 } } },
+	{ "DP_TE_STANDARDEFFECTBUILTINS", {
+		{ 418, 0 }, { 419, 0 }, { 420, 0 }, { 421, 0 }, { 422, 0 }, { 423, 0 }, { 424, 0 }, { 425, 0 },
+		{ 426, 0 }, { 427, 0 }, { 428, 0 }, { 429, 0 }, { 430, 0 }, { 431, 0 }
+	} },
+	{ "EXT_BITSHIFT", { { 218, 0 } } },
+	{ "FRIK_FILE", {
+		{ 0, 21 }, { 0, 48 }, { 0, 49 }, { 0, 50 }, { 0, 51 }, { 0, 52 }, { 0, 53 }, { 0, 54 }, { 0, 55 },
+		{ 0, 56 }, { 0, 57 }
+	} },
+	{ "FTE_CALLTIMEOFDAY", { { 231, 0 } } },
+	{ "FTE_CSQC_SERVERBROWSER", {
+		{ 0, 611 }, { 0, 612 }, { 0, 615 }, { 0, 616 }, { 0, 617 }, { 0, 618 }, { 0, 619 }, { 0, 620 },
+		{ 0, 621 }, { 0, 622 }, { 0, 623 }, { 0, 624 }
+	} },
+	{ "FTE_QC_CHECKCOMMAND", { { 294, 294 } } },
+	{ "FTE_QC_DIGEST_SHA1", { { 639, 639 } } },
+	{ "FTE_QC_FS_SEARCH_SIZEMTIME", {
+		{ 0, MENUQC_BUILTIN_SEARCH_GETFILESIZE }, { 0, MENUQC_BUILTIN_SEARCH_GETFILEMTIME }
+	} },
+	{ "FTE_QC_HARDWARECURSORS", { { 343, 343 } } },
+	{ "FTE_QC_INFOKEY", { { 80, 0 }, { 81, 0 } } },
+	{ "FTE_QC_INTCONV", {
+		{ 0, CSQCVM_BUILTIN_STOI }, { 0, CSQCVM_BUILTIN_ITOS }, { 0, CSQCVM_BUILTIN_STOH },
+		{ 0, CSQCVM_BUILTIN_HTOS }, { 0, CSQCVM_BUILTIN_ITOF }, { 0, CSQCVM_BUILTIN_FTOI }
+	} },
+	{ "FTE_STRINGS", {
+		{ 81, 21 }, { 114, 52 }, { 115, 53 }, { 116, 54 }, { 117, 55 }, { 118, 56 }, { 119, 57 },
+		{ 221, 221 }, { 222, 222 }, { 223, 223 }, { 224, 224 }, { 225, 225 }, { 226, 226 }, { 227, 227 },
+		{ 228, 228 }, { 229, 229 }, { 230, 230 }
+	} },
+	{ "FTE_TE_STANDARDEFFECTBUILTINS", {
+		{ 418, 0 }, { 419, 0 }, { 420, 0 }, { 421, 0 }, { 422, 0 }, { 423, 0 }, { 424, 0 }, { 425, 0 },
+		{ 426, 0 }, { 428, 0 }, { 429, 0 }, { 430, 0 }, { 219, 0 }, { 239, 0 }
+	} },
+	{ "ZQ_QC_STRINGS", { { 81, 21 }, { 114, 52 }, { 115, 53 }, { 116, 54 }, { 117, 55 }, { 118, 56 }, { 119, 57 } } },
+	{ "_DP_TE_BLOODSHOWER", { { 406, 0 } } },
+	{ "_DP_TE_FLAMEJET", { { 457, 0 } } },
+	{ "_DP_TE_PLASMABURN", { { 433, 0 } } },
+	{ "_DP_TE_QUADEFFECTS1", { { 412, 0 }, { 413, 0 }, { 414, 0 }, { 415, 0 } } },
+	{ NULL }
+};
+
+qbool CSQCVM_HasExtension(pr1vm_t *vm, const char *name, qbool menu)
+{
+	int i, j, num;
+
+	for (i = 0; csqcvm_extensions[i].name; i++) {
+		if (menu ? strcasecmp(name, csqcvm_extensions[i].name) : strcmp(name, csqcvm_extensions[i].name)) {
+			continue;
+		}
+		for (j = 0; csqcvm_extensions[i].members[j].csqc || csqcvm_extensions[i].members[j].menu; j++) {
+			num = menu ? csqcvm_extensions[i].members[j].menu : csqcvm_extensions[i].members[j].csqc;
+			if (num <= 0 || num >= vm->numbuiltins || !vm->builtins[num] || PR1VM_IsBuiltinStub(vm, num)) {
+				return false;
+			}
+		}
+		return true;
 	}
-	Cvar_Create(name, value ? value : "", CVAR_MOD_CREATED);
-	vm->globals[OFS_RETURN] = 1;
+	return false;
 }
 
 /*
  float(string ext) checkextension = #99
- A name is advertised only when all its member builtins are registered and not
- stubs. Names use the canonical spellings (including the '_' of _DP_TE_*).
  EXT_CSQC and EXT_CSQC_SHARED are protocol, not builtins: they report the negotiated
  FTE_PEXT_CSQC bit.
- The exceptions list holds names advertised without a builtin check: extensions
- that have no builtins at all (behavioural guarantees). Names with a missing or
- stub member are simply absent: FRIK_FILE, FTE_QC_INTCONV,
- DP_QC_FS_SEARCH(_PACKFILE), DP_QC_GETSURFACE, DP_QC_WHICHPACK, DP_QC_URI_ESCAPE,
- KRIMZON_SV_PARSECLIENTCOMMAND, QW_ENGINE.
 */
-struct csqc_ext_map_s {
-	const char *name;
-	const int *members; // module builtin numbers that must all be implemented
-	int count;
-};
-
-static const int csqc_ext_sincossqrtpow[] = { 60, 61, 62, 97 };
-static const int csqc_ext_minmaxbound[] = { 94, 95, 96 };
-static const int csqc_ext_randomvec[] = { 91 };
-static const int csqc_ext_registercvar[] = { 93 };
-static const int csqc_ext_cvar_string[] = { 448 };
-static const int csqc_ext_cvar_defstring[] = { 482 };
-static const int csqc_ext_cvar_type[] = { 495 };
-static const int csqc_ext_edict_num[] = { 459 };
-static const int csqc_ext_etos[] = { 65 };
-static const int csqc_ext_findfloat[] = { 98 };
-static const int csqc_ext_strftime[] = { 478 };
-static const int csqc_ext_strreplace[] = { 484, 485 };
-static const int csqc_ext_tokenizebyseparator[] = { 479 };
-static const int csqc_ext_sprintf[] = { 627 };
-static const int csqc_ext_string_case[] = { 480, 481 };
-static const int csqc_ext_string_color[] = { 476, 477 };
-static const int csqc_ext_crc16[] = { 494 };
-static const int csqc_ext_asinacos[] = { 471, 472, 473, 474, 475 };
-static const int csqc_ext_changepitch[] = { 63 };
-static const int csqc_ext_vectorvectors[] = { 432 };
-static const int csqc_ext_tracebox[] = { 90 };
-static const int csqc_ext_entitydata[] = { 496, 497, 498, 499, 500 };
-static const int csqc_ext_bitshift[] = { 218 };
-static const int csqc_ext_te_blood[] = { 405 };
-static const int csqc_ext_te_bloodshower[] = { 406 };
-static const int csqc_ext_te_explosionrgb[] = { 407 };
-static const int csqc_ext_te_particlecube[] = { 408 };
-static const int csqc_ext_te_particlerain[] = { 409 };
-static const int csqc_ext_te_particlesnow[] = { 410 };
-static const int csqc_ext_te_spark[] = { 411 };
-static const int csqc_ext_te_smallflash[] = { 416 };
-static const int csqc_ext_te_customflash[] = { 417 };
-static const int csqc_ext_te_quadeffects[] = { 412, 413, 414, 415 };
-static const int csqc_ext_te_flamejet[] = { 457 };
-static const int csqc_ext_te_plasmaburn[] = { 433 };
-static const int csqc_ext_te_standard_dp[] = { 418, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 431 };
-static const int csqc_ext_te_standard_fte[] = { 418, 419, 420, 421, 422, 423, 424, 425, 426, 428, 429, 430, 219, 239 };
-static const int csqc_ext_digest_sha1[] = { 639 };
-static const int csqc_ext_strings[] = {
-	81, 114, 115, 116, 117, 118, 119,
-	221, 222, 223, 224, 225, 226, 227, 228, 229, 230
-};
-static const int csqc_ext_findchain[] = { 402 };
-static const int csqc_ext_findchainfloat[] = { 403 };
-static const int csqc_ext_findflags[] = { 449 };
-static const int csqc_ext_findchainflags[] = { 450 };
-static const int csqc_ext_stringbuffers[] = { 460, 461, 462, 463, 464, 465, 466, 467, 468, 469 };
-static const int csqc_ext_copyentity[] = { 400 };
-static const int csqc_ext_zq_strings[] = { 81, 114, 115, 116, 117, 118, 119 };
-static const int csqc_ext_checkcommand[] = { 294 };
-static const int csqc_ext_calltimeofday[] = { 231 };
-static const int csqc_ext_effect[] = { 404 };
-static const int csqc_ext_pointsound[] = { 483 };
-static const int csqc_ext_print[] = { 339 };
-static const int csqc_ext_infokey[] = { 80, 81 };
-static const int csqc_ext_rotatemoves[] = { 638 };
-
-#define CSQC_COUNTOF(a) ((int)(sizeof (a) / sizeof ((a)[0])))
-
-static const struct csqc_ext_map_s csqc_ext_map[] = {
-	{ "DP_QC_SINCOSSQRTPOW", csqc_ext_sincossqrtpow, CSQC_COUNTOF(csqc_ext_sincossqrtpow) },
-	{ "DP_QC_MINMAXBOUND", csqc_ext_minmaxbound, CSQC_COUNTOF(csqc_ext_minmaxbound) },
-	{ "DP_QC_RANDOMVEC", csqc_ext_randomvec, CSQC_COUNTOF(csqc_ext_randomvec) },
-	{ "DP_REGISTERCVAR", csqc_ext_registercvar, CSQC_COUNTOF(csqc_ext_registercvar) },
-	{ "DP_QC_CVAR_STRING", csqc_ext_cvar_string, CSQC_COUNTOF(csqc_ext_cvar_string) },
-	{ "DP_QC_CVAR_DEFSTRING", csqc_ext_cvar_defstring, CSQC_COUNTOF(csqc_ext_cvar_defstring) },
-	{ "DP_QC_CVAR_TYPE", csqc_ext_cvar_type, CSQC_COUNTOF(csqc_ext_cvar_type) },
-	{ "DP_QC_EDICT_NUM", csqc_ext_edict_num, CSQC_COUNTOF(csqc_ext_edict_num) },
-	{ "DP_QC_ETOS", csqc_ext_etos, CSQC_COUNTOF(csqc_ext_etos) },
-	{ "DP_QC_FINDFLOAT", csqc_ext_findfloat, CSQC_COUNTOF(csqc_ext_findfloat) },
-	{ "DP_QC_STRFTIME", csqc_ext_strftime, CSQC_COUNTOF(csqc_ext_strftime) },
-	{ "DP_QC_STRREPLACE", csqc_ext_strreplace, CSQC_COUNTOF(csqc_ext_strreplace) },
-	{ "DP_QC_TOKENIZEBYSEPARATOR", csqc_ext_tokenizebyseparator, CSQC_COUNTOF(csqc_ext_tokenizebyseparator) },
-	{ "DP_QC_SPRINTF", csqc_ext_sprintf, CSQC_COUNTOF(csqc_ext_sprintf) },
-	{ "DP_QC_STRING_CASE_FUNCTIONS", csqc_ext_string_case, CSQC_COUNTOF(csqc_ext_string_case) },
-	{ "DP_QC_STRINGCOLORFUNCTIONS", csqc_ext_string_color, CSQC_COUNTOF(csqc_ext_string_color) },
-	{ "DP_QC_CRC16", csqc_ext_crc16, CSQC_COUNTOF(csqc_ext_crc16) },
-	{ "DP_QC_ASINACOSATANATAN2TAN", csqc_ext_asinacos, CSQC_COUNTOF(csqc_ext_asinacos) },
-	{ "DP_QC_CHANGEPITCH", csqc_ext_changepitch, CSQC_COUNTOF(csqc_ext_changepitch) },
-	{ "DP_QC_VECTORVECTORS", csqc_ext_vectorvectors, CSQC_COUNTOF(csqc_ext_vectorvectors) },
-	{ "DP_QC_TRACEBOX", csqc_ext_tracebox, CSQC_COUNTOF(csqc_ext_tracebox) },
-	{ "DP_QC_ENTITYDATA", csqc_ext_entitydata, CSQC_COUNTOF(csqc_ext_entitydata) },
-	{ "EXT_BITSHIFT", csqc_ext_bitshift, CSQC_COUNTOF(csqc_ext_bitshift) },
-	{ "DP_TE_BLOOD", csqc_ext_te_blood, CSQC_COUNTOF(csqc_ext_te_blood) },
-	{ "_DP_TE_BLOODSHOWER", csqc_ext_te_bloodshower, CSQC_COUNTOF(csqc_ext_te_bloodshower) },
-	{ "DP_TE_EXPLOSIONRGB", csqc_ext_te_explosionrgb, CSQC_COUNTOF(csqc_ext_te_explosionrgb) },
-	{ "DP_TE_PARTICLECUBE", csqc_ext_te_particlecube, CSQC_COUNTOF(csqc_ext_te_particlecube) },
-	{ "DP_TE_PARTICLERAIN", csqc_ext_te_particlerain, CSQC_COUNTOF(csqc_ext_te_particlerain) },
-	{ "DP_TE_PARTICLESNOW", csqc_ext_te_particlesnow, CSQC_COUNTOF(csqc_ext_te_particlesnow) },
-	{ "DP_TE_SPARK", csqc_ext_te_spark, CSQC_COUNTOF(csqc_ext_te_spark) },
-	{ "DP_TE_SMALLFLASH", csqc_ext_te_smallflash, CSQC_COUNTOF(csqc_ext_te_smallflash) },
-	{ "DP_TE_CUSTOMFLASH", csqc_ext_te_customflash, CSQC_COUNTOF(csqc_ext_te_customflash) },
-	{ "_DP_TE_QUADEFFECTS1", csqc_ext_te_quadeffects, CSQC_COUNTOF(csqc_ext_te_quadeffects) },
-	{ "_DP_TE_FLAMEJET", csqc_ext_te_flamejet, CSQC_COUNTOF(csqc_ext_te_flamejet) },
-	{ "_DP_TE_PLASMABURN", csqc_ext_te_plasmaburn, CSQC_COUNTOF(csqc_ext_te_plasmaburn) },
-	{ "DP_TE_STANDARDEFFECTBUILTINS", csqc_ext_te_standard_dp, CSQC_COUNTOF(csqc_ext_te_standard_dp) },
-	{ "FTE_TE_STANDARDEFFECTBUILTINS", csqc_ext_te_standard_fte, CSQC_COUNTOF(csqc_ext_te_standard_fte) },
-	{ "FTE_QC_DIGEST_SHA1", csqc_ext_digest_sha1, CSQC_COUNTOF(csqc_ext_digest_sha1) },
-	{ "FTE_STRINGS", csqc_ext_strings, CSQC_COUNTOF(csqc_ext_strings) },
-	{ "DP_QC_FINDCHAIN", csqc_ext_findchain, CSQC_COUNTOF(csqc_ext_findchain) },
-	{ "DP_QC_FINDCHAINFLOAT", csqc_ext_findchainfloat, CSQC_COUNTOF(csqc_ext_findchainfloat) },
-	{ "DP_QC_FINDFLAGS", csqc_ext_findflags, CSQC_COUNTOF(csqc_ext_findflags) },
-	{ "DP_QC_FINDCHAINFLAGS", csqc_ext_findchainflags, CSQC_COUNTOF(csqc_ext_findchainflags) },
-	{ "DP_QC_STRINGBUFFERS", csqc_ext_stringbuffers, CSQC_COUNTOF(csqc_ext_stringbuffers) },
-	{ "DP_QC_COPYENTITY", csqc_ext_copyentity, CSQC_COUNTOF(csqc_ext_copyentity) },
-	{ "ZQ_QC_STRINGS", csqc_ext_zq_strings, CSQC_COUNTOF(csqc_ext_zq_strings) },
-	{ "FTE_QC_CHECKCOMMAND", csqc_ext_checkcommand, CSQC_COUNTOF(csqc_ext_checkcommand) },
-	{ "FTE_CALLTIMEOFDAY", csqc_ext_calltimeofday, CSQC_COUNTOF(csqc_ext_calltimeofday) },
-	{ "DP_SV_EFFECT", csqc_ext_effect, CSQC_COUNTOF(csqc_ext_effect) },
-	{ "DP_SV_POINTSOUND", csqc_ext_pointsound, CSQC_COUNTOF(csqc_ext_pointsound) },
-	{ "DP_SV_PRINT", csqc_ext_print, CSQC_COUNTOF(csqc_ext_print) },
-	{ "FTE_QC_INFOKEY", csqc_ext_infokey, CSQC_COUNTOF(csqc_ext_infokey) },
-	{ "DP_CSQC_ROTATEMOVES", csqc_ext_rotatemoves, CSQC_COUNTOF(csqc_ext_rotatemoves) },
-	{ NULL, NULL, 0 }
-};
-
-static const char *csqc_ext_exceptions[] = {
-	"DP_QC_MULTIPLETEMPSTRINGS",  // temp strings are GC'd, never overwritten
-	"DP_QC_UNLIMITEDTEMPSTRINGS",
-	"DP_QC_VECTOANGLES_WITH_ROLL",  // #51 takes the optional up vector
-	"DP_CON_SET",
-	"FTE_QC_HARDWARECURSORS",   // #343 image/hotspot/scale
-	NULL
-};
-
-// Every member registered and not a no-op stub.
-static qbool CSQC_Ext_All_Implemented(pr1vm_t *vm, const int *members, int count)
-{
-	int i, num;
-	for (i = 0; i < count; i++) {
-		num = members[i];
-		if (num <= 0 || num >= vm->numbuiltins || !vm->builtins[num]) {
-			return false;
-		}
-		if (PR1VM_IsBuiltinStub(vm, num)) {
-			return false;
-		}
-	}
-	return true;
-}
-
 static void CSQC_Checkextension(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	char *ext;
-	int i;
 	if (!vm) {
 		return;
 	}
 	ext = CSQCVM_Str(OFS_PARM0);
-	vm->globals[OFS_RETURN] = 0;
-	if (!ext) {
-		return;
-	}
-	if (!strcmp(ext, "EXT_CSQC") || !strcmp(ext, "EXT_CSQC_SHARED")) {
+	if (ext && (!strcmp(ext, "EXT_CSQC") || !strcmp(ext, "EXT_CSQC_SHARED"))) {
 		vm->globals[OFS_RETURN] = !!(cls.fteprotocolextensions & FTE_PEXT_CSQC);
-		return;
 	}
-	for (i = 0; csqc_ext_exceptions[i]; i++) {
-		if (!strcmp(ext, csqc_ext_exceptions[i])) {
-			vm->globals[OFS_RETURN] = 1;
-			return;
-		}
-	}
-	for (i = 0; csqc_ext_map[i].name; i++) {
-		if (!strcmp(ext, csqc_ext_map[i].name)) {
-			vm->globals[OFS_RETURN] = CSQC_Ext_All_Implemented(vm, csqc_ext_map[i].members, csqc_ext_map[i].count);
-			return;
-		}
+	else {
+		vm->globals[OFS_RETURN] = ext && CSQCVM_HasExtension(vm, ext, false);
 	}
 }
 
@@ -4372,7 +4593,7 @@ static void CSQC_Checkbuiltin(void)
 static void CSQC_Named_Unknown(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	const char *name = NULL, *caller = NULL;
+	const char *name = NULL, *caller = NULL, *label;
 	dstatement_t *st;
 	int fnum;
 
@@ -4388,30 +4609,32 @@ static void CSQC_Named_Unknown(void)
 			caller = CSQC_Client_GetString(vm, vm->xfunction->s_name);
 		}
 	}
-	PR_RunError("CSQC builtin \"%s\" is not implemented (called from %s).\nCSQC is not compatible.",
-		name ? name : "?", caller ? caller : "?");
+	label = vm ? CSQCVM_Rules(vm)->label : "";
+	PR_RunError("%s builtin \"%s\" is not implemented (called from %s).\n%s is not compatible.",
+		label, name ? name : "?", caller ? caller : "?", label);
 }
 
 /*
- Resolve `#0` (name-mapped) builtins of a freshly loaded client csprogs: a function
+ Resolve `#0` (name-mapped) builtins of a freshly loaded client progs: a function
  with first_statement == 0 (i > 0) has no body - its slot is assigned by name.
- Known names map to their engine slot; unknown names map to CSQC_Named_Unknown.
+ Known names map to their engine slot; unknown names map to the table's unknown
+ slot (CSQC_Named_Unknown).
  After this call no i > 0 function keeps first_statement == 0: the interpreter
  would enter it as a body. Called by the v6 loader after PR1VM_LoadData.
 */
-static const struct
-{
-	const char *name;
-	int num;
-} csqc_named_builtins[] = {
-	{ "checkbuiltin", CSQC_BUILTIN_CHECKBUILTIN },
+static const csqcvm_builtinname_t csqc_named_builtins[] = {
+	{ "checkbuiltin", CSQCVM_BUILTIN_CHECKBUILTIN },
 	{ "argc", CSQC_BUILTIN_ARGC },
 	{ "getplayerkeyfloat", CSQC_BUILTIN_GETPLAYERKEYFLOAT },
 	{ "serverkeyfloat", CSQC_BUILTIN_SERVERKEYFLOAT },
+	{ "findkeysforcommandex", CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX },
+	{ "getcursormode", CSQCVM_BUILTIN_GETCURSORMODE },
 	{ NULL, 0 }
 };
 
-void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm)
+const csqcvm_namedbuiltins_t csqcvm_csprogs_named = { csqc_named_builtins, CSQCVM_BUILTIN_NAMED_UNKNOWN, "csqc" };
+
+void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm, const csqcvm_namedbuiltins_t *named)
 {
 	int i, j;
 	if (!vm || !vm->functions || !vm->progs) {
@@ -4424,18 +4647,18 @@ void CSQCVM_ResolveNamedBuiltins(pr1vm_t *vm)
 		}
 		name = CSQC_Client_GetString(vm, vm->functions[i].s_name);
 		if (name) {
-			for (j = 0; csqc_named_builtins[j].name; j++) {
-				if (!strcmp(name, csqc_named_builtins[j].name)) {
-					vm->functions[i].first_statement = -csqc_named_builtins[j].num;
+			for (j = 0; named->names[j].name; j++) {
+				if (!strcmp(name, named->names[j].name)) {
+					vm->functions[i].first_statement = -named->names[j].num;
 					break;
 				}
 			}
 		}
 		if (vm->functions[i].first_statement == 0) {
 			if (name) {
-				Con_DPrintf("Unknown csqc builtin: %s\n", name);
+				Con_DPrintf("Unknown %s builtin: %s\n", named->kind, name);
 			}
-			vm->functions[i].first_statement = -CSQC_BUILTIN_NAMED_UNKNOWN;
+			vm->functions[i].first_statement = -named->unknown;
 		}
 	}
 }
@@ -4905,8 +5128,7 @@ static void CSQC_Setpause(void)
 }
 
 /*
- Basic entities on the arena. PR1 entity value = entnum*edict_size (int bits). Field
- types (eprint): code 1 = ev_string, 2 = ev_float, 3 = ev_vector, 4 = ev_entity.
+ Basic entities on the arena. PR1 entity value = entnum*edict_size (int bits).
 */
 
 static int CSQC_Ent_Of(pr1vm_t *vm, int parmofs)
@@ -4991,7 +5213,8 @@ static qbool CSQC_Edict_To_Entity(pr1vm_t *vm, int e, entity_t *ent)
 			model = (midx != 0) ? CSQC_Client_ModelForIndex(midx) : NULL;
 		}
 	}
-	if (!model) {
+	// an alias model loaded after the alias model buffers were built waits for the next build
+	if (!model || (model->type == mod_alias && buffers.supported && !R_AliasModelInBuffers(model))) {
 		return false;
 	}
 
@@ -5093,13 +5316,13 @@ static qbool CSQC_Edict_To_Entity(pr1vm_t *vm, int e, entity_t *ent)
 	// equivalent and are ignored.
 	if ((f = CSQC_Ent_Ofs(vm, e, CSQC_Client_FieldOfs(vm, CSQC_FLD_RENDERFLAGS)))) {
 		int rflags = Q_ftoi(f[0]);
-		if (rflags & 1) {  // CSQCRF_VIEWMODEL
+		if (rflags & CSQCRF_VIEWMODEL) {
 			ent->renderfx |= RF_WEAPONMODEL | RF_NOSHADOW;
 		}
-		if (rflags & 32) { // CSQCRF_NOSHADOW
+		if (rflags & CSQCRF_NOSHADOW) {
 			ent->renderfx |= RF_NOSHADOW;
 		}
-		if (rflags & 8) {  // CSQCRF_ADDITIVE
+		if (rflags & CSQCRF_ADDITIVE) {
 			ent->renderfx |= RF_ADDITIVEBLEND;
 		}
 	}
@@ -5364,60 +5587,41 @@ static void CSQC_Setsize(void)
 static void CSQC_Nextent(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int e;
 	if (!vm) {
 		return;
 	}
-	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	if (e < 0) {
-		e = 0;
-	}
-	for (e++; e < vm->num_edicts; e++) {
-		if (CSQC_Client_EntUsed(e)) {
-			CSQC_Ret_Entity(vm, e);
-			return;
-		}
-	}
-	CSQC_Ret_Entity(vm, 0);
+	CSQC_Ret_Entity(vm, CSQCVM_EntNext(vm, CSQC_Ent_Of(vm, OFS_PARM0)));
 }
 
-/* entity(entity start, .string fld, string match) find = #18 (string fields) */
+/*
+ entity(entity start, .string fld, string match) find = #18
+ An empty match finds null and empty strings.
+*/
 static void CSQC_Find(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	int e, f;
 	char *s, *t;
-	float *slot;
 	if (!vm) {
 		return;
 	}
 	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	f = *(int *)&vm->globals[OFS_PARM0 + 3];
 	s = CSQCVM_Str(OFS_PARM0 + 6);
-	if (f < 0 || f >= vm->progs->entityfields) {
-		CSQC_Client_Abort("PF_Find: bad field reference");
+	f = CSQCVM_ArgField(OFS_PARM0 + 3, "PF_Find");
+	if (f < 0) {
 		return;
 	}
-	if (e < 0) {
-		e = 0;
+	if (!s || !*s) {
+		Con_DPrintf("PF_Find: empty string\n"); // likely a mistake in the module
+		s = "";
 	}
-	if (s) {
-		for (e++; e < vm->num_edicts; e++) {
-			if (!CSQC_Client_EntUsed(e)) {
-				continue;
-			}
-			slot = CSQC_Ent_Slot(vm, e);
-			if (!slot) {
-				continue;
-			}
-			t = CSQC_Client_GetString(vm, *(int *)&slot[f]);
-			if (t && !strcmp(t, s)) {
-				CSQC_Ret_Entity(vm, e);
-				return;
-			}
+	for (e = CSQCVM_EntNext(vm, e); e; e = CSQCVM_EntNext(vm, e)) {
+		t = CSQC_Client_GetString(vm, *(int *)&CSQC_Ent_Slot(vm, e)[f]);
+		if (!strcmp(t ? t : "", s)) {
+			break;
 		}
 	}
-	CSQC_Ret_Entity(vm, 0);
+	CSQC_Ret_Entity(vm, e);
 }
 
 #define CSQC_MOVE_NOMONSTERS	1
@@ -5592,35 +5796,20 @@ static void CSQC_Findchainfloat(void)
 static void CSQC_Findflags(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int e, f;
-	float match, *slot;
+	int e, f, match;
 	if (!vm) {
 		return;
 	}
 	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	f = *(int *)&vm->globals[OFS_PARM0 + 3];
-	match = vm->globals[OFS_PARM0 + 6];
-	if (f < 0 || f >= vm->progs->entityfields) {
-		CSQC_Client_Abort("PF_FindFlags: bad field reference");
+	match = Q_ftoi(vm->globals[OFS_PARM0 + 6]);
+	f = CSQCVM_ArgField(OFS_PARM0 + 3, "PF_FindFlags");
+	if (f < 0) {
 		return;
 	}
-	if (e < 0) {
-		e = 0;
-	}
-	for (e++; e < vm->num_edicts; e++) {
-		if (!CSQC_Client_EntUsed(e)) {
-			continue;
-		}
-		slot = CSQC_Ent_Slot(vm, e);
-		if (!slot) {
-			continue;
-		}
-		if (Q_ftoi(slot[f]) & Q_ftoi(match)) {
-			CSQC_Ret_Entity(vm, e);
-			return;
-		}
-	}
-	CSQC_Ret_Entity(vm, 0);
+	do {
+		e = CSQCVM_EntNext(vm, e);
+	} while (e && !(Q_ftoi(CSQC_Ent_Slot(vm, e)[f]) & match));
+	CSQC_Ret_Entity(vm, e);
 }
 
 /* entity(.float fld, float match, .entity chainfield) findchainflags = #450 */
@@ -5778,59 +5967,19 @@ static void CSQC_Checkbottom(void)
 	vm->globals[OFS_RETURN] = 0;
 }
 
-/* void(entity e) eprint = #31 - print the entity's fields to the console */
-static void CSQC_Eprint(void)
-{
-	pr1vm_t *vm = CSQCVM_Active();
-	int e, i, ofs;
-	float *slot;
-	if (!vm) {
-		return;
-	}
-	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	slot = CSQC_Ent_Slot(vm, e);
-	if (!slot) {
-		Con_Printf("eprint: bad entity %d\n", e);
-		return;
-	}
-	Con_Printf("eprint entity %d\n", e);
-	for (i = 0; i < vm->progs->numfielddefs; i++) {
-		char *fn = CSQC_Client_GetString(vm, vm->fielddefs[i].s_name);
-		ofs = vm->fielddefs[i].ofs;
-		if (!fn) {
-			continue;
-		}
-		switch (vm->fielddefs[i].type) {
-			case 1: /* ev_string */
-				Con_Printf("  .%s = \"%s\"\n", fn,
-					CSQC_Client_GetString(vm, *(int *)&slot[ofs]) ? CSQC_Client_GetString(vm, *(int *)&slot[ofs]) : "");
-				break;
-			case 2: /* ev_float */
-				Con_Printf("  .%s = %g\n", fn, slot[ofs]);
-				break;
-			case 3: /* ev_vector */
-				Con_Printf("  .%s = '%g %g %g'\n", fn, slot[ofs], slot[ofs + 1], slot[ofs + 2]);
-				break;
-			case 4: /* ev_entity */
-			{
-				// raw int bits (slot*edict_size), not a float
-				int v = *(int *)&slot[ofs];
-				Con_Printf("  .%s = ent %d\n", fn, (vm->edict_size > 0) ? v / vm->edict_size : v);
-			} break;
-		}
-	}
-}
-
 /* void() coredump = #28 - module header + arena usage */
 static void CSQC_Coredump(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	int e, used = 0;
 	if (!vm) {
 		return;
 	}
-	Con_Printf("coredump (CSQC): funcs %d globals %d fields %d pool_used %d\n",
-		vm->progs->numfunctions, vm->progs->numglobals, vm->progs->numfielddefs,
-		CSQC_Client_EntUsedCount());
+	for (e = CSQCVM_EntNext(vm, 0); e; e = CSQCVM_EntNext(vm, e)) {
+		used++;
+	}
+	Con_Printf("coredump (%s): funcs %d globals %d fields %d pool_used %d\n",
+		CSQCVM_Rules(vm)->label, vm->progs->numfunctions, vm->progs->numglobals, vm->progs->numfielddefs, used);
 }
 
 /*
@@ -6487,14 +6636,15 @@ static void CSQC_Movetogoal(void)
 {
 }
 
-// tokenizebyseparator: split by any of up to 7 separators (empty tokens are kept),
-// tokens are the raw substrings.
-static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
+// tokenizebyseparator: split t->src by any of up to 7 separators (empty tokens are
+// kept), tokens are the raw substrings.
+static void CSQC_Tok_Sep_Fill(csqc_tokens_t *t, const char *sep[], int nsep)
 {
+	const char *s = t->src;
 	int i, len, tokstart, n, si;
 	int seplen[7];
 
-	s_tokn = 0;
+	t->n = 0;
 	if (!s || !*s) {
 		return;
 	}
@@ -6522,8 +6672,8 @@ static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
 		}
 		if (found >= 0) {
 			if (n < CSQC_TOK_MAX) {
-				s_tok_start[n] = tokstart;
-				s_tok_end[n] = i;
+				t->start[n] = tokstart;
+				t->end[n] = i;
 				n++;
 			}
 			i += seplen[found];
@@ -6534,8 +6684,8 @@ static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
 		}
 		else if (found == -2) {
 			if (n < CSQC_TOK_MAX) {
-				s_tok_start[n] = tokstart;
-				s_tok_end[n] = len;
+				t->start[n] = tokstart;
+				t->end[n] = len;
 				n++;
 			}
 			break;
@@ -6544,9 +6694,9 @@ static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
 			i++;
 		}
 	}
-	s_tokn = n;
-	for (i = 0; i < s_tokn; i++) {
-		int tlen = s_tok_end[i] - s_tok_start[i];
+	t->n = n;
+	for (i = 0; i < t->n; i++) {
+		int tlen = t->end[i] - t->start[i];
 
 		if (tlen < 0) {
 			tlen = 0;
@@ -6554,8 +6704,8 @@ static void CSQC_Tok_Sep_Fill(const char *s, const char *sep[], int nsep)
 		if (tlen > CSQC_TOK_SRC - 1) {
 			tlen = CSQC_TOK_SRC - 1;
 		}
-		memcpy(s_tok_text[i], s + s_tok_start[i], tlen);
-		s_tok_text[i][tlen] = 0;
+		memcpy(t->text[i], s + t->start[i], tlen);
+		t->text[i][tlen] = 0;
 	}
 }
 
@@ -6661,63 +6811,75 @@ static void CSQC_Tokenize_Console(void)
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = CSQC_Tokenize_Source(CSQCVM_Str(OFS_PARM0), false);
+	vm->globals[OFS_RETURN] = CSQC_Tokenize_Source(vm, CSQCVM_Str(OFS_PARM0), false);
 }
 
 /* float(string s, string sep1, ...) tokenizebyseparator = #479 */
 static void CSQC_Tokenizebyseparator(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	csqc_tokens_t *t;
 	char *s;
 	const char *sep[7];
 	int nsep = 0, i;
 	if (!vm) {
 		return;
 	}
+	t = CSQC_Tokens(vm, true);
+	if (!t) {
+		vm->globals[OFS_RETURN] = 0;
+		return;
+	}
 	s = CSQCVM_Str(OFS_PARM0);
 	for (i = 1; i < vm->argc && nsep < 7; i++) {
 		sep[nsep++] = CSQCVM_Str(OFS_PARM0 + i * 3);
 	}
-	strlcpy(s_tok_src, s ? s : "", sizeof(s_tok_src));
-	CSQC_Tok_Sep_Fill(s_tok_src, sep, nsep);
-	vm->globals[OFS_RETURN] = s_tokn;
+	strlcpy(t->src, s ? s : "", sizeof(t->src));
+	CSQC_Tok_Sep_Fill(t, sep, nsep);
+	vm->globals[OFS_RETURN] = t->n;
 }
 
 /* float(float idx) argv_start_index = #515 / argv_end_index = #516 */
 static void CSQC_Argv_Start_Index(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int idx;
+	const csqc_tokens_t *t;
+	int idx, count;
 	if (!vm) {
 		return;
 	}
+	t = CSQC_Tokens(vm, false);
+	count = t ? t->n : 0;
 	idx = Q_ftoi(vm->globals[OFS_PARM0]);
 	if (idx < 0) {
-		idx += s_tokn;
+		idx += count;
 	}
-	if ((unsigned int)idx >= (unsigned int)s_tokn) {
+	if ((unsigned int)idx >= (unsigned int)count) {
 		vm->globals[OFS_RETURN] = -1;
 	}
 	else {
-		vm->globals[OFS_RETURN] = s_tok_start[idx];
+		vm->globals[OFS_RETURN] = t->start[idx];
 	}
 }
 static void CSQC_Argv_End_Index(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int idx;
+	const csqc_tokens_t *t;
+	int idx, count;
 	if (!vm) {
 		return;
 	}
+	t = CSQC_Tokens(vm, false);
+	count = t ? t->n : 0;
 	idx = Q_ftoi(vm->globals[OFS_PARM0]);
 	if (idx < 0) {
-		idx += s_tokn;
+		idx += count;
 	}
-	if ((unsigned int)idx >= (unsigned int)s_tokn) {
+	if ((unsigned int)idx >= (unsigned int)count) {
 		vm->globals[OFS_RETURN] = -1;
 	}
 	else {
-		vm->globals[OFS_RETURN] = s_tok_end[idx];
+		vm->globals[OFS_RETURN] = t->end[idx];
 	}
 }
 
@@ -6726,125 +6888,203 @@ static void CSQC_Argv_End_Index(void)
  modifiers or video mode enumeration; those builtins are no-ops or approximations.
 */
 
-/* string(float keynum) getkeybind = #342 - bound command or "" */
+// Bind maps 1 to 8 hold no binds here. Any other number is the map in use, except that
+// getkeybind has nothing above 8 either.
+#define CSQCVM_ALT_BINDMAPS 8
+
+// Shift, alt and ctrl combinations: a key's one bind runs with any of them held.
+#define CSQCVM_MODIFIER_STATES 8
+
+static int CSQCVM_OptionalInt(const pr1vm_t *vm, int arg, int value)
+{
+	return vm->argc > arg ? Q_ftoi(vm->globals[OFS_PARM0 + arg * 3]) : value;
+}
+
+/*
+ string(float keynum, optional float bindmap, optional float modifier) getkeybind = #342
+ Every modifier state reads the key's bind.
+*/
 static void CSQC_Getkeybind(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int keynum;
-	char *b;
+	int keynum, bindmap, modifier;
 	if (!vm) {
 		return;
 	}
-	keynum = CSQC_Client_QCToKeynum(Q_ftoi(vm->globals[OFS_PARM0]));
-	if (keynum < 0 || keynum >= UNKNOWN + 256) {
-		b = NULL;
+	keynum = CSQCVM_KeyArg(vm, OFS_PARM0);
+	bindmap = CSQCVM_OptionalInt(vm, 1, 0);
+	modifier = bindmap < 0 ? 0 : CSQCVM_OptionalInt(vm, 2, 0);
+	if (bindmap > 0 || modifier < 0 || modifier >= CSQCVM_MODIFIER_STATES) {
+		keynum = -1;
 	}
-	else {
-		b = keybindings[keynum];
-	}
-	// Users commonly keep rcon passwords in binds; never hand such a bind to the
-	// untrusted module. The whole string is redacted.
-	if (b && CSQC_BindSensitive(b)) {
-		b = NULL;
-	}
-	CSQCVM_SetRetStr(b ? b : "");
+	CSQCVM_SetRetStr(keynum >= 0 ? CSQCVM_Rules(vm)->get_bind(keynum) : NULL);
 }
 
-/* void(float keynum, string binding, optional float bindmap) setkeybind = #630 */
-
+/*
+ void(float keynum, string binding, optional float bindmap, optional float modifier) setkeybind = #630
+ Modifier -1 (all states, the default) and 0 set the bind; a bind for one state only is ignored.
+*/
 static void CSQC_Setkeybind(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int keynum;
+	int keynum, bindmap, modifier;
 	char *binding;
 	if (!vm) {
 		return;
 	}
-	keynum = CSQC_Client_QCToKeynum(Q_ftoi(vm->globals[OFS_PARM0]));
+	keynum = CSQCVM_KeyArg(vm, OFS_PARM0);
 	binding = CSQCVM_Str(OFS_PARM1);
-	if (keynum >= 0 && keynum < UNKNOWN + 256) {
-		// module binds are flagged so they are not saved.
-		Key_SetBindingModule(keynum, binding ? binding : "");
+	bindmap = CSQCVM_OptionalInt(vm, 2, 0);
+	modifier = CSQCVM_OptionalInt(vm, 3, -1);
+	if ((bindmap > 0 && bindmap <= CSQCVM_ALT_BINDMAPS) || (modifier != 0 && modifier != -1)) {
+		return;
+	}
+	if (keynum >= 0) {
+		CSQCVM_Rules(vm)->set_bind(keynum, binding ? binding : "");
 	}
 }
 
-/* #520 keynumtostring_omgwtf / #609 keynumtostring_menu - same as #340 */
-static void CSQC_Keynumtostring_Menu(void)
+// The keys bound to command, alone or followed by arguments or another command.
+static int CSQCVM_FindKeys(const pr1vm_t *vm, const char *command, int bindmap, int *keys, int max)
 {
-	pr1vm_t *vm = CSQCVM_Active();
-	if (!vm) {
-		return;
+	size_t len = strlen(command);
+	const char *b;
+	int key, count = 0;
+
+	if (bindmap > 0 && bindmap <= CSQCVM_ALT_BINDMAPS) {
+		return 0;
 	}
-	CSQCVM_SetRetStr(Key_KeynumToString(CSQC_Client_QCToKeynum(Q_ftoi(vm->globals[OFS_PARM0]))));
+	for (key = 0; key < CSQCVM_NUMKEYS && count < max; key++) {
+		b = CSQCVM_Rules(vm)->get_bind(key);
+		if (b && !strncmp(b, command, len) && (!b[len] || b[len] == ' ' || b[len] == ';')) {
+			keys[count++] = key;
+		}
+	}
+	return count;
 }
 
-/* float(string key) stringtokeynum_menu = #614 - same as #341 */
-static void CSQC_Stringtokeynum_Menu(void)
-{
-	pr1vm_t *vm = CSQCVM_Active();
-	char *name = CSQCVM_Str(OFS_PARM0);
-	if (!vm) {
-		return;
-	}
-	vm->globals[OFS_RETURN] = (name && name[0]) ? CSQC_Client_KeynumToQC(Key_StringToKeynum(name)) : -1;
-}
+// findkeysforcommand lists at most this many keys, and -1 up to the second entry
+// (modules test argv(0) == -1 for unbound).
+#define CSQCVM_FINDKEYS 16
+#define CSQCVM_FINDKEYS_MIN 2
 
 /*
  string(string command, optional float bindmap) findkeysforcommand = #521
  string(string command, optional float bindmap) findkeysforcommand_dp = #610
- QC key codes as ` 'code' 'code'...`, at most 16, padded with '-1' to at least two
- entries (modules test argv(0) == -1 for unbound).
+ QC key codes as ` 'code' 'code'...`.
 */
 static void CSQC_Findkeysforcommand(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	char *cmd = CSQCVM_Str(OFS_PARM0);
-	char buf[512];
-	int i, n = 0, o = 0;
+	char *command, buf[CSQCVM_FINDKEYS * sizeof(" '-2147483648'")];
+	int keys[CSQCVM_FINDKEYS], count, i, o = 0;
+
 	if (!vm) {
 		return;
 	}
-	buf[0] = 0;
-	if (cmd && cmd[0]) {
-		for (i = 0; i < UNKNOWN + 256 && n < 16; i++) {
-			if (keybindings[i] && !strcmp(keybindings[i], cmd)) {
-				o += snprintf(buf + o, sizeof(buf) - o, " '%d'", CSQC_Client_KeynumToQC(i));
-				n++;
-			}
-		}
-	}
-	for (; n < 2; n++) {
-		o += snprintf(buf + o, sizeof(buf) - o, " '-1'");
+	command = CSQCVM_Str(OFS_PARM0);
+	count = CSQCVM_FindKeys(vm, command ? command : "", CSQCVM_OptionalInt(vm, 1, 0), keys, CSQCVM_FINDKEYS);
+	for (i = 0; i < count || i < CSQCVM_FINDKEYS_MIN; i++) {
+		o += snprintf(buf + o, sizeof(buf) - o, " '%d'", i < count ? CSQC_Client_KeynumToQC(keys[i]) : -1);
 	}
 	CSQCVM_SetRetStr(buf);
 }
 
-/* void(float trg) setmousetarget = #603 - no-op (cursor via #343) */
-static void CSQC_Setmousetarget(void)
+/* string(string command, optional float bindmap) findkeysforcommandex = #0 - names of all the keys, space separated */
+static void CSQC_Findkeysforcommandex(void)
 {
+	pr1vm_t *vm = CSQCVM_Active();
+	char *command, *buf;
+	int keys[CSQCVM_NUMKEYS], count, i;
+	size_t size = 1;
+
+	if (!vm) {
+		return;
+	}
+	command = CSQCVM_Str(OFS_PARM0);
+	count = CSQCVM_FindKeys(vm, command ? command : "", CSQCVM_OptionalInt(vm, 1, 0), keys, CSQCVM_NUMKEYS);
+	for (i = 0; i < count; i++) {
+		size += strlen(Key_KeynumToString(keys[i])) + 1;
+	}
+	buf = (char *)Q_malloc(size);
+	buf[0] = 0;
+	for (i = 0; i < count; i++) {
+		if (i) {
+			strlcat(buf, " ", size);
+		}
+		strlcat(buf, Key_KeynumToString(keys[i]), size);
+	}
+	CSQCVM_SetRetStr(buf);
+	Q_free(buf);
 }
 
-/* float() getmousetarget = #604 - 2 if the CSQC cursor is active, otherwise 1 */
+/* void(float trg) setmousetarget = #603 - 1 relative, 2 absolute, as setcursormode 0 and 1 */
+static void CSQC_Setmousetarget(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	float target;
+	if (!vm) {
+		return;
+	}
+	target = vm->globals[OFS_PARM0];
+	if (target >= 1 && target < 3) {
+		CSQCVM_Mouse(vm)->absolute = target >= 2;
+	}
+	else {
+		PR_RunError("setmousetarget: not a valid destination %g", target);
+	}
+}
+
+/* float() getmousetarget = #604 - 2 for the absolute mode, 1 for the relative one */
 static void CSQC_Getmousetarget(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = CSQC_Client_CSQCCursor() ? 2 : 1;
+	vm->globals[OFS_RETURN] = CSQCVM_Mouse(vm)->absolute ? 2 : 1;
 }
 
-/* vector(float vidmode, optional float forfullscreen) getresolution = #608 -
-   returns the current resolution (mode list is not enumerated) */
+/*
+ vector(float vidmode, optional float forfullscreen) getresolution = #608
+ The sizes of the display's modes, smallest first, -1 for the desktop's; z is the pixel
+ aspect. '0 0 0' past the last. Windowed or fullscreen, the list is the same.
+*/
 static void CSQC_Getresolution(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	int mode, i, w, h, hz, width = 0, height = 0;
 	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN + 0] = vid.width;
-	vm->globals[OFS_RETURN + 1] = vid.height;
-	vm->globals[OFS_RETURN + 2] = 0;
+	mode = Q_ftoi(vm->globals[OFS_PARM0]);
+	if (mode == -1) {
+		const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(VID_GetDisplayID(VID_DisplayNumber(r_fullscreen.integer == 1)));
+
+		if (desktop) {
+			width = VID_DisplayModePixelWidth(desktop);
+			height = VID_DisplayModePixelHeight(desktop);
+		}
+	}
+	else if (mode >= 0) {
+		// The engine lists the largest first, and a size once for each refresh rate.
+		for (i = VID_GetModeIndexCount() - 1; i >= 0 && VID_GetModeInfo(i, &w, &h, &hz); i--) {
+			if (w == width && h == height) {
+				continue;
+			}
+			width = w;
+			height = h;
+			if (--mode < 0) {
+				break;
+			}
+		}
+		if (mode >= 0) {
+			width = height = 0;
+		}
+	}
+	vm->globals[OFS_RETURN + 0] = width;
+	vm->globals[OFS_RETURN + 1] = height;
+	vm->globals[OFS_RETURN + 2] = width && height ? 1 : 0;
 }
 
 /* vector() getbindmaps = #631 - no bindmaps: (0,0,0) */
@@ -6940,7 +7180,7 @@ static void CSQC_Deltalisten(void)
 	CSQC_Client_DeltaListen(model, func, Q_ftoi(vm->globals[OFS_PARM2]));
 }
 
-/* #533 getsoundtime (-1) / #534 soundlength (0): no channel timings or sample length */
+/* #533 getsoundtime (-1): no channel timings */
 static void CSQC_Getsoundtime(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -6949,167 +7189,341 @@ static void CSQC_Getsoundtime(void)
 	}
 	vm->globals[OFS_RETURN] = -1;
 }
+
+/* float(string sample) soundlength = #534 - in seconds, 0 for a sound that does not load */
 static void CSQC_Soundlength(void)
 {
+	extern cvar_t s_precache;
 	pr1vm_t *vm = CSQCVM_Active();
+	qbool (*allow)(const char *name);
+	sfxcache_t *sc;
+	sfx_t *sfx;
+	char *name;
 	if (!vm) {
 		return;
 	}
 	vm->globals[OFS_RETURN] = 0;
+	name = CSQCVM_Str(OFS_PARM0);
+	allow = CSQCVM_Rules(vm)->allow_sound;
+	if (!name || !name[0] || (allow && !allow(name))) {
+		return;
+	}
+	sfx = S_PrecacheSound(name);
+	if (!sfx) {
+		return;
+	}
+	sc = (sfxcache_t *)sfx->buf;
+	if (!sc && !s_precache.value) {
+		sc = S_LoadSound(sfx);
+	}
+	if (sc) {
+		vm->globals[OFS_RETURN] = sc->total_length / (float)sc->format.speed;
+	}
 }
 
 /*
- Entity reflection (#496-500) over vm->fielddefs[] (ofs in float words).
+ Entity reflection (#496-500) over the field table of the VM.
 */
-static ddef_t *CSQC_Fielddef(pr1vm_t *vm, unsigned int fidx)
+
+// The field a field number argument names, NULL for none.
+static const csqcvm_entfield_t *CSQC_Entfield_Arg(pr1vm_t *vm, int ofs)
 {
-	if (!vm || !vm->fielddefs || !vm->progs) {
-		return NULL;
-	}
-	if (fidx >= (unsigned int)vm->progs->numfielddefs) {
-		return NULL;
-	}
-	return &vm->fielddefs[fidx];
+	int count;
+	const csqcvm_entfield_t *fields = CSQCVM_EntFields(vm, &count);
+	unsigned int i = (unsigned int)Q_ftoi(vm->globals[ofs]);
+
+	return i < (unsigned int)count ? &fields[i] : NULL;
 }
 
 /* float() numentityfields = #496 */
 static void CSQC_Numentityfields(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	if (!vm || !vm->progs) {
+	int count;
+	if (!vm) {
 		return;
 	}
-	vm->globals[OFS_RETURN] = vm->progs->numfielddefs;
+	CSQCVM_EntFields(vm, &count);
+	vm->globals[OFS_RETURN] = count;
 }
 
 /* string(float fieldnum) entityfieldname = #497 */
 static void CSQC_Entityfieldname(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	ddef_t *f;
-	char *s;
+	const csqcvm_entfield_t *f;
 	if (!vm) {
 		return;
 	}
-	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	if (!f) {
-		CSQCVM_SetRetStr("");
-		return;
-	}
-	s = CSQC_Client_GetString(vm, f->s_name);
-	CSQCVM_SetRetStr(s ? s : "");
+	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
+	CSQCVM_SetRetStr(f ? (char *)f->name : "");
 }
 
-/* float(float fieldnum) entityfieldtype = #498 (full ddef_t.type) */
+/* float(float fieldnum) entityfieldtype = #498 */
 static void CSQC_Entityfieldtype(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	ddef_t *f;
+	const csqcvm_entfield_t *f;
 	if (!vm) {
 		return;
 	}
-	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	vm->globals[OFS_RETURN] = f ? (float)f->type : 0;
+	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
+	vm->globals[OFS_RETURN] = f ? f->type : 0;
 }
 
-/* string(float fieldnum, entity ent) getentityfieldstring = #499 */
+static qbool CSQC_Entfield_Is_Zero(int type, const int *v)
+{
+	return !v[0] && (type != ev_vector || (!v[1] && !v[2]));
+}
+
+static qbool CSQC_Is_Integral(float f)
+{
+	return f >= -2147483648.0f && f < 2147483648.0f && f == (float)(int)f;
+}
+
+// A field value as entity text holds it; long strings are cut to fit CSQC_ENTFIELD_TEXT.
+#define CSQC_ENTFIELD_TEXT 4096
+static char *CSQC_Entfield_String(pr1vm_t *vm, int type, const int *v, char *buf, size_t size)
+{
+	const float *f = (const float *)v;
+	const csqcvm_entfield_t *fields;
+	const char *s;
+	size_t n = 0;
+	int i, count;
+
+	switch (type) {
+		case ev_string:
+			s = CSQC_Client_GetString(vm, v[0]);
+			for (; s && *s && n + 2 < size; s++) {
+				if (*s == '\n' || *s == '"' || *s == '\\') {
+					buf[n++] = '\\';
+				}
+				buf[n++] = *s == '\n' ? 'n' : *s;
+			}
+			buf[n] = 0;
+			break;
+		case ev_vector:
+			if (CSQC_Is_Integral(f[0]) && CSQC_Is_Integral(f[1]) && CSQC_Is_Integral(f[2])) {
+				snprintf(buf, size, "%d %d %d", (int)f[0], (int)f[1], (int)f[2]);
+			}
+			else {
+				snprintf(buf, size, "%g %g %g", f[0], f[1], f[2]);
+			}
+			break;
+		case ev_entity:
+			snprintf(buf, size, "%d", v[0] / vm->edict_size);
+			break;
+		case ev_float:
+			if (CSQC_Is_Integral(f[0])) {
+				snprintf(buf, size, "%d", (int)f[0]);
+			}
+			else {
+				snprintf(buf, size, "%f", f[0]);
+			}
+			break;
+		case ev_function:
+			// The number before the colon is that of the progs, a VM has one.
+			if ((unsigned int)v[0] >> 24) {
+				snprintf(buf, size, "BAD FUNCTION INDEX: %#x", (unsigned int)v[0]);
+			}
+			else if (v[0] >= vm->progs->numfunctions) {
+				strlcpy(buf, "0:CORRUPT FUNCTION POINTER", size);
+			}
+			else {
+				s = CSQC_Client_GetString(vm, vm->functions[v[0]].s_name);
+				snprintf(buf, size, "0:%s", s ? s : "");
+			}
+			break;
+		case ev_field:
+			fields = CSQCVM_EntFields(vm, &count);
+			for (i = 0; i < count && fields[i].ofs != v[0]; i++) {
+			}
+			if (i < count) {
+				strlcpy(buf, fields[i].name, size);
+			}
+			else {
+				snprintf(buf, size, "bad field %d", v[0]);
+			}
+			break;
+		case ev_void:
+			strlcpy(buf, "void", size);
+			break;
+		case ev_pointer:
+			snprintf(buf, size, "%#x", (unsigned int)v[0]);
+			break;
+		case CSQCVM_EV_INTEGER:
+			snprintf(buf, size, "%d", v[0]);
+			break;
+		case CSQCVM_EV_UINT:
+			snprintf(buf, size, "%u", (unsigned int)v[0]);
+			break;
+		default:
+			snprintf(buf, size, "bad type %d", type);
+			break;
+	}
+	return buf;
+}
+
+// "name", or "0:name" as CSQC_Entfield_String writes it; 0 for none.
+static int CSQC_Find_Function(pr1vm_t *vm, const char *s)
+{
+	const char *colon = strchr(s, ':'), *name;
+	int i;
+
+	if (colon) {
+		if (atoi(s)) {
+			return 0;
+		}
+		s = colon + 1;
+	}
+	for (i = 1; i < vm->progs->numfunctions; i++) {
+		name = CSQC_Client_GetString(vm, vm->functions[i].s_name);
+		if (name && !strcmp(name, s)) {
+			return i;
+		}
+	}
+	return 0;
+}
+
+// The reverse; false when s is no value of the type.
+static qbool CSQC_Entfield_Parse(pr1vm_t *vm, int type, int *v, const char *s)
+{
+	float *f = (float *)v;
+	const csqcvm_entfield_t *fields;
+	int i, count;
+
+	if (!s) {
+		s = "";
+	}
+	switch (type) {
+		case ev_string:
+			// An ordinary temp string: the GC keeps it alive while the field (or
+			// any other global/field) references it.
+			PR1VM_ClientSetNonNullString(vm, v, (char *)s);
+			return true;
+		case ev_vector:
+			// Every space ends a component, and one without a number is 0.
+			for (i = 0; i < 3; i++) {
+				f[i] = *s == ' ' ? 0 : (float)atof(s);
+				s = strchr(s, ' ');
+				s = s ? s + 1 : "";
+			}
+			return true;
+		case ev_entity:
+			if (!strncmp(s, "entity ", 7)) {
+				s += 7; // the text of etos
+			}
+			i = atoi(s);
+			v[0] = (i > 0 && i < CSQCVM_EntLimit(vm)) ? i * vm->edict_size : 0;
+			return true;
+		case ev_float:
+			f[0] = (float)atof(s);
+			return true;
+		case ev_function:
+			if (s[0] && s[1] == ':' && !s[2]) {
+				v[0] = 0;
+				return true;
+			}
+			i = CSQC_Find_Function(vm, s);
+			if (!i) {
+				Con_Printf("Can't find function %s\n", s);
+				return false;
+			}
+			v[0] = i;
+			return true;
+		case ev_field:
+			fields = CSQCVM_EntFields(vm, &count);
+			for (i = 0; i < count && strcmp(fields[i].name, s); i++) {
+			}
+			if (i == count) {
+				Con_Printf("Can't find field %s\n", s);
+				return false;
+			}
+			v[0] = fields[i].ofs;
+			return true;
+		case CSQCVM_EV_INTEGER:
+			v[0] = (int)strtol(s, NULL, 0);
+			return true;
+		case CSQCVM_EV_UINT:
+			v[0] = (int)strtoul(s, NULL, 0);
+			return true;
+		default:
+			return false;
+	}
+}
+
+/*
+ string(float fieldnum, entity ent) getentityfieldstring = #499
+ Null for a field whose words are all zero.
+*/
 static void CSQC_Getentityfieldstring(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	ddef_t *f;
+	const csqcvm_entfield_t *f;
+	char buf[CSQC_ENTFIELD_TEXT];
 	float *slot;
-	int slotidx, type, ofs;
-	char buf[512];
 	if (!vm) {
 		return;
 	}
-	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	slotidx = CSQC_Ent_Of(vm, OFS_PARM1);
-	if (!f || slotidx < 0) {
-		CSQCVM_SetRetStr("");
+	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
+	slot = CSQC_Ent_Slot(vm, CSQC_Ent_Of(vm, OFS_PARM1));
+	*(int *)&vm->globals[OFS_RETURN] = 0;
+	if (!f || !slot || CSQC_Entfield_Is_Zero(f->type, (const int *)&slot[f->ofs])) {
 		return;
 	}
-	slot = CSQC_Ent_Slot(vm, slotidx);
+	PR1VM_ClientSetNonNullString(vm, (int *)&vm->globals[OFS_RETURN], CSQC_Entfield_String(vm, f->type, (const int *)&slot[f->ofs], buf, sizeof(buf)));
+}
+
+// Every field with a value, vector components only as their vector.
+void CSQCVM_EntPrint(pr1vm_t *vm, int e)
+{
+	const csqcvm_entfield_t *fields;
+	char buf[CSQC_ENTFIELD_TEXT];
+	const int *slot;
+	int i, count;
+	size_t len;
+
+	slot = (const int *)CSQC_Ent_Slot(vm, e);
 	if (!slot) {
-		CSQCVM_SetRetStr("");
 		return;
 	}
-	type = f->type & ~DEF_SAVEGLOBAL;
-	ofs = f->ofs;
-	switch (type) {
-		case ev_string:
-		{
-			char *s = CSQC_Client_GetString(vm, *(int *)&slot[ofs]);
-			CSQCVM_SetRetStr(s ? s : "");
-			return;
+	fields = CSQCVM_EntFields(vm, &count);
+	Con_Printf("Entity %i:\n{\n", e);
+	for (i = 0; i < count; i++) {
+		len = strlen(fields[i].name);
+		if (!len || (len > 2 && fields[i].name[len - 2] == '_' && strchr("xyz", fields[i].name[len - 1]))) {
+			continue;
 		}
-		case ev_vector:
-			snprintf(buf, sizeof(buf), "%g %g %g", slot[ofs], slot[ofs + 1], slot[ofs + 2]);
-			break;
-		case ev_entity:
-		{
-			int v = *(int *)&slot[ofs];
-			snprintf(buf, sizeof(buf), "entity %d", (vm->edict_size > 0) ? v / vm->edict_size : v);
-			break;
+		if (!CSQC_Entfield_Is_Zero(fields[i].type, slot + fields[i].ofs)) {
+			Con_Printf("\"%s\" \"%s\"\n", fields[i].name, CSQC_Entfield_String(vm, fields[i].type, slot + fields[i].ofs, buf, sizeof(buf)));
 		}
-		case ev_float:
-		default:
-			CSQC_Q_Ftoa(buf, sizeof(buf), slot[ofs]);
-			break;
 	}
-	CSQCVM_SetRetStr(buf);
+	Con_Printf("}\n\n");
+}
+
+/* void(entity e) eprint = #31 */
+static void CSQC_Eprint(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	if (!vm) {
+		return;
+	}
+	CSQCVM_EntPrint(vm, CSQC_Ent_Of(vm, OFS_PARM0));
 }
 
 /* float(float fieldnum, entity ent, string s) putentityfieldstring = #500 */
 static void CSQC_Putentityfieldstring(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	ddef_t *f;
+	const csqcvm_entfield_t *f;
 	float *slot;
-	int slotidx, type, ofs;
 	char *s = CSQCVM_Str(OFS_PARM2);
 	if (!vm) {
 		return;
 	}
-	f = CSQC_Fielddef(vm, (unsigned int)Q_ftoi(vm->globals[OFS_PARM0]));
-	slotidx = CSQC_Ent_Of(vm, OFS_PARM1);
-	vm->globals[OFS_RETURN] = 0;
-	if (!f || slotidx < 0) {
-		return;
-	}
-	slot = CSQC_Ent_Slot(vm, slotidx);
-	if (!slot) {
-		return;
-	}
-	type = f->type & ~DEF_SAVEGLOBAL;
-	ofs = f->ofs;
-	switch (type) {
-		case ev_string:
-			// An ordinary temp string: the GC keeps it alive while the field (or
-			// any other global/field) references it.
-			PR1VM_ClientSetString(vm, (string_t *)&slot[ofs], s);
-			break;
-		case ev_vector:
-		{
-			float v[3] = { 0, 0, 0 };
-			int n = 0;
-			if (s) {
-				n = sscanf(s, "%f %f %f", &v[0], &v[1], &v[2]);
-			}
-			if (n > 0) {
-				VectorCopy(v, &slot[ofs]);
-			}
-			else {
-				return;
-			}
-			break;
-		}
-		case ev_float:
-		default:
-			slot[ofs] = (s && s[0]) ? (float)atof(s) : 0;
-			break;
-	}
-	vm->globals[OFS_RETURN] = 1;
+	f = CSQC_Entfield_Arg(vm, OFS_PARM0);
+	slot = CSQC_Ent_Slot(vm, CSQC_Ent_Of(vm, OFS_PARM1));
+	vm->globals[OFS_RETURN] = f && slot && CSQC_Entfield_Parse(vm, f->type, (int *)&slot[f->ofs], s);
 }
 
 /*
@@ -7254,35 +7668,20 @@ static void CSQC_Light_Nop_Ret0(void)
 static void CSQC_Findfloat(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int e, f;
-	float match, *slot;
+	int e, f, match;
 	if (!vm) {
 		return;
 	}
 	e = CSQC_Ent_Of(vm, OFS_PARM0);
-	f = *(int *)&vm->globals[OFS_PARM0 + 3];
-	match = vm->globals[OFS_PARM0 + 6];
-	if (f < 0 || f >= vm->progs->entityfields) {
-		CSQC_Client_Abort("PF_FindFloat: bad field reference");
+	match = *(int *)&vm->globals[OFS_PARM0 + 6];
+	f = CSQCVM_ArgField(OFS_PARM0 + 3, "PF_FindFloat");
+	if (f < 0) {
 		return;
 	}
-	if (e < 0) {
-		e = 0;
-	}
-	for (e++; e < vm->num_edicts; e++) {
-		if (!CSQC_Client_EntUsed(e)) {
-			continue;
-		}
-		slot = CSQC_Ent_Slot(vm, e);
-		if (!slot) {
-			continue;
-		}
-		if (*(int *)&slot[f] == *(int *)&match) {
-			CSQC_Ret_Entity(vm, e);
-			return;
-		}
-	}
-	CSQC_Ret_Entity(vm, 0);
+	do {
+		e = CSQCVM_EntNext(vm, e);
+	} while (e && *(int *)&CSQC_Ent_Slot(vm, e)[f] != match);
+	CSQC_Ret_Entity(vm, e);
 }
 
 /* vector(vector org) getlight = #92 - approximation: no static light sample -> 0 */
@@ -7338,10 +7737,7 @@ static void CSQC_Etos(void)
 /* void(string s, ...) print = #339 */
 static void CSQC_Print(void)
 {
-	char *s = CSQCVM_VarString(0);
-	if (s && s[0]) {
-		Con_Printf("%s", s);
-	}
+	Con_Printf("%s", CSQCVM_VarString(0));
 }
 
 /* void(string s, ...) cprint = #338 - centerprint */
@@ -7363,8 +7759,7 @@ static void CSQC_Cprint(void)
 	SCR_CenterPrint(buf);
 }
 
-/* float() isserver = #350 - 1 if the built-in server is running. Never returns 0.5
-   (single-player vs. listen server is not distinguished). */
+/* float() isserver = #350 - 0 without the built-in server, 0.5 with one client slot, else 1 */
 static void CSQC_Isserver(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
@@ -7372,7 +7767,12 @@ static void CSQC_Isserver(void)
 		return;
 	}
 #ifndef CLIENTONLY
-	vm->globals[OFS_RETURN] = sv.state != ss_dead;
+	if (sv.state == ss_dead) {
+		vm->globals[OFS_RETURN] = 0;
+	}
+	else {
+		vm->globals[OFS_RETURN] = maxclients.value == 1 ? 0.5f : 1;
+	}
 #else
 	vm->globals[OFS_RETURN] = 0; // this build has no server
 #endif
@@ -7382,12 +7782,10 @@ static void CSQC_Isserver(void)
 static void CSQC_Wasfreed(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
-	int slot;
 	if (!vm) {
 		return;
 	}
-	slot = CSQC_Ent_Of(vm, OFS_PARM0);
-	vm->globals[OFS_RETURN] = slot > 0 && !CSQC_Client_EntUsed(slot);
+	vm->globals[OFS_RETURN] = !CSQCVM_EntUsed(vm, CSQC_Ent_Of(vm, OFS_PARM0));
 }
 
 /* float(entity ent) num_for_edict = #512 - arena slot index (inverse of #459) */
@@ -7744,6 +8142,8 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 481, (builtin_t)CSQC_Strtoupper); // #481 string(string s) strtoupper
 	PR1VM_RegisterBuiltin(vm, 484, (builtin_t)CSQC_Strreplace); // #484 string(string search, string replace, string subject) strreplace
 	PR1VM_RegisterBuiltin(vm, 485, (builtin_t)CSQC_Strireplace); // #485 string(string search, string replace, string subject) strireplace
+	PR1VM_RegisterBuiltin(vm, 510, (builtin_t)CSQC_Uri_Escape); // #510 string(string in) uri_escape
+	PR1VM_RegisterBuiltin(vm, 511, (builtin_t)CSQC_Uri_Unescape); // #511 string(string in) uri_unescape
 
 	PR1VM_RegisterBuiltin(vm, 65, (builtin_t)CSQC_Etos); // #65 string(entity ent) etos (DP_QC_ETOS)
 	PR1VM_RegisterBuiltin(vm, 338, (builtin_t)CSQC_Cprint); // #338 void(string s) cprint (EXT_CSQC)
@@ -7760,16 +8160,16 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 515, (builtin_t)CSQC_Argv_Start_Index); // #515 float(float idx) argv_start_index
 	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
 
-	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum) getkeybind (EXT_CSQC)
-	PR1VM_RegisterBuiltin(vm, 520, (builtin_t)CSQC_Keynumtostring_Menu); // #520 string(float keynum) keynumtostring_omgwtf
+	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum, optional float bindmap, optional float modifier) getkeybind (EXT_CSQC)
+	PR1VM_RegisterBuiltin(vm, 520, (builtin_t)CSQC_Keynumtostring); // #520 string(float keynum) keynumtostring_omgwtf
 	PR1VM_RegisterBuiltin(vm, 521, (builtin_t)CSQC_Findkeysforcommand); // #521 string(string command, optional float bindmap) findkeysforcommand
 	PR1VM_RegisterBuiltin(vm, 603, (builtin_t)CSQC_Setmousetarget); // #603 void(float trg) setmousetarget
 	PR1VM_RegisterBuiltin(vm, 604, (builtin_t)CSQC_Getmousetarget); // #604 float() getmousetarget
 	PR1VM_RegisterBuiltin(vm, 608, (builtin_t)CSQC_Getresolution); // #608 vector(float vidmode, optional float forfullscreen) getresolution
-	PR1VM_RegisterBuiltin(vm, 609, (builtin_t)CSQC_Keynumtostring_Menu); // #609 string(float keynum) keynumtostring_menu
+	PR1VM_RegisterBuiltin(vm, 609, (builtin_t)CSQC_Keynumtostring); // #609 string(float keynum) keynumtostring_menu
 	PR1VM_RegisterBuiltin(vm, 610, (builtin_t)CSQC_Findkeysforcommand); // #610 string(string command, optional float bindmap) findkeysforcommand_dp
-	PR1VM_RegisterBuiltin(vm, 614, (builtin_t)CSQC_Stringtokeynum_Menu); // #614 float(string key) stringtokeynum_menu
-	PR1VM_RegisterBuiltin(vm, 630, (builtin_t)CSQC_Setkeybind); // #630 void(float keynum, string binding, optional float bindmap) setkeybind
+	PR1VM_RegisterBuiltin(vm, 614, (builtin_t)CSQC_Stringtokeynum); // #614 float(string key) stringtokeynum_menu
+	PR1VM_RegisterBuiltin(vm, 630, (builtin_t)CSQC_Setkeybind); // #630 void(float keynum, string binding, optional float bindmap, optional float modifier) setkeybind
 	PR1VM_RegisterBuiltin(vm, 631, (builtin_t)CSQC_Getbindmaps); // #631 vector() getbindmaps
 	PR1VM_RegisterBuiltin(vm, 632, (builtin_t)CSQC_Setbindmaps); // #632 float(vector bindmaps) setbindmaps
 
@@ -7985,8 +8385,6 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 447, (builtin_t)CSQC_Nop_Str); // #447 string	search_getfilename(float handle, float num) (DP_QC_FS_SEARCH)
 	PR1VM_RegisterBuiltin(vm, 477, (builtin_t)CSQC_Strdecolorize); // #477 string(string s) strdecolorize
 	PR1VM_RegisterBuiltin(vm, 503, (builtin_t)CSQC_Nop_Str); // #503 string(string filename) whichpack
-	PR1VM_RegisterBuiltin(vm, 510, (builtin_t)CSQC_Nop_Str); // #510 string(string in) uri_escape
-	PR1VM_RegisterBuiltin(vm, 511, (builtin_t)CSQC_Nop_Str); // #511 string(string in) uri_unescape
 	PR1VM_RegisterBuiltin(vm, 612, (builtin_t)CSQC_Nop_Str); // #612 string(float type, float hostnr) gethostcachestring
 	PR1VM_RegisterBuiltin(vm, 624, (builtin_t)CSQC_Nop_Str); // #624 string() getextresponse
 	PR1VM_RegisterBuiltin(vm, 625, (builtin_t)CSQC_Nop_Str); // #625 string(string dnsname, optional float defport) netaddress_resolve
@@ -8002,18 +8400,20 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 493, (builtin_t)CSQC_Bsp_Nop_Vec); // #493 vector(string name)
 
 	// Name-mapped `#0` builtins (engine slots; the module declares `= #0`).
-	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_CHECKBUILTIN, (builtin_t)CSQC_Checkbuiltin); // #0 checkbuiltin
-	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_CHECKBUILTIN, (builtin_t)CSQC_Checkbuiltin); // #0 checkbuiltin
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_ARGC, (builtin_t)CSQC_Argc); // #0 float() argc
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_GETPLAYERKEYFLOAT, (builtin_t)CSQC_Getplayerkeyfloat); // #0 getplayerkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 serverkeyfloat
-	PR1VM_MarkBuiltinStub(vm, CSQC_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
+	PR1VM_MarkBuiltinStub(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
 
 	// Mark no-op stubs so checkbuiltin/checkextension do not advertise them.
 	// Shared stubs are detected by identity to the four no-op bodies; the
 	// dedicated list covers single-use no-ops with their own wrapper.
 	{
-		static const int dedicated[] = { 6, 35, 40, 49, 67, 92, 110, 319, 329, 531, 533, 534, 603, 631, 632 };
+		static const int dedicated[] = { 6, 35, 40, 49, 67, 92, 110, 319, 329, 531, 533, 631, 632 };
 		int i, j;
 		for (i = 0; i < vm->numbuiltins; i++) {
 			builtin_t fn = vm->builtins[i];
@@ -8034,4 +8434,155 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 			}
 		}
 	}
+}
+
+void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
+{
+	PR1VM_RegisterBuiltin(vm, 2, (builtin_t)CSQC_Error); // #2 void(string e, ...) error
+	PR1VM_RegisterBuiltin(vm, 4, (builtin_t)CSQC_Print); // #4 void(string s, ...) print
+	PR1VM_RegisterBuiltin(vm, 7, (builtin_t)CSQC_Cprint); // #7 void(string s, ...) cprint
+	PR1VM_RegisterBuiltin(vm, 8, (builtin_t)PF_normalize); // #8 vector(vector v) normalize
+	PR1VM_RegisterBuiltin(vm, 9, (builtin_t)PF_vlen); // #9 float(vector v) vlen
+	PR1VM_RegisterBuiltin(vm, 10, (builtin_t)CSQC_Vectoyaw); // #10 float(vector v) vectoyaw
+	PR1VM_RegisterBuiltin(vm, 11, (builtin_t)CSQC_Vectoangles); // #11 vector(vector v) vectoangles
+	PR1VM_RegisterBuiltin(vm, 12, (builtin_t)CSQC_Random); // #12 float() random
+	PR1VM_RegisterBuiltin(vm, 16, (builtin_t)CSQC_Dprint); // #16 void(string s, ...) dprint
+	PR1VM_RegisterBuiltin(vm, 17, (builtin_t)CSQC_Ftos); // #17 string(float f) ftos
+	PR1VM_RegisterBuiltin(vm, 18, (builtin_t)PF_fabs); // #18 float(float f) fabs
+	PR1VM_RegisterBuiltin(vm, 19, (builtin_t)CSQC_Vtos); // #19 string(vector v) vtos
+	PR1VM_RegisterBuiltin(vm, 20, (builtin_t)CSQC_Etos); // #20 string(entity ent) etos
+	PR1VM_RegisterBuiltin(vm, 21, (builtin_t)CSQC_Stof); // #21 float(string s) stof
+	PR1VM_RegisterBuiltin(vm, 24, (builtin_t)CSQC_Find); // #24 entity(entity start, .string field, string match) find
+	PR1VM_RegisterBuiltin(vm, 25, (builtin_t)CSQC_Findfloat); // #25 entity(entity start, .float field, float match) findfloat
+	PR1VM_RegisterBuiltin(vm, 30, (builtin_t)CSQC_Coredump); // #30 void() coredump
+	PR1VM_RegisterBuiltin(vm, 31, (builtin_t)CSQC_Traceon); // #31 void() traceon
+	PR1VM_RegisterBuiltin(vm, 32, (builtin_t)CSQC_Traceoff); // #32 void() traceoff
+	PR1VM_RegisterBuiltin(vm, 33, (builtin_t)CSQC_Eprint); // #33 void(entity e) eprint
+	PR1VM_RegisterBuiltin(vm, 34, (builtin_t)PF_rint); // #34 float(float f) rint
+	PR1VM_RegisterBuiltin(vm, 35, (builtin_t)PF_floor); // #35 float(float f) floor
+	PR1VM_RegisterBuiltin(vm, 36, (builtin_t)PF_ceil); // #36 float(float f) ceil
+	PR1VM_RegisterBuiltin(vm, 37, (builtin_t)CSQC_Nextent); // #37 entity(entity e) nextent
+	PR1VM_RegisterBuiltin(vm, 38, (builtin_t)PF_sin); // #38 float(float f) sin
+	PR1VM_RegisterBuiltin(vm, 39, (builtin_t)PF_cos); // #39 float(float f) cos
+	PR1VM_RegisterBuiltin(vm, 40, (builtin_t)PF_sqrt); // #40 float(float f) sqrt
+	PR1VM_RegisterBuiltin(vm, 41, (builtin_t)CSQC_Randomvec); // #41 vector() randomvec
+	PR1VM_RegisterBuiltin(vm, 43, (builtin_t)PF_min); // #43 float(float a, float b, ...) min
+	PR1VM_RegisterBuiltin(vm, 44, (builtin_t)PF_max); // #44 float(float a, float b, ...) max
+	PR1VM_RegisterBuiltin(vm, 45, (builtin_t)PF_bound); // #45 float(float min, float value, float max) bound
+	PR1VM_RegisterBuiltin(vm, 46, (builtin_t)CSQC_Pow); // #46 float(float a, float b) pow
+	PR1VM_RegisterBuiltin(vm, 52, (builtin_t)CSQC_Strlen); // #52 float(string s) strlen
+	PR1VM_RegisterBuiltin(vm, 53, (builtin_t)CSQC_Strcat); // #53 string(string s1, ...) strcat
+	PR1VM_RegisterBuiltin(vm, 54, (builtin_t)CSQC_Substring); // #54 string(string s, float start, float length) substring
+	PR1VM_RegisterBuiltin(vm, 55, (builtin_t)CSQC_Stov); // #55 vector(string s) stov
+	PR1VM_RegisterBuiltin(vm, 56, (builtin_t)CSQC_Strzone); // #56 string(string s) strzone
+	PR1VM_RegisterBuiltin(vm, 57, (builtin_t)CSQC_Strunzone); // #57 void(string s) strunzone
+	PR1VM_RegisterBuiltin(vm, 58, (builtin_t)CSQC_Tokenize); // #58 float(string s) tokenize
+	PR1VM_RegisterBuiltin(vm, 59, (builtin_t)CSQC_Argv); // #59 string(float n) argv
+	PR1VM_RegisterBuiltin(vm, 60, (builtin_t)CSQC_Isserver); // #60 float() isserver
+	PR1VM_RegisterBuiltin(vm, 65, (builtin_t)CSQC_Localsound); // #65 void(string sample, optional float channel, optional float volume) localsound
+	PR1VM_RegisterBuiltin(vm, 66, (builtin_t)CSQC_Getmousepos); // #66 vector() getmousepos
+	PR1VM_RegisterBuiltin(vm, 67, (builtin_t)CSQC_Gettimef); // #67 float(optional float timer) gettime
+	PR1VM_RegisterBuiltin(vm, 70, (builtin_t)CSQC_Mod); // #70 float(float a, float n) mod
+	PR1VM_RegisterBuiltin(vm, 78, (builtin_t)CSQC_Chr2str); // #78 string(float chr, ...) chr2str
+	PR1VM_RegisterBuiltin(vm, 79, (builtin_t)CSQC_Num_For_Edict); // #79 float(entity e) etof
+	PR1VM_RegisterBuiltin(vm, 87, (builtin_t)CSQC_Findflags); // #87 entity(entity start, .float field, float match) findflags
+	PR1VM_RegisterBuiltin(vm, 89, (builtin_t)CSQC_Cvar_Defstring); // #89 string(string name) cvar_defstring
+	PR1VM_RegisterBuiltin(vm, 221, (builtin_t)CSQC_Strstrofs); // #221 float(string s1, string sub, optional float startpos) strstrofs
+	PR1VM_RegisterBuiltin(vm, 222, (builtin_t)CSQC_Str2chr); // #222 float(string str, float index) str2chr
+	PR1VM_RegisterBuiltin(vm, 223, (builtin_t)CSQC_Chr2str); // #223 string(float chr, ...) chr2str
+	PR1VM_RegisterBuiltin(vm, 224, (builtin_t)CSQC_Strconv); // #224 string(float ccase, float redalpha, float redchars, string str, ...) strconv
+	PR1VM_RegisterBuiltin(vm, 225, (builtin_t)CSQC_Strpad); // #225 string(float pad, string str1, ...) strpad
+	PR1VM_RegisterBuiltin(vm, 226, (builtin_t)CSQC_Infoadd); // #226 string(string old, string key, string value) infoadd
+	PR1VM_RegisterBuiltin(vm, 227, (builtin_t)CSQC_Infoget); // #227 string(string info, string key) infoget
+	PR1VM_RegisterBuiltin(vm, 228, (builtin_t)CSQC_Strncmp); // #228 float(string s1, string s2, optional float len) strcmp
+	PR1VM_RegisterBuiltin(vm, 229, (builtin_t)CSQC_Strncasecmp); // #229 float(string s1, string s2) strcasecmp
+	PR1VM_RegisterBuiltin(vm, 230, (builtin_t)CSQC_Strncasecmp); // #230 float(string s1, string s2, float len) strncasecmp
+	PR1VM_RegisterBuiltin(vm, 294, (builtin_t)CSQC_Checkcommand); // #294 float(string name) checkcommand
+	PR1VM_RegisterBuiltin(vm, 295, (builtin_t)CSQC_Argescape); // #295 string(string s) argescape
+	PR1VM_RegisterBuiltin(vm, 339, (builtin_t)CSQC_Print); // #339 void(string s, ...) print
+	PR1VM_RegisterBuiltin(vm, 340, (builtin_t)CSQC_Keynumtostring); // #340 string(float keynum) keynumtostring_csqc
+	PR1VM_RegisterBuiltin(vm, 341, (builtin_t)CSQC_Stringtokeynum); // #341 float(string keyname) stringtokeynum_csqc
+	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum, optional float bindmap, optional float modifier) getkeybind
+	PR1VM_RegisterBuiltin(vm, 343, (builtin_t)CSQC_Setcursormode); // #343 void(float usecursor, optional string cursorimage, optional vector hotspot) setcursormode
+	PR1VM_RegisterBuiltin(vm, 353, (builtin_t)CSQC_Wasfreed); // #353 float(entity e) wasfreed
+	PR1VM_RegisterBuiltin(vm, 354, (builtin_t)CSQC_Serverkey); // #354 string(string key) serverkey
+	PR1VM_RegisterBuiltin(vm, 440, (builtin_t)CSQC_Buf_Create); // #440 strbuf(optional string type, optional float flags) buf_create
+	PR1VM_RegisterBuiltin(vm, 441, (builtin_t)CSQC_Buf_Del); // #441 void(strbuf bufhandle) buf_del
+	PR1VM_RegisterBuiltin(vm, 442, (builtin_t)CSQC_Buf_Getsize); // #442 float(strbuf bufhandle) buf_getsize
+	PR1VM_RegisterBuiltin(vm, 443, (builtin_t)CSQC_Buf_Copy); // #443 void(strbuf bufhandle_from, strbuf bufhandle_to) buf_copy
+	PR1VM_RegisterBuiltin(vm, 444, (builtin_t)CSQC_Buf_Sort); // #444 void(strbuf bufhandle, float sortprefixlen, float backward) buf_sort
+	PR1VM_RegisterBuiltin(vm, 445, (builtin_t)CSQC_Buf_Implode); // #445 string(strbuf bufhandle, string glue) buf_implode
+	PR1VM_RegisterBuiltin(vm, 446, (builtin_t)CSQC_Bufstr_Get); // #446 string(strbuf bufhandle, float string_index) bufstr_get
+	PR1VM_RegisterBuiltin(vm, 447, (builtin_t)CSQC_Bufstr_Set); // #447 void(strbuf bufhandle, float string_index, string str) bufstr_set
+	PR1VM_RegisterBuiltin(vm, 448, (builtin_t)CSQC_Bufstr_Add); // #448 float(strbuf bufhandle, string str, float order) bufstr_add
+	PR1VM_RegisterBuiltin(vm, 449, (builtin_t)CSQC_Bufstr_Free); // #449 void(strbuf bufhandle, float string_index) bufstr_free
+	PR1VM_RegisterBuiltin(vm, 451, (builtin_t)CSQC_Iscachedpic); // #451 float(string name) iscachedpic
+	PR1VM_RegisterBuiltin(vm, 452, (builtin_t)CSQC_Precache_Pic); // #452 string(string name, optional float flags) precache_pic
+	PR1VM_RegisterBuiltin(vm, 453, (builtin_t)CSQC_Freepic); // #453 void(string name) free_pic
+	PR1VM_RegisterBuiltin(vm, 454, (builtin_t)CSQC_Drawcharacter); // #454 float(vector position, float character, vector scale, vector rgb, float alpha, optional float flag) drawcharacter
+	PR1VM_RegisterBuiltin(vm, 455, (builtin_t)CSQC_Drawrawstring); // #455 float(vector position, string text, vector scale, vector rgb, float alpha, optional float flag) drawrawstring
+	PR1VM_RegisterBuiltin(vm, 456, (builtin_t)CSQC_Drawpic); // #456 float(vector position, string pic, vector size, vector rgb, float alpha, optional float flag) drawpic
+	PR1VM_RegisterBuiltin(vm, 457, (builtin_t)CSQC_Drawfill); // #457 float(vector position, vector size, vector rgb, float alpha, optional float flag) drawfill
+	PR1VM_RegisterBuiltin(vm, 458, (builtin_t)CSQC_Drawsetcliparea); // #458 void(float x, float y, float width, float height) drawsetcliparea
+	PR1VM_RegisterBuiltin(vm, 459, (builtin_t)CSQC_Drawresetcliparea); // #459 void() drawresetcliparea
+	PR1VM_RegisterBuiltin(vm, 460, (builtin_t)CSQC_Drawgetimagesize); // #460 vector(string picname) drawgetimagesize
+	PR1VM_RegisterBuiltin(vm, 466, (builtin_t)CSQC_Drawline); // #466 void(float width, vector pos1, vector pos2, vector rgb, float alpha, optional float flag) drawline
+	PR1VM_RegisterBuiltin(vm, 467, (builtin_t)CSQC_Drawstring); // #467 float(vector position, string text, vector scale, vector rgb, float alpha, float flag) drawstring
+	PR1VM_RegisterBuiltin(vm, 468, (builtin_t)CSQC_Stringwidth); // #468 float(string text, float usecolours, optional vector fontsize) stringwidth
+	PR1VM_RegisterBuiltin(vm, 469, (builtin_t)CSQC_Drawsubpic); // #469 void(vector pos, vector sz, string pic, vector srcpos, vector srcsz, vector rgb, float alpha, float flag) drawsubpic
+	PR1VM_RegisterBuiltin(vm, 471, (builtin_t)CSQC_Asin); // #471 float(float s) asin
+	PR1VM_RegisterBuiltin(vm, 472, (builtin_t)CSQC_Acos); // #472 float(float c) acos
+	PR1VM_RegisterBuiltin(vm, 473, (builtin_t)CSQC_Atan); // #473 float(float t) atan
+	PR1VM_RegisterBuiltin(vm, 474, (builtin_t)CSQC_Atan2); // #474 float(float c, float s) atan2
+	PR1VM_RegisterBuiltin(vm, 475, (builtin_t)CSQC_Tan); // #475 float(float a) tan
+	PR1VM_RegisterBuiltin(vm, 476, (builtin_t)CSQC_Strlennocol); // #476 float(string s) strlennocol
+	PR1VM_RegisterBuiltin(vm, 477, (builtin_t)CSQC_Strdecolorize); // #477 string(string s) strdecolorize
+	PR1VM_RegisterBuiltin(vm, 478, (builtin_t)CSQC_Strftime); // #478 string(float uselocaltime, string format, ...) strftime
+	PR1VM_RegisterBuiltin(vm, 479, (builtin_t)CSQC_Tokenizebyseparator); // #479 float(string s, string separator1, ...) tokenizebyseparator
+	PR1VM_RegisterBuiltin(vm, 480, (builtin_t)CSQC_Strtolower); // #480 string(string s) strtolower
+	PR1VM_RegisterBuiltin(vm, 481, (builtin_t)CSQC_Strtoupper); // #481 string(string s) strtoupper
+	PR1VM_RegisterBuiltin(vm, 482, (builtin_t)CSQC_Cvar_Defstring); // #482 string(string name) csqc_cvar_defstring
+	PR1VM_RegisterBuiltin(vm, 484, (builtin_t)CSQC_Strreplace); // #484 string(string search, string replace, string subject) strreplace
+	PR1VM_RegisterBuiltin(vm, 485, (builtin_t)CSQC_Strireplace); // #485 string(string search, string replace, string subject) strireplace
+	PR1VM_RegisterBuiltin(vm, 494, (builtin_t)CSQC_Crc16); // #494 float(float insensitive, string s, ...) crc16
+	PR1VM_RegisterBuiltin(vm, 495, (builtin_t)CSQC_Cvar_Type); // #495 float(string name) cvar_type
+	PR1VM_RegisterBuiltin(vm, 496, (builtin_t)CSQC_Numentityfields); // #496 float() numentityfields
+	PR1VM_RegisterBuiltin(vm, 497, (builtin_t)CSQC_Entityfieldname); // #497 string(float fieldnum) entityfieldname
+	PR1VM_RegisterBuiltin(vm, 498, (builtin_t)CSQC_Entityfieldtype); // #498 float(float fieldnum) entityfieldtype
+	PR1VM_RegisterBuiltin(vm, 499, (builtin_t)CSQC_Getentityfieldstring); // #499 string(float fieldnum, entity e) getentityfieldstring
+	PR1VM_RegisterBuiltin(vm, 500, (builtin_t)CSQC_Putentityfieldstring); // #500 float(float fieldnum, entity e, string s) putentityfieldstring
+	PR1VM_RegisterBuiltin(vm, 510, (builtin_t)CSQC_Uri_Escape); // #510 string(string in) uri_escape
+	PR1VM_RegisterBuiltin(vm, 511, (builtin_t)CSQC_Uri_Unescape); // #511 string(string in) uri_unescape
+	PR1VM_RegisterBuiltin(vm, 512, (builtin_t)CSQC_Num_For_Edict); // #512 float(entity e) num_for_edict
+	PR1VM_RegisterBuiltin(vm, 514, (builtin_t)CSQC_Tokenize_Console); // #514 float(string str) tokenize_console
+	PR1VM_RegisterBuiltin(vm, 515, (builtin_t)CSQC_Argv_Start_Index); // #515 float(float idx) argv_start_index
+	PR1VM_RegisterBuiltin(vm, 516, (builtin_t)CSQC_Argv_End_Index); // #516 float(float idx) argv_end_index
+	PR1VM_RegisterBuiltin(vm, 518, (builtin_t)CSQC_Cvar_Description); // #518 string(string name) cvar_description
+	PR1VM_RegisterBuiltin(vm, 532, (builtin_t)CSQC_Log); // #532 float(float v, optional float base) log
+	PR1VM_RegisterBuiltin(vm, 534, (builtin_t)CSQC_Soundlength); // #534 float(string sample) soundlength
+	PR1VM_RegisterBuiltin(vm, 603, (builtin_t)CSQC_Setmousetarget); // #603 void(float trg) setmousetarget
+	PR1VM_RegisterBuiltin(vm, 604, (builtin_t)CSQC_Getmousetarget); // #604 float() getmousetarget
+	PR1VM_RegisterBuiltin(vm, 607, (builtin_t)CSQC_Isfunction); // #607 float(string name) isfunction
+	PR1VM_RegisterBuiltin(vm, 608, (builtin_t)CSQC_Getresolution); // #608 vector(float vidmode, optional float forfullscreen) getresolution
+	PR1VM_RegisterBuiltin(vm, 609, (builtin_t)CSQC_Keynumtostring); // #609 string(float keynum) keynumtostring
+	PR1VM_RegisterBuiltin(vm, 610, (builtin_t)CSQC_Findkeysforcommand); // #610 string(string command, optional float bindmap) findkeysforcommand
+	PR1VM_RegisterBuiltin(vm, 614, (builtin_t)CSQC_Stringtokeynum); // #614 float(string keyname) stringtokeynum
+	PR1VM_RegisterBuiltin(vm, 627, (builtin_t)CSQC_Sprintf); // #627 string(string fmt, ...) sprintf
+	PR1VM_RegisterBuiltin(vm, 630, (builtin_t)CSQC_Setkeybind); // #630 void(float keynum, string binding, optional float bindmap, optional float modifier) setkeybind
+	PR1VM_RegisterBuiltin(vm, 631, (builtin_t)CSQC_Getbindmaps); // #631 vector() getbindmaps
+	PR1VM_MarkBuiltinStub(vm, 631); // setbindmaps is missing
+	PR1VM_RegisterBuiltin(vm, 639, (builtin_t)CSQC_Digest_Hex); // #639 string(string digest, string data, ...) digest_hex
+
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
+	PR1VM_MarkBuiltinStub(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_CHECKBUILTIN, (builtin_t)CSQC_Checkbuiltin); // #0 float(__variant funcref) checkbuiltin
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_LOGARITHM, (builtin_t)CSQC_Log); // #0 float(float v, optional float base) logarithm
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_STOI, (builtin_t)CSQC_Stoi); // #0 int(string s) stoi
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_ITOS, (builtin_t)CSQC_Itos); // #0 string(int i) itos
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_STOH, (builtin_t)CSQC_Stoh); // #0 int(string s) stoh
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_HTOS, (builtin_t)CSQC_Htos); // #0 string(int i) htos
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_ITOF, (builtin_t)CSQC_Itof); // #0 float(int i, optional float shift, optional float bits) itof
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FTOI, (builtin_t)CSQC_Ftoi); // #0 int(float f) ftoi
 }

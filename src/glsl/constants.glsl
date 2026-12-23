@@ -74,3 +74,4 @@
 #define IMAGEPROG_FLAGS_ALPHATEST   2    // Enable alpha-testing when rendering
 #define IMAGEPROG_FLAGS_TEXT        4    // Use r_alphatestfont to determine alpha-testing
 #define IMAGEPROG_FLAGS_NEAREST     8    // Simulate GL_NEAREST when sampling texture
+#define IMAGEPROG_FLAGS_ADDITIVE    16   // Add to the screen, with the alpha scaling the colour again

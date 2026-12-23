@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_state.h"
 #include "r_matrix.h"
 #include "r_buffers.h"
+#include "glsl/constants.glsl"
 
 glm_line_framedata_t lineData;
 
@@ -70,6 +71,9 @@ void R_Draw_LineRGB(float thickness, byte* color, float x_start, float y_start, 
 	img[0].tex[1] = img[1].tex[1] = texCoords[1];
 	img[0].tex[2] = img[1].tex[2] = 0;
 	img[0].tex[3] = img[1].tex[3] = 1;
+	// An additive image may have marked this slot in an earlier frame
+	img[0].flags &= ~IMAGEPROG_FLAGS_ADDITIVE;
+	img[1].flags &= ~IMAGEPROG_FLAGS_ADDITIVE;
 	lineData.line_thickness[lineData.lineCount] = thickness;
 	lineData.imageIndex[lineData.lineCount] = imageData.imageCount * 4;
 	++imageData.imageCount;

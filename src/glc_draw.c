@@ -38,6 +38,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 static texture_ref glc_last_texture_used;
 static int extraIndexesPerImage;
 extern float overall_alpha;
+extern qbool draw_additive;
 extern float cachedMatrix[16];
 
 qbool GLC_ProgramHudImagesCompile(void);
@@ -191,7 +192,7 @@ void GLC_HudDrawPolygons(texture_ref texture, int start, int end)
 	}
 }
 
-static void GLC_SetCoordinates(glm_image_t* targ, float x1, float y1, float x2, float y2, float s, float s_width, float t, float t_height, qbool nearest)
+static void GLC_SetCoordinates(glm_image_t* targ, float x1, float y1, float x2, float y2, float s, float s_width, float t, float t_height, qbool nearest, qbool additive)
 {
 	float v1[4] = { x1, y1, 0, 1 };
 	float v2[4] = { x2, y2, 0, 1 };
@@ -211,6 +212,8 @@ static void GLC_SetCoordinates(glm_image_t* targ, float x1, float y1, float x2, 
 	targ[3].pos[1] = v2[1]; targ[3].tex[1] = t + t_height;
 
 	targ[0].tex[3] = targ[1].tex[3] = targ[2].tex[3] = targ[3].tex[3] = nearest ? 0.0f : 1.0f;
+	// The third texture coordinate is otherwise unused, so it marks additive elements
+	targ[0].tex[2] = targ[1].tex[2] = targ[2].tex[2] = targ[3].tex[2] = additive ? 1.0f : 0.0f;
 }
 
 void GLC_DrawRectangle(float x, float y, float width, float height, byte* color)
@@ -234,8 +237,9 @@ void GLC_DrawRectangle(float x, float y, float width, float height, byte* color)
 	img[0].colour[0] = img[1].colour[0] = img[2].colour[0] = img[3].colour[0] = color[0] * alpha;
 	img[0].colour[1] = img[1].colour[1] = img[2].colour[1] = img[3].colour[1] = color[1] * alpha;
 	img[0].colour[2] = img[1].colour[2] = img[2].colour[2] = img[3].colour[2] = color[2] * alpha;
-	img[0].colour[3] = img[1].colour[3] = img[2].colour[3] = img[3].colour[3] = color[3] * overall_alpha;
-	GLC_SetCoordinates(img, x, y, x + width, y + height, s, 0, t, 0, false);
+	// An additive fill counts its alpha once, and the colour already holds it.
+	img[0].colour[3] = img[1].colour[3] = img[2].colour[3] = img[3].colour[3] = (draw_additive ? 255 : color[3] * overall_alpha);
+	GLC_SetCoordinates(img, x, y, x + width, y + height, s, 0, t, 0, false, draw_additive);
 
 	++imageData.imageCount;
 }
@@ -250,7 +254,7 @@ void GLC_DrawImage(float x, float y, float width, float height, float tex_s, flo
 	img[0].colour[1] = img[1].colour[1] = img[2].colour[1] = img[3].colour[1] = color[1] * alpha;
 	img[0].colour[2] = img[1].colour[2] = img[2].colour[2] = img[3].colour[2] = color[2] * alpha;
 	img[0].colour[3] = img[1].colour[3] = img[2].colour[3] = img[3].colour[3] = color[3] * overall_alpha;
-	GLC_SetCoordinates(&imageData.images[imageIndex], x, y, x + width, y + height, tex_s, tex_width, tex_t, tex_height, flags & IMAGEPROG_FLAGS_NEAREST);
+	GLC_SetCoordinates(&imageData.images[imageIndex], x, y, x + width, y + height, tex_s, tex_width, tex_t, tex_height, flags & IMAGEPROG_FLAGS_NEAREST, draw_additive);
 
 	imageData.images[imageData.imageCount].flags = flags;
 	++imageData.imageCount;
@@ -329,7 +333,7 @@ void GLC_HudPrepareImages(void)
 	if (buffers.supported && !R_BufferReferenceIsValid(r_buffer_hud_image_index_data)) {
 		R_BindVertexArray(vao_none);
 		if (!R_BufferReferenceIsValid(r_buffer_hud_image_index_data)) {
-			unsigned int data[MAX_MULTI_IMAGE_BATCH * 6 * 3];
+			unsigned int* data = Q_malloc(MAX_MULTI_IMAGE_BATCH * 6 * 3 * sizeof(unsigned int));
 			int pos, i;
 
 			for (i = 0, pos = 0; i < MAX_MULTI_IMAGE_BATCH * 3; ++i) {
@@ -348,6 +352,7 @@ void GLC_HudPrepareImages(void)
 				}
 			}
 			buffers.Create(r_buffer_hud_image_index_data, buffertype_index, "hudimage-elements", pos * sizeof(unsigned int), data, bufferusage_reuse_many_frames);
+			Q_free(data);
 			extraIndexesPerImage = GL_Supported(R_SUPPORT_PRIMITIVERESTART) ? 1 : 2;
 		}
 	}
@@ -513,9 +518,33 @@ static void GLC_HudDrawImages_Immediate(texture_ref ref, int start, int end)
 	GLC_End();
 }
 
+static qbool GLC_ImageIsAdditive(int image)
+{
+	return imageData.images[image * 4].tex[2] != 0;
+}
+
+static void GLC_HudDrawImageRun(texture_ref ref, int first, int last, qbool program, qbool vertex_array, qbool is_text, qbool additive)
+{
+	if (program) {
+		GLC_StateBeginImageDraw(is_text && !additive);
+		GLC_HudDrawImagesProgram(r_program_hud_images_glc, ref, first, last);
+	}
+	else if (vertex_array) {
+		GLC_StateBeginImageDrawNonGLSL(is_text, additive);
+		GLC_HudDrawImagesVertexArray(ref, first, last);
+	}
+	else {
+		GLC_StateBeginImageDrawNonGLSL(is_text, additive);
+		GLC_HudDrawImages_Immediate(ref, first, last);
+	}
+}
+
 void GLC_HudDrawImages(texture_ref ref, int start, int end)
 {
-	extern cvar_t gl_program_hud;
+	extern cvar_t gl_program_hud, gl_alphafont;
+	qbool is_text = ((imageData.images[start].flags & IMAGEPROG_FLAGS_TEXT) != 0);
+	qbool program, vertex_array;
+	int first, last;
 
 	R_TraceEnterFunctionRegion;
 	if (R_TextureReferenceIsValid(glc_last_texture_used) && !R_TextureReferenceEqual(glc_last_texture_used, ref)) {
@@ -523,17 +552,21 @@ void GLC_HudDrawImages(texture_ref ref, int start, int end)
 	}
 	glc_last_texture_used = ref;
 
-	if (buffers.supported && gl_program_hud.integer && GLC_ProgramHudImagesCompile()) {
-		GLC_StateBeginImageDraw(imageData.images[start].flags & IMAGEPROG_FLAGS_TEXT);
-		GLC_HudDrawImagesProgram(r_program_hud_images_glc, ref, start, end);
-	}
-	else if (R_VAOBound()) {
-		GLC_StateBeginImageDrawNonGLSL(imageData.images[start].flags & IMAGEPROG_FLAGS_TEXT);
-		GLC_HudDrawImagesVertexArray(ref, start, end);
+	program = (buffers.supported && gl_program_hud.integer && GLC_ProgramHudImagesCompile());
+	vertex_array = (!program && R_VAOBound());
+	if (program && !(is_text && !gl_alphafont.integer)) {
+		GLC_HudDrawImageRun(ref, start, end, program, vertex_array, is_text, false);
 	}
 	else {
-		GLC_StateBeginImageDrawNonGLSL(imageData.images[start].flags & IMAGEPROG_FLAGS_TEXT);
-		GLC_HudDrawImages_Immediate(ref, start, end);
+		// Additive runs are drawn without the text alpha test, and without
+		// the program they need a blend of their own
+		for (first = start; first <= end; first = last + 1) {
+			qbool additive = GLC_ImageIsAdditive(first);
+
+			for (last = first; last < end && GLC_ImageIsAdditive(last + 1) == additive; ++last) {
+			}
+			GLC_HudDrawImageRun(ref, first, last, program, vertex_array, is_text, additive);
+		}
 	}
 	R_TraceLeaveFunctionRegion;
 }

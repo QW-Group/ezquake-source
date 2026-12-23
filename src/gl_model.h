@@ -569,6 +569,7 @@ typedef struct model_s {
 	float               max_tex[2];
 
 	unsigned int        vbo_start;
+	int                 vbo_build; // the build of the alias model buffers that took its vertices
 	int                 vertsInVBO;
 
 	texture_ref         simpletexture_array[MAX_SIMPLE_TEXTURES];
@@ -600,10 +601,13 @@ typedef struct model_s {
 void	Mod_ClearAll (void);
 model_t *Mod_ForName (const char *name, qbool crash);
 model_t *Mod_ForNameTolerant(const char *name, qbool stub_on_missing);
+// For an error that unwinds a model loader: the model it cut off is loaded again when next asked for.
+void Mod_ResetCutOffLoad(void);
 void	*Mod_Extradata (model_t *mod); // handles caching
 void	Mod_TouchModel (char *name);
 void	Mod_TouchModels (void); // for vid_restart
 void Mod_ReloadModels(qbool vid_restart);
+void Mod_ReloadPresentModels(void);
 void Mod_FreeAllCachedData(void);
 
 mleaf_t *Mod_PointInLeaf(vec3_t p, model_t *model);

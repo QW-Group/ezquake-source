@@ -841,10 +841,12 @@ void CL_UserInfo_f (void) {
 void CL_Quit_f (void) {
 	extern cvar_t cl_confirmquit;
 
-	if (cl_confirmquit.value)
-		M_Menu_Quit_f ();
-	else
-		Host_Quit ();
+	if (cl_confirmquit.value && strcmp(Cmd_Argv(1), "force")) {
+		Cmd_ExecuteString("menu_quit");
+	}
+	else {
+		Host_Quit();
+	}
 }
 
 // QW262 -->

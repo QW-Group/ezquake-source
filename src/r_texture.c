@@ -331,6 +331,7 @@ void R_DeleteTextures(void)
 
 	R_InvalidateLightmapTextures();
 	Skin_InvalidateTextures();
+	R_SceneSkinsClear();
 
 #ifdef RENDERER_OPTION_MODERN_OPENGL
 	{

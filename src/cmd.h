@@ -195,6 +195,10 @@ void Cmd_ExecuteString (char *text);
 // Parses a single line of text into arguments and tries to execute it
 // as if it was typed at the console
 
+// The running line may run only the commands its source allows: server text, a message
+// trigger, a demo, or a line with protected teamplay $macros.
+qbool Cmd_LineConfined(void);
+
 void Cmd_ForwardToServer (void);
 // adds the current command line as a clc_stringcmd to the client message.
 // things like godmode, noclip, etc, are commands directed to the server,

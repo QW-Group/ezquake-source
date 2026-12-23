@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "hud.h"
 #include "hud_common.h"
 #include "csqc_client.h"
+#include "menuqc.h"
 #include "vx_stuff.h"
 #include "settings.h"
 #include "teamplay.h"
@@ -175,6 +176,7 @@ static qbool CL_GetNQDemoMessage (void)
 			// so the bogus time on the first frame doesn't count
 			if (cls.framecount == cls.td_startframe + 1) {
 				cls.td_starttime = Sys_DoubleTime();
+				MenuQC_Close(true);
 				key_dest = key_game;
 			}
 		}

@@ -328,6 +328,14 @@ float Draw_MultiplyOverallAlpha(float alpha)
 	return old;
 }
 
+qbool draw_additive = false;
+
+// Images and fills drawn while this is set are added to what is under them.
+void Draw_SetAdditive(qbool additive)
+{
+	draw_additive = additive;
+}
+
 void Draw_EnableScissorRectangle(float x, float y, float width, float height)
 {
 	float resdif_w = (glwidth / (float)vid.conwidth);
@@ -879,6 +887,19 @@ void Draw_AlphaFillRGB(float x, float y, float w, float h, color_t color)
 	Draw_AlphaRectangleRGB(x, y, w, h, 1, true, color);
 }
 
+// Unlike Draw_AlphaFillRGB, keeps the fractions of the position and size.
+void Draw_AlphaFillRGBFloat(float x, float y, float w, float h, color_t color)
+{
+	byte bytecolor[4];
+
+	if ((byte)(color >> 24 & 0xFF) == 0) {
+		return;
+	}
+
+	COLOR_TO_RGBA(color, bytecolor);
+	R_DrawRectangle(x, y, w, h, bytecolor);
+}
+
 void Draw_AlphaFill(float x, float y, float w, float h, byte c, float alpha)
 {
 	Draw_AlphaRectangle(x, y, w, h, c, 1, true, alpha);
@@ -995,6 +1016,26 @@ void Draw_SColoredSubPic2(float x, float y, mpic_t *pic, int src_x, int src_y, i
 	R_Draw_SColoredSubPic2(x, y, pic, src_width, src_height, newsl, newtl, newsh, newth,
 		scale_x, scale_y, bound(0, r, 255) / 255.0f, bound(0, g, 255) / 255.0f,
 		bound(0, b, 255) / 255.0f, alpha);
+}
+
+// Unlike Draw_SColoredSubPic2, the source rectangle may start and end inside a texel.
+void Draw_SColoredSubPicFloat(float x, float y, mpic_t *pic, float src_x, float src_y, float src_width, float src_height, float scale_x, float scale_y, int r, int g, int b, float alpha)
+{
+	float oldglwidth = pic->sh - pic->sl;
+	float oldglheight = pic->th - pic->tl;
+	float newsl = pic->sl + (src_x * oldglwidth) / (float)pic->width;
+	float newsh = newsl + (src_width * oldglwidth) / (float)pic->width;
+	float newtl = pic->tl + (src_y * oldglheight) / (float)pic->height;
+	float newth = newtl + (src_height * oldglheight) / (float)pic->height;
+	byte color[4];
+
+	alpha *= overall_alpha;
+	color[0] = (byte)(bound(0, r, 255) / 255.0f * 255);
+	color[1] = (byte)(bound(0, g, 255) / 255.0f * 255);
+	color[2] = (byte)(bound(0, b, 255) / 255.0f * 255);
+	color[3] = (byte)(alpha * 255);
+
+	R_DrawImage(x, y, scale_x * src_width, scale_y * src_height, newsl, newtl, newsh - newsl, newth - newtl, color, false, pic->texnum, false, false);
 }
 
 void Draw_SAlphaSubPic(float x, float y, mpic_t *pic, int src_x, int src_y, int src_width, int src_height, float scale, float alpha)

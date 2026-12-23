@@ -28,4 +28,10 @@ void main()
 #endif
 
 	gl_FragColor *= fsColor;
+
+	// Additive: the alpha scales the colour once more, and the blend adds it
+	if (TextureCoord.p != 0.0) {
+		gl_FragColor.rgb *= gl_FragColor.a;
+		gl_FragColor.a = 0.0;
+	}
 }

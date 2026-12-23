@@ -548,6 +548,13 @@ void Help_DescribeCvar (cvar_t *v)
 	Help_DescribeVar(JSON_Variable_Load(v->name));
 }
 
+const char *Help_VarDescriptionText(const char *varname)
+{
+	const json_variable_t *var = JSON_Variable_Load(varname);
+
+	return var && var->description && var->description[0] ? var->description : NULL;
+}
+
 void Help_VarDescription (const char *varname, char* buf, size_t bufsize)
 {
 	extern cvar_t menu_advanced;

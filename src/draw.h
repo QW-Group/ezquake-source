@@ -85,6 +85,7 @@ byte* COLOR_TO_RGBA_PREMULT(color_t i, byte rgba[4]);
 float* COLOR_TO_FLOATVEC_PREMULT(color_t i, float rgba[4]);
 void Draw_SetOverallAlpha(float opacity);
 float Draw_MultiplyOverallAlpha(float alpha);
+void Draw_SetAdditive(qbool additive);
 
 void Draw_Init(void);
 void Draw_Shutdown(void);
@@ -182,11 +183,13 @@ void Draw_AlphaLine(float x_start, float y_start, float x_end, float y_end, floa
 void Draw_AlphaFill(float x, float y, float w, float h, byte c, float alpha);
 void Draw_AlphaRectangleRGB(float x, float y, float w, float h, float thickness, qbool fill, color_t color);
 void Draw_AlphaFillRGB(float x, float y, float w, float h, color_t color);
+void Draw_AlphaFillRGBFloat(float x, float y, float w, float h, color_t color);
 
 void Draw_AlphaSubPic(float x, float y, mpic_t *pic, int srcx, int srcy, int width, int height, float alpha);
 void Draw_SAlphaSubPic(float x, float y, mpic_t *pic, int src_x, int src_y, int src_width, int src_height, float scale, float alpha);
 void Draw_SAlphaSubPic2(float x, float y, mpic_t *pic, int src_x, int src_y, int src_width, int src_height, float scale_x, float scale_y, float alpha);
 void Draw_SColoredSubPic2(float x, float y, mpic_t *pic, int src_x, int src_y, int src_width, int src_height, float scale_x, float scale_y, int r, int g, int b, float alpha);
+void Draw_SColoredSubPicFloat(float x, float y, mpic_t *pic, float src_x, float src_y, float src_width, float src_height, float scale_x, float scale_y, int r, int g, int b, float alpha);
 void Draw_AlphaPic(float x, float y, mpic_t *pic, float alpha);
 void Draw_2dAlphaTexture(float x, float y, float width, float height, texture_ref texture_num, float alpha);
 

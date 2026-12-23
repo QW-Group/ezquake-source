@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "qsound.h"
 #include "fmod.h"
 #include "vx_stuff.h"
+#include "menuqc.h"
 
 /* FIXME: Figure out a nicer way to do all this */
 
@@ -944,17 +945,41 @@ void Rulesets_OnChange_cl_fakeshaft(cvar_t *var, char *value, qbool *cancel)
 	}
 }
 
+static qbool rulesets_reload_pending;
+
 static void Rulesets_ReloadAssets(void)
 {
-	// A disconnected client can still reference models from the last map.
-	cl.worldmodel = NULL;
-	memset(cl.model_precache, 0, sizeof(cl.model_precache));
-	memset(cl.vw_model_precache, 0, sizeof(cl.vw_model_precache));
-	memset(cl_custommodels, 0, sizeof(cl_custommodels));
-	Mod_ClearAll();
+	// The call of menu.dat that changed the ruleset may still hold the pics and models freed here.
+	if (MenuQC_Running()) {
+		rulesets_reload_pending = true;
+		return;
+	}
+	rulesets_reload_pending = false;
+
+	// A disconnected client can still reference models from the last map. A map that loaded
+	// since the change keeps its lists, and its models are read again below.
+	if (cls.state == ca_disconnected) {
+		cl.worldmodel = NULL;
+		memset(cl.model_precache, 0, sizeof(cl.model_precache));
+		memset(cl.vw_model_precache, 0, sizeof(cl.vw_model_precache));
+		memset(cl_custommodels, 0, sizeof(cl_custommodels));
+		Mod_ClearAll();
+	}
 	FMod_ClearChecks();
 	S_FlushSoundCache();
 	VID_ReloadRulesetAssets();
+}
+
+qbool Rulesets_ReloadPending(void)
+{
+	return rulesets_reload_pending;
+}
+
+void Rulesets_ReloadCheck(void)
+{
+	if (rulesets_reload_pending) {
+		Rulesets_ReloadAssets();
+	}
 }
 
 static void Rulesets_OnChange_ruleset(cvar_t *var, char *value, qbool *cancel)

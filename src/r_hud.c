@@ -24,7 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tr_types.h"
 #include "r_matrix.h"
 
-#define MAX_2D_ELEMENTS 4096
+#define MAX_2D_ELEMENTS MAX_MULTI_IMAGE_BATCH
 
 typedef struct draw_hud_element_s {
 	r_image_type_t type;
@@ -94,8 +94,6 @@ static void R_PrepareImageDraw(void)
 	R_IdentityModelView();
 	R_IdentityProjectionView();
 }
-
-void R_DrawRectangle(float x, float y, float width, float height, byte* color);
 
 void R_DrawAlphaRectangleRGB(int x, int y, int w, int h, float thickness, qbool fill, byte* bytecolor)
 {

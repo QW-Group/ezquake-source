@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "utils.h"
 #include "keys.h"
 #include "hash.h"
+#include "menuqc.h"
 #include <pcre2.h>
 
 typedef struct {
@@ -2116,6 +2117,12 @@ static qbool Cmd_IsCommandAllowedInTeamPlayMacros( const char *command )
 }
 #endif
 
+qbool Cmd_LineConfined(void)
+{
+	return gtf || cbuf_current == &cbuf_safe || cbuf_current == &cbuf_formatted_comms ||
+		cbuf_current == &cbuf_demo_extension || cbuf_current == &cbuf_svc;
+}
+
 //A complete command line has been parsed, so try to execute it
 static void Cmd_ExecuteStringEx (cbuf_t *context, char *text)
 {
@@ -2315,8 +2322,9 @@ checkaliases:
 
 #if defined(FTE_PEXT_CSQC) && !defined(SERVERONLY)
 	// An unknown command, including a server stuffcmd, is offered to the module's
-	// CSQC_ConsoleCommand; if handled, the "Unknown command" message below is not
-	// printed. Without a loaded module the helper returns false.
+	// CSQC_ConsoleCommand, then, unless a server sent it, to menu.dat's
+	// m_consolecommand; if handled, the "Unknown command" message below is not
+	// printed. Without a loaded module the helpers return false.
 	{
 		// Sized to the command so long stufftext/alias lines are not truncated.
 		size_t len = strlen(Cmd_Argv(0)) + 1;
@@ -2334,7 +2342,7 @@ checkaliases:
 				snprintf(line, len, "%s", Cmd_Argv(0));
 			}
 			{
-				qbool handled = CSQC_Client_ConsoleCommand(line);
+				qbool handled = CSQC_Client_ConsoleCommand(line) || MenuQC_ConsoleCommand(line);
 				Q_free(line);
 				if (handled) {
 					goto done;

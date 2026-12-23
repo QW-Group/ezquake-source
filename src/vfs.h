@@ -63,6 +63,8 @@ typedef struct searchpath_s
 	struct searchpath_s *next;
 } searchpath_t;
 
+extern searchpath_t *fs_searchpaths;
+
 
 //=================================
 // STDIO Files (OS)

@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_renderer.h"
 
 extern cvar_t r_smoothtext, r_smoothcrosshair, r_smoothimages;
+extern qbool draw_additive;
 float cachedMatrix[16];
 
 glm_image_framedata_t imageData;
@@ -64,13 +65,17 @@ void R_DrawImage(float x, float y, float width, float height, float tex_s, float
 	}
 
 	flags |= (alpha_test ? IMAGEPROG_FLAGS_ALPHATEST : 0);
+	flags |= (draw_additive ? IMAGEPROG_FLAGS_ADDITIVE : 0);
 	if (isCrosshair) {
 		if (!r_smoothcrosshair.integer) {
 			flags |= IMAGEPROG_FLAGS_NEAREST;
 		}
 	}
 	else if (isText) {
-		flags |= IMAGEPROG_FLAGS_TEXT;
+		// Additive glyphs are drawn without the text alpha test.
+		if (!draw_additive) {
+			flags |= IMAGEPROG_FLAGS_TEXT;
+		}
 		if (!r_smoothtext.integer) {
 			flags |= IMAGEPROG_FLAGS_NEAREST;
 		}

@@ -113,6 +113,8 @@ typedef struct uniform_block_spritedata_s {
 
 void GLM_PreRenderView(void);
 void GLM_SetupGL(void);
+void GLM_BeginEntityScene(void);
+void GLM_EndEntityScene(void);
 
 // Release retained CPU draw records when models or the renderer are discarded.
 void GLM_FreeAliasModelBatches(void);

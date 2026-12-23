@@ -50,6 +50,10 @@ typedef enum {
 
 void  Rulesets_Init(void);
 void Rulesets_SelectInitial(void);
+// The asset reload a ruleset change in a call of menu.dat put off: after the call, or
+// after the frame it draws, so that nothing the call queued loads assets first.
+qbool Rulesets_ReloadPending(void);
+void Rulesets_ReloadCheck(void);
 qbool Rulesets_IsConservative(void);
 qbool Rulesets_AllowAssetReplacement(const char *path);
 const char* Rulesets_Ruleset(void);

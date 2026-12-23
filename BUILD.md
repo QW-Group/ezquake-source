@@ -24,6 +24,9 @@ The resulting binary can be found in the build directory at `build/ezquake-linux
 The default mode of compilation is to not show the full command line, only errors and
 warnings. To enable verbose mode, set `CMAKE_VERBOSE_MAKEFILE` to `ON`.
 
+CI treats compiler warnings as errors. To do the same locally, configure with
+`-DCMAKE_COMPILE_WARNING_AS_ERROR=ON`, which needs CMake 3.24 or newer.
+
 While CMake can be configured via `CMAKE_C_CFLAGS`, it also supports picking up `CFLAGS`
 from the aptly named environment variable `CFLAGS`.
 

@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_state.h"
 #include "r_matrix.h"
 #include "r_buffers.h"
+#include "glsl/constants.glsl"
 
 glm_polygon_framedata_t polygonData;
 
@@ -59,6 +60,9 @@ void R_Draw_Polygon(float x, float y, vec3_t *vertices, int num_vertices, color_
 		COLOR_TO_RGBA_PREMULT(color, img->colour);
 		img->tex[0] = texCoords[0];
 		img->tex[1] = texCoords[1];
+		// An additive image may have marked this slot in an earlier frame
+		img->tex[2] = 0;
+		img->flags &= ~IMAGEPROG_FLAGS_ADDITIVE;
 		img->pos[0] = v1[0];
 		img->pos[1] = v1[1];
 	}

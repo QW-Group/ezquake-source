@@ -725,12 +725,14 @@ set(client_headers
         ${SOURCE_DIR}/sb_udp.h
         ${SOURCE_DIR}/EX_qtvlist.h
         ${SOURCE_DIR}/cdaudio.h
+        ${SOURCE_DIR}/cl_http.h
         ${SOURCE_DIR}/cl_slist.h
         ${SOURCE_DIR}/cl_view.h
         ${SOURCE_DIR}/client.h
         ${SOURCE_DIR}/config_manager.h
         ${SOURCE_DIR}/console.h
         ${SOURCE_DIR}/csqc_client.h
+        ${SOURCE_DIR}/csqc_vm.h
         ${SOURCE_DIR}/demo_controls.h
         ${SOURCE_DIR}/demo_extension_voice.h
         ${SOURCE_DIR}/document_rendering.h
@@ -758,6 +760,7 @@ set(client_headers
         ${SOURCE_DIR}/menu_multiplayer.h
         ${SOURCE_DIR}/menu_options.h
         ${SOURCE_DIR}/menu_proxy.h
+        ${SOURCE_DIR}/menuqc.h
         ${SOURCE_DIR}/movie.h
         ${SOURCE_DIR}/movie_avi.h
         ${SOURCE_DIR}/mvd_utils.h
@@ -812,6 +815,7 @@ set(client
         ${SOURCE_DIR}/cl_cmd.c
         ${SOURCE_DIR}/cl_demo.c
         ${SOURCE_DIR}/cl_ents.c
+        ${SOURCE_DIR}/cl_http.c
         ${SOURCE_DIR}/cl_input.c
         ${SOURCE_DIR}/cl_main.c
         ${SOURCE_DIR}/cl_multiview.c
@@ -866,6 +870,14 @@ set(client
         ${SOURCE_DIR}/menu_multiplayer.c
         ${SOURCE_DIR}/menu_options.c
         ${SOURCE_DIR}/menu_proxy.c
+        ${SOURCE_DIR}/menuqc.c
+        ${SOURCE_DIR}/menuqc_builtins.c
+        ${SOURCE_DIR}/menuqc_ents.c
+        ${SOURCE_DIR}/menuqc_files.c
+        ${SOURCE_DIR}/menuqc_json.c
+        ${SOURCE_DIR}/menuqc_scene.c
+        ${SOURCE_DIR}/menuqc_slist.c
+        ${SOURCE_DIR}/menuqc_web.c
         ${SOURCE_DIR}/movie.c
         ${SOURCE_DIR}/mvd_autotrack.c
         ${SOURCE_DIR}/mvd_utils.c

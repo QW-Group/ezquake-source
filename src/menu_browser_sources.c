@@ -94,6 +94,13 @@ static void Sources_DrawEditor(int x, int y, int w, int h)
 		UI_Print(x, bottom - 8, "Could not save source catalog", true);
 }
 
+static void Sources_SetEditText(CEditBox *edit, const char *text)
+{
+	size_t length = strlcpy(edit->text, text, sizeof(edit->text));
+
+	edit->pos = (unsigned int)min(length, sizeof(edit->text) - 1);
+}
+
 static void Sources_BeginEditor(sb_source_id_t id, qbool remove)
 {
 	sb_source_definition_t definition = { .kind = SB_SOURCE_FILE, .relative_file = true };
@@ -108,8 +115,8 @@ static void Sources_BeginEditor(sb_source_id_t id, qbool remove)
 	source_editor.failed = source_editor.drawn = false;
 	CEditBox_Init(&source_editor.name, 1, MAX_EDITTEXT);
 	CEditBox_Init(&source_editor.location, 1, MAX_EDITTEXT);
-	source_editor.name.pos = strlcpy(source_editor.name.text, definition.name, sizeof(source_editor.name.text));
-	source_editor.location.pos = strlcpy(source_editor.location.text, definition.location, sizeof(source_editor.location.text));
+	Sources_SetEditText(&source_editor.name, definition.name);
+	Sources_SetEditText(&source_editor.location, definition.location);
 	Menu_BrowserSources_CancelClick();
 }
 
@@ -417,7 +424,7 @@ static qbool Sources_MouseEvent(const mouse_state_t *ms)
 		if (ms->button_down == 1) {
 			source_click.id = source_rows.ids[row];
 			source_click.right = source_rows.width;
-			source_click.y = source_rows.top + row * 8;
+			source_click.y = source_rows.top + Browser_RowOffset(row);
 		} else {
 			source_cursor = first_source + row;
 			source_selection = drawn_source = source_rows.ids[row];

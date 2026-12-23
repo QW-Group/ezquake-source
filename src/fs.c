@@ -35,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_texture.h"
 #include "rulesets.h"
 #include "sha1.h"
+#include "menuqc.h"
 #endif
 #include "common.h"
 #include "hash.h"
@@ -511,21 +512,25 @@ byte *FS_LoadGameHeapFile(const char *path, int *len)
 	return FS_LoadFile(FS_OpenGameAsset(path), path, FS_LOAD_HEAP, len);
 }
 
-#ifndef SERVERONLY
-static qbool FS_MapPackage_IsHandle(const void *handle);
-#endif
-
-vfsfile_t *FS_OpenGameConfig(const char *path, const char **search_path)
+// refused, when given, is set when the only copy found is in a map package.
+vfsfile_t *FS_OpenInstalledGameFile(const char *path, const char **search_path, qbool *refused)
 {
 	const char *found = NULL;
 	// Configs may be added outside the engine while the file cache is active.
 	vfsfile_t *vf = FS_OpenVFSInternal(path, "rb", FS_GAME, false, &found);
+
+	if (refused) {
+		*refused = false;
+	}
 
 #ifndef SERVERONLY
 	// A map package comes from the server and is searched last, so a config
 	// found in it is installed nowhere and must not be executed.
 	if (vf && FS_MapPackage_IsHandle(found)) {
 		VFS_CLOSE(vf);
+		if (refused) {
+			*refused = true;
+		}
 		return NULL;
 	}
 #endif
@@ -536,9 +541,19 @@ vfsfile_t *FS_OpenGameConfig(const char *path, const char **search_path)
 	return vf;
 }
 
+vfsfile_t *FS_OpenGameConfig(const char *path, const char **search_path)
+{
+	return FS_OpenInstalledGameFile(path, search_path, NULL);
+}
+
 byte *FS_LoadGameConfig(const char *path, const char **search_path)
 {
 	return FS_LoadFile(FS_OpenGameConfig(path, search_path), path, FS_LOAD_HEAP, NULL);
+}
+
+byte *FS_LoadInstalledGameFile(const char *path, int *len, qbool *refused)
+{
+	return FS_LoadFile(FS_OpenInstalledGameFile(path, NULL, refused), path, FS_LOAD_HEAP, len);
 }
 
 byte *FS_LoadGameHunkFile(const char *path, int *len)
@@ -816,6 +831,7 @@ qbool FS_SetGamedir(char* dir, qbool force)
 	com_userdir[0] = 0;
 	FS_AddUserDirectory(dir);
 	Draw_InitConback();
+	MenuQC_GamedirChanged();
 #endif
 	return true;
 }
@@ -2737,7 +2753,7 @@ static char map_package_bsp[MAX_QPATH];
 // still reported to the caller that drops data cached from it.
 static qbool map_package_unreported;
 
-static qbool FS_MapPackage_IsHandle(const void *handle)
+qbool FS_MapPackage_IsHandle(const void *handle)
 {
 	return map_package && map_package->handle == handle;
 }

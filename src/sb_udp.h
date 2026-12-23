@@ -23,7 +23,9 @@ typedef struct {
 typedef struct {
 	int userid;
 	qbool spectator;
+	int frags, minutes, ping, top, bottom; // As sent. A spectator's ping is usually negative.
 	char name[64];
+	char skin[28];
 } sb_player_t;
 
 typedef struct {

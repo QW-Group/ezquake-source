@@ -403,8 +403,9 @@ qbool SB_RouteWorkerInit(void)
 
 	if (sb_route_worker.thread)
 		return true;
-	// CL_Init has already changed to the base directory.
-	if (!FS_FormatOSPath(path, sizeof(path), "%s/browser_routes.cache", com_homedir[0] ? com_homedir : ".") ||
+	// CL_Init has already changed to the base directory. Without a home directory
+	// the client's own files are in ezquake below it.
+	if (!FS_FormatOSPath(path, sizeof(path), "%s/browser_routes.cache", com_homedir[0] ? com_homedir : "ezquake") ||
 	    !Sys_AbsolutePath(path, sb_route_worker.cache_path, sizeof(sb_route_worker.cache_path)))
 		sb_route_worker.cache_path[0] = 0;
 	sb_route_worker.exchange = SDL_CreateMutex();

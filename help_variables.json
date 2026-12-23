@@ -4362,6 +4362,22 @@
       "group-id": "5",
       "type": "integer"
     },
+    "forceqmenu": {
+      "default": "0",
+      "desc": "Keeps menu.dat from loading, so the built-in menu is used. Read when menu.dat loads: at startup, on menu_restart and after a game directory change.",
+      "group-id": "17",
+      "type": "boolean",
+      "values": [
+        {
+          "description": "menu.dat from the game directory is loaded",
+          "name": "false"
+        },
+        {
+          "description": "the built-in menu is used",
+          "name": "true"
+        }
+      ]
+    },
     "fov": {
       "default": "90",
       "desc": "This variable defines your field of vision, which determines how close your vision field is to the objects.",
@@ -14887,6 +14903,22 @@
         },
         {
           "description": "Enable",
+          "name": "true"
+        }
+      ]
+    },
+    "pr_enable_uriget": {
+      "default": "1",
+      "desc": "Lets menu.dat make HTTP and HTTPS requests with uri_get and uri_post.",
+      "group-id": "17",
+      "type": "boolean",
+      "values": [
+        {
+          "description": "every request is refused",
+          "name": "false"
+        },
+        {
+          "description": "menu.dat can make requests",
           "name": "true"
         }
       ]

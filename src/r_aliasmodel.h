@@ -52,6 +52,7 @@ void GLC_BeginCausticsTextureMatrix(void);
 void GLC_EndCausticsTextureMatrix(void);
 
 void R_DrawAliasModel(entity_t *ent, qbool outline);
+void R_DrawSceneAliasModel(entity_t *ent, texture_ref skin);
 
 qbool R_FilterEntity(entity_t* ent);
 qbool R_CullAliasModel(entity_t* ent, maliasframedesc_t* oldframe, maliasframedesc_t* frame);

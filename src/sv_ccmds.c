@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "qwsvdef.h"
 #ifndef SERVERONLY
 #include "config_manager.h"
+#include "menuqc.h"
 #endif
 
 cvar_t	sv_cheats = {"sv_cheats", "0"};
@@ -436,6 +437,7 @@ void SV_Map (qbool now)
 			SV_MVDStop_f();
 
 #ifndef SERVERONLY
+		MenuQC_Close(true);
 		CL_BeginLocalConnection ();
 #endif
 

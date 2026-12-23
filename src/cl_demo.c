@@ -41,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_trace.h"
 #include "r_part_script.h"
 #include "sha3.h"
+#include "menuqc.h"
 #ifndef CLIENTONLY
 #include "server.h"
 #endif
@@ -2070,6 +2071,7 @@ static qbool CL_DemoShouldWeReadNextMessage(double demotime)
 			cls.td_starttime = Sys_DoubleTime();
 			cls.td_startframe = cls.framecount;
 			R_TraceAPI("[timedemo] first-frame");
+			MenuQC_Close(true);
 			key_dest = key_game;
 		}
 
@@ -3418,9 +3420,16 @@ static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpa
 	//
 	if (!strcmp(COM_FileExtension(play_path), "gz"))
 	{
-		// Unpack to memory and open file
+		// Find the file on disk as a plain demo is found, then unpack it to memory
 		size_t unpacked_length;
-		void* unpacked_bytes = FS_GZipUnpackToMemory(play_path, &unpacked_length);
+		void* unpacked_bytes = NULL;
+		char* packed_path;
+		vfsfile_t* packed_file = CL_Open_Demo_File(play_path, true, &packed_path);
+
+		if (packed_file) {
+			VFS_CLOSE(packed_file);
+			unpacked_bytes = FS_GZipUnpackToMemory(packed_path, &unpacked_length);
+		}
 
 		if (unpacked_bytes) {
 			playbackfile = FSMMAP_OpenVFS(unpacked_bytes, unpacked_length);
@@ -4169,6 +4178,19 @@ static vfsfile_t* CL_Open_Demo_File(const char* name, qbool searchpaks, char** f
 	{
 		snprintf(fullname, MAX_OSPATH, "%s/%s", com_basedir, name + 3);
 		file = FS_OpenVFS(fullname, "rb", FS_NONE_OS);
+	}
+	else if (searchpaks && fullPath)
+	{
+		// Only a file on disk has a path to report, so the search path is searched without its packs.
+		searchpath_t *search;
+		flocation_t loc;
+
+		for (search = fs_searchpaths; search && !file; search = search->next) {
+			if (search->funcs == &osfilefuncs && search->funcs->FindFile(search->handle, &loc, name, NULL) &&
+				FS_FormatOSPath(fullname, sizeof(fullname), "%s/%s", (char *)search->handle, loc.rawname)) {
+				file = FS_OpenVFS(fullname, "rb", FS_NONE_OS);
+			}
+		}
 	}
 	else if (searchpaks)
 	{

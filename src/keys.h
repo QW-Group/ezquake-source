@@ -59,7 +59,7 @@ typedef enum {
 	K_CMD,
 	K_PARA,
 #endif
-	K_F1,
+	K_F1, // Key_IsFunctionKey relies on the function keys ending right before K_INS
 	K_F2,
 	K_F3,
 	K_F4,
@@ -312,5 +312,6 @@ extern unsigned int windows_keys_down, windows_keys_up;
 #endif
 
 qbool Key_IsConsoleToggle(int key);
+qbool Key_IsFunctionKey(int key);
 
 #endif // _KEYS_H_ 

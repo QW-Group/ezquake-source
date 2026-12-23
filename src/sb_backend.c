@@ -53,6 +53,7 @@ typedef enum {
 static sb_source_t *sb_sources;
 static sb_list_input_t sb_unbound;
 static qbool sb_unbound_selected;
+#define SB_UNBOUND_NAME "Unbound"
 static uint64_t sb_add_revision;
 static uint64_t sb_add_ping_id;
 static netadr_t sb_added_address;
@@ -345,6 +346,12 @@ static qbool SB_SourceSelectedByConfig(const sb_source_t *source, qbool use_defa
 	       SB_SourceMarked(source->info.name);
 }
 
+static qbool SB_UnboundSelectedByConfig(void)
+{
+	return (sb_source_config.base != SB_CLEAR_SOURCE_SELECTION && sb_unbound_selected) ||
+	       SB_SourceMarked(SB_UNBOUND_NAME);
+}
+
 static qbool SB_SourceSelectionKnown(void)
 {
 	return sb_sources != NULL || sb_source_config.base == SB_CLEAR_SOURCE_SELECTION ||
@@ -368,11 +375,13 @@ void SB_BackendWriteSourceSelection(FILE *file)
 		use_defaults = false;
 		known = false;
 	}
-	if (!known && !sb_source_config.marks)
+	if (!known && !sb_source_config.marks && !sb_unbound_selected)
 		return;
 	fputs("// Selected server browser sources\n", file);
 	if (known)
 		fputs("sb_sourceunmarkall\n", file);
+	if (SB_UnboundSelectedByConfig())
+		SB_WriteSourceMark(file, SB_UNBOUND_NAME);
 	for (source = sb_sources; source; source = source->next) {
 		if (SB_SourceSelectedByConfig(source, use_defaults))
 			SB_WriteSourceMark(file, source->info.name);
@@ -382,7 +391,7 @@ void SB_BackendWriteSourceSelection(FILE *file)
 
 		// Keep marks which still need a catalog lookup, without reading files during save.
 		for (mark = sb_source_config.marks; mark; mark = mark->next) {
-			if (!SB_FindSource(mark->name))
+			if (!SB_FindSource(mark->name) && strcasecmp(mark->name, SB_UNBOUND_NAME))
 				SB_WriteSourceMark(file, mark->name);
 		}
 	}
@@ -649,13 +658,14 @@ static qbool SB_ApplySourceConfig(qbool retry_catalog, qbool load_new, qbool *se
 	qbool changed = (loaded && sb_sources) || sb_source_config.base != SB_KEEP_SOURCE_SELECTION;
 	qbool use_defaults = sb_source_config.base == SB_DEFAULT_SOURCE_SELECTION ||
 	                     (!had_sources && !sb_source_config.known && sb_source_config.base == SB_KEEP_SOURCE_SELECTION);
+	qbool unbound = SB_UnboundSelectedByConfig();
 
 	if (selection_changed)
 		*selection_changed = false;
 	if (!sb_catalog_read || (!loaded && !SB_SourceConfigPending()))
 		return sb_catalog_read;
-	if (sb_source_config.base == SB_CLEAR_SOURCE_SELECTION)
-		sb_unbound_selected = false;
+	changed |= unbound != sb_unbound_selected && sb_unbound.numeric.count;
+	sb_unbound_selected = unbound;
 	for (source = sb_sources; source; source = source->next) {
 		qbool selected = SB_SourceSelectedByConfig(source, use_defaults);
 		qbool added = selected && !source->info.selected;
@@ -691,7 +701,7 @@ static qbool SB_PrepareSourceSelection(qbool retry_catalog)
 static sb_browser_source_t SB_UnboundInfo(void)
 {
 	return (sb_browser_source_t){
-		.id = SB_UNBOUND_SOURCE_ID, .name = "Unbound", .count = sb_unbound.numeric.count,
+		.id = SB_UNBOUND_SOURCE_ID, .name = SB_UNBOUND_NAME, .count = sb_unbound.numeric.count,
 		.selected = sb_unbound_selected, .kind = SB_SOURCE_UNBOUND, .status = SB_SOURCE_READY
 	};
 }
@@ -1023,7 +1033,7 @@ static qbool SB_ReplaceRoster(sb_browser_row_t *row, sb_roster_t *roster)
 		roster = NULL;
 		size = 0;
 	}
-	// The parser zeroes each roster allocation, including unused bytes in names.
+	// The parser zeroes each roster allocation, including unused bytes in names and skins.
 	changed = SB_RosterSize(old) != size || (size && memcmp(old, roster, size));
 	free((void *)old);
 	row->roster = roster;
@@ -1319,7 +1329,7 @@ static void SB_CancelStandaloneLoad(void)
 	SB_SetLoadRevision(&sb_standalone_revision, 0);
 	SB_LoadUpdate(0, NULL);
 	// The file may have stopped a poll without changing the displayed rows.
-	if (!sb_poll_id && sb_view.status == SB_POLLING)
+	if (!sb_poll_id && (sb_view.status == SB_POLLING || sb_view.status == SB_NOT_STARTED))
 		sb_view.status = SB_CANCELLED;
 }
 
@@ -1766,19 +1776,22 @@ done:
 static void SB_AcceptAddedServer(const netadr_t *address, qbool *selection_changed)
 {
 	const sb_udp_settings_t settings = SB_UDPSettings();
+	qbool known = SB_AddressInList(&sb_unbound.numeric, address);
 
-	if (!SB_AddressInList(&sb_unbound.numeric, address)) {
+	if (!known) {
 		if (!SB_ListAddNumeric(&sb_unbound, address)) {
 			sb_view.add_status = SB_ADD_FAILED;
 			return;
 		}
 		SB_SortUnique(&sb_unbound.numeric);
-		if (sb_unbound_selected) {
-			SB_SupersedeFile();
-			if (SB_WaitingForInfoSources())
-				SB_RevokeRefreshCommand();
-			*selection_changed = true;
-		}
+	}
+	if (!known || !sb_unbound_selected) {
+		// List the server at once, whatever was selected before.
+		sb_unbound_selected = true;
+		SB_SupersedeFile();
+		if (SB_WaitingForInfoSources())
+			SB_RevokeRefreshCommand();
+		*selection_changed = true;
 	}
 	sb_added_address = *address;
 	sb_add_ping_id = SB_UDPRequestAddPing(address, &settings);
@@ -1889,6 +1902,17 @@ static qbool SB_ApplySourceUpdates(qbool updated, qbool poll)
 	return ok;
 }
 
+// The card queries the added server. Only a poll which is running, or the
+// first one still to come, has to start again with the new row.
+static void SB_ApplyAddedServer(qbool poll)
+{
+	sb_status_t status = sb_view.status;
+
+	poll |= sb_autoupdate.integer && !sb_view.rows_revision;
+	if (SB_ApplySourceUpdates(true, poll) && !poll)
+		sb_view.status = status;
+}
+
 qbool SB_BackendSignalCompletion(void)
 {
 	SDL_Event event = { 0 };
@@ -1970,7 +1994,7 @@ static void SB_CheckEmptySelection(void)
 static void SB_ApplyLoads(void)
 {
 	sb_load_request_t *done = SB_LoadTake(), *item, *standalone = NULL;
-	qbool updated = false, poll = false;
+	qbool updated = false, poll = false, added = false;
 	qbool sources_pending = sb_view.source_pending != 0, selected_done = false;
 
 	if (!done)
@@ -1980,16 +2004,12 @@ static void SB_ApplyLoads(void)
 		qbool apply_on_failure;
 
 		if (item->source_id == SB_UNBOUND_SOURCE_ID) {
-			qbool selected = false;
-
 			if (item->revision != sb_add_revision)
 				continue;
 			sb_add_revision = 0;
 			sb_view.add_status = SB_ADD_FAILED;
 			if (item->ok && item->list.name_count == 1 && item->list.names[0].address.type != NA_INVALID)
-				SB_AcceptAddedServer(&item->list.names[0].address, &selected);
-			updated |= selected;
-			poll |= selected;
+				SB_AcceptAddedServer(&item->list.names[0].address, &added);
 			continue;
 		}
 		if (!item->source_id) {
@@ -2022,13 +2042,17 @@ static void SB_ApplyLoads(void)
 				updated = poll = true;
 		}
 	}
-	// A selected Unbound addition in this batch takes precedence in either order.
+	// An Unbound addition in this batch takes precedence in either order.
 	if (standalone && sb_standalone_revision && standalone->revision == sb_standalone_revision &&
 	    SB_FileCommandActive() && sb_refresh_command.stage == SB_COMMAND_POLL) {
 		SB_HandleFileResult(SB_AcceptStandaloneLoad(standalone));
 	}
 	SB_LoadFree(done);
-	SB_ApplySourceUpdates(updated, poll || sb_poll_id || (sb_route_id && sb_findroutes.integer));
+	poll |= sb_poll_id || (sb_route_id && sb_findroutes.integer);
+	if (added)
+		SB_ApplyAddedServer(poll);
+	else
+		SB_ApplySourceUpdates(updated, poll);
 	if (selected_done)
 		SB_CheckEmptySelection();
 	SB_ValidateStartupRoutes();
@@ -2666,7 +2690,7 @@ qbool SB_BackendRefreshRowStatus(const netadr_t *address)
 qbool SB_BackendAddServer(const char *text)
 {
 	netadr_t address;
-	qbool updated = false;
+	qbool added = false;
 
 	if (!sb_available)
 		return false;
@@ -2674,8 +2698,11 @@ qbool SB_BackendAddServer(const char *text)
 	if (NET_ParseNumericAdr(text, &address)) {
 		if (!address.port)
 			address.port = htons(PORT_SERVER);
-		SB_AcceptAddedServer(&address, &updated);
-		SB_ApplySourceUpdates(updated, true);
+		SB_AcceptAddedServer(&address, &added);
+		if (added)
+			SB_ApplyAddedServer(sb_poll_id || (sb_route_id && sb_findroutes.integer));
+		else
+			SB_ApplySourceUpdates(false, false);
 	} else {
 		sb_load_request_t *request = SB_CreateLoad(NULL, "");
 
@@ -2715,11 +2742,19 @@ qbool SB_BackendTakeAddedServer(netadr_t *address, uint64_t *ping_id)
 qbool SB_BackendPollAddedPing(uint64_t ping_id, const netadr_t *address, int *rtt)
 {
 	sb_udp_card_result_t result;
+	sb_browser_row_t *row;
 
 	if (!ping_id || ping_id != sb_add_ping_id || SB_CompareAddresses(address, &sb_added_address) ||
 	    !SB_UDPReadSingle(SB_UDP_ADD_PING, ping_id, &result))
 		return false;
 	*rtt = result.reply == SB_REPLIED ? result.rtt : -1;
+	row = SB_FindRow(address);
+	// A list poll has its own samples for the row.
+	if (row && !sb_poll_id) {
+		row->reply = result.reply;
+		row->rtt = result.rtt;
+		++sb_view.ping_revision;
+	}
 	SB_UDPFreeSingleResult(&result);
 	if (result.more_pings)
 		return false;
@@ -3025,21 +3060,32 @@ qbool SB_BackendRoute(const netadr_t *address, char *path, size_t capacity)
 	return SB_BackendPublishedRoute(address, path, capacity, NULL);
 }
 
+static const sb_browser_view_t *SB_CurrentView(void)
+{
+	return sb_view.id || sb_view.source_revision || sb_view.status == SB_SOURCE_ERROR || sb_view.catalog_error ||
+	       sb_unbound.numeric.count || sb_view.add_status != SB_ADD_IDLE ? &sb_view : NULL;
+}
+
 const sb_browser_view_t *SB_BackendUpdateView(void)
 {
-	if (SB_SourceConfigPending())
-		SB_BackendOpen();
 	if (sb_view.source_pending || sb_add_revision)
 		SB_ApplyLoads();
 	SB_TakePoll();
 	SB_TakeRowStatus();
 	SB_TakeRoutes();
 	SB_TakeStartupRoutes();
+	return SB_CurrentView();
+}
+
+const sb_browser_view_t *SB_BackendUpdateMenu(void)
+{
+	if (SB_SourceConfigPending())
+		SB_BackendOpen();
+	SB_BackendUpdateView();
 	if (sb_retry_activation && !SB_ActivationBlocked()) {
 		sb_retry_activation = false;
 		if (SB_HasPendingActivation())
 			SB_ActivateRemainingSources();
 	}
-	return sb_view.id || sb_view.source_revision || sb_view.status == SB_SOURCE_ERROR || sb_view.catalog_error ||
-	       sb_unbound.numeric.count || sb_view.add_status != SB_ADD_IDLE ? &sb_view : NULL;
+	return SB_CurrentView();
 }

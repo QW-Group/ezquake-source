@@ -157,13 +157,64 @@ static texture_ref Mod_LoadExternalSkin(model_t* loadmodel, char *identifier, te
 	return texnum;
 }
 
+// One entry of the skin block in a model file: a single skin, or the skins of a group
+typedef struct alias_skins_s {
+	qbool group;
+	int count;    // as the file has it, also when it is invalid
+	byte *texels; // count skins, one after the other
+	byte *next;   // the data after the entry
+} alias_skins_t;
+
+typedef enum {
+	alias_skins_valid,
+	alias_skins_truncated,
+	alias_skins_invalid_count
+} alias_skins_result_t;
+
+// Finds the parts of the entry at data, whose skins are size bytes each. data need not be aligned.
+static alias_skins_result_t Mod_ReadAliasSkins(byte *data, const byte *end, int size, alias_skins_t *skins)
+{
+	daliasskintype_t type;
+	daliasskingroup_t group;
+
+	memset(skins, 0, sizeof(*skins));
+	if (end - data < sizeof(type)) {
+		return alias_skins_truncated;
+	}
+	memcpy(&type, data, sizeof(type));
+	data += sizeof(type);
+	skins->group = (type.type != ALIAS_SKIN_SINGLE);
+	skins->count = 1;
+	if (skins->group) {
+		if (end - data < sizeof(group)) {
+			return alias_skins_truncated;
+		}
+		memcpy(&group, data, sizeof(group));
+		data += sizeof(group);
+		skins->count = LittleLong(group.numskins);
+		if (skins->count < 1) {
+			return alias_skins_invalid_count;
+		}
+		if ((end - data) / sizeof(daliasskininterval_t) < skins->count) {
+			return alias_skins_truncated;
+		}
+		data += skins->count * sizeof(daliasskininterval_t);
+	}
+	if ((end - data) / size < skins->count) {
+		return alias_skins_truncated;
+	}
+	skins->texels = data;
+	skins->next = data + (size_t)skins->count * size;
+	return alias_skins_valid;
+}
+
 void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskintype, const byte** end)
 {
-	int i, j, k, s, groupskins, firstskin, pad, texmode = 0;
+	int i, j, k, s, firstskin, pad, texmode = 0;
 	texture_ref gl_texnum, fb_texnum;
 	char basename[64], identifier[64];
-	daliasskingroup_t *pinskingroup;
-	daliasskininterval_t *pinskinintervals;
+	alias_skins_t skins;
+	byte *texels;
 
 	if (numskins < 1 || numskins > MAX_SKINS) {
 		Host_Error("Mod_LoadAllSkins: Invalid # of skins: %d (model %s)\n", numskins, loadmodel->name);
@@ -182,14 +233,24 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 	texmode |= (!gl_scaleModelTextures.value && !loadmodel->isworldmodel) ? TEX_NOSCALE : 0;
 
 	for (i = 0; i < numskins; i++) {
-		Mod_CheckAliasData(loadmodel, pskintype, 1, sizeof(*pskintype), *end);
-		if (pskintype->type == ALIAS_SKIN_SINGLE) {
-			Mod_CheckAliasData(loadmodel, pskintype + 1, s, 1, *end);
-			Mod_FloodFillSkin((byte *)(pskintype + 1), pheader->skinwidth, pheader->skinheight);
+		switch (Mod_ReadAliasSkins((byte *)pskintype, *end, s, &skins)) {
+			case alias_skins_valid:
+				break;
+			case alias_skins_truncated:
+				Host_Error("Mod_LoadAliasModel: model %s is truncated", loadmodel->name);
+				break;
+			case alias_skins_invalid_count:
+				Host_Error("Mod_LoadAllSkins: Invalid # of skins in group: %d (model %s)\n", skins.count, loadmodel->name);
+				break;
+		}
+
+		texels = skins.texels;
+		if (!skins.group) {
+			Mod_FloodFillSkin(texels, pheader->skinwidth, pheader->skinheight);
 
 			// save 8 bit texels for the player model to remap, a larger skin is drawn untranslated
 			if (loadmodel->modhint == MOD_PLAYER && s <= sizeof(player_8bit_texels)) {
-				memcpy(player_8bit_texels, (byte *)(pskintype + 1), s);
+				memcpy(player_8bit_texels, texels, s);
 			}
 
 			snprintf(identifier, sizeof(identifier), "%s_%i", basename, i);
@@ -199,40 +260,24 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 
 			gl_texnum = Mod_LoadExternalSkin(loadmodel, identifier, &fb_texnum);
 			if (!R_TextureReferenceIsValid(gl_texnum)) {
-				gl_texnum = R_LoadTexture(identifier, pheader->skinwidth, pheader->skinheight, (byte *)(pskintype + 1), texmode, 1);
+				gl_texnum = R_LoadTexture(identifier, pheader->skinwidth, pheader->skinheight, texels, texmode, 1);
 
-				if (Img_HasFullbrights((byte *)(pskintype + 1), pheader->skinwidth * pheader->skinheight)) {
-					fb_texnum = R_LoadTexture(va("@fb_%s", identifier), pheader->skinwidth, pheader->skinheight, (byte *)(pskintype + 1), texmode | TEX_FULLBRIGHT, 1);
+				if (Img_HasFullbrights(texels, pheader->skinwidth * pheader->skinheight)) {
+					fb_texnum = R_LoadTexture(va("@fb_%s", identifier), pheader->skinwidth, pheader->skinheight, texels, texmode | TEX_FULLBRIGHT, 1);
 				}
 			}
 
 			pheader->gl_texturenum[i][0] = pheader->gl_texturenum[i][1] = pheader->gl_texturenum[i][2] = pheader->gl_texturenum[i][3] = gl_texnum;
 			pheader->glc_fb_texturenum[i][0] = pheader->glc_fb_texturenum[i][1] = pheader->glc_fb_texturenum[i][2] = pheader->glc_fb_texturenum[i][3] = fb_texnum;
-
-			pskintype = (daliasskintype_t *)((byte *)(pskintype + 1) + s);
-			pad = s & 3;
 		}
 		else {
 			// animating skin group.  yuck.
-			pskintype++;
-			pinskingroup = (daliasskingroup_t *)pskintype;
-			Mod_CheckAliasData(loadmodel, pinskingroup, 1, sizeof(*pinskingroup), *end);
-			groupskins = LittleLong(pinskingroup->numskins);
-			if (groupskins < 1) {
-				Host_Error("Mod_LoadAllSkins: Invalid # of skins in group: %d (model %s)\n", groupskins, loadmodel->name);
-			}
-			pinskinintervals = (daliasskininterval_t *)(pinskingroup + 1);
-			Mod_CheckAliasData(loadmodel, pinskinintervals, groupskins, sizeof(*pinskinintervals), *end);
-
-			pskintype = (void *)(pinskinintervals + groupskins);
-			Mod_CheckAliasData(loadmodel, pskintype, groupskins, s, *end);
-
 			// Skin j is drawn in animation slot j & 3, so only the last four skins are ever drawn.
-			firstskin = groupskins > 4 ? groupskins - 4 : 0;
-			pskintype = (daliasskintype_t *)((byte *)pskintype + firstskin * s);
+			firstskin = skins.count > 4 ? skins.count - 4 : 0;
+			texels += firstskin * s;
 
-			for (j = firstskin; j < groupskins; j++) {
-				Mod_FloodFillSkin((byte *)pskintype, pheader->skinwidth, pheader->skinheight);
+			for (j = firstskin; j < skins.count; j++) {
+				Mod_FloodFillSkin(texels, pheader->skinwidth, pheader->skinheight);
 
 				snprintf(identifier, sizeof(identifier), "%s_%i_%i", basename, i, j);
 
@@ -241,25 +286,26 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 
 				gl_texnum = Mod_LoadExternalSkin(loadmodel, identifier, &fb_texnum);
 				if (!R_TextureReferenceIsValid(gl_texnum)) {
-					gl_texnum = R_LoadTexture(identifier, pheader->skinwidth, pheader->skinheight, (byte *)(pskintype), texmode, 1);
+					gl_texnum = R_LoadTexture(identifier, pheader->skinwidth, pheader->skinheight, texels, texmode, 1);
 
-					if (Img_HasFullbrights((byte *)(pskintype), pheader->skinwidth*pheader->skinheight)) {
-						fb_texnum = R_LoadTexture(va("@fb_%s", identifier), pheader->skinwidth, pheader->skinheight, (byte *)(pskintype), texmode | TEX_FULLBRIGHT, 1);
+					if (Img_HasFullbrights(texels, pheader->skinwidth*pheader->skinheight)) {
+						fb_texnum = R_LoadTexture(va("@fb_%s", identifier), pheader->skinwidth, pheader->skinheight, texels, texmode | TEX_FULLBRIGHT, 1);
 					}
 				}
 
 				pheader->gl_texturenum[i][j & 3] = gl_texnum;
 				pheader->glc_fb_texturenum[i][j & 3] = fb_texnum;
 
-				pskintype = (daliasskintype_t *)((byte *)(pskintype)+s);
+				texels += s;
 			}
 
 			for (k = j; j < 4; j++) {
 				pheader->gl_texturenum[i][j & 3] = pheader->gl_texturenum[i][j - k];
 				pheader->glc_fb_texturenum[i][j & 3] = pheader->glc_fb_texturenum[i][j - k];
 			}
-			pad = (groupskins * s) & 3;
 		}
+		pskintype = (daliasskintype_t *)skins.next;
+		pad = (skins.next - skins.texels) & 3;
 
 		// Pixels whose size is not a multiple of 4 misalign the int and float fields after them,
 		// so move the rest of the file down over the tail of the pixels, which are no longer needed.
@@ -270,6 +316,157 @@ void* Mod_LoadAllSkins(model_t* loadmodel, int numskins, daliasskintype_t* pskin
 		}
 	}
 	return pskintype;
+}
+
+// Skins of entity scenes in other colours, made from the 8-bit skins in the model files.
+// Each slot has a texture of its own name, replaced when the slot is reused. Past this many
+// skins a slot is reused once its skin is no longer drawn, and slots are added while all are.
+#define R_KEPT_SCENE_SKINS 64
+typedef struct scene_skin_s {
+	model_t *model;
+	int skinnum;
+	int colors;          // top * 16 + bottom
+	int framecount;      // cls.framecount when last asked for
+	texture_ref texture; // invalid when the skin has no texels to colour
+} scene_skin_t;
+static scene_skin_t *scene_skins;
+static int scene_skin_count, scene_skin_size;
+
+void R_SceneSkinsClear(void)
+{
+	scene_skin_count = 0;
+}
+
+// The pointer is valid until the next call
+static scene_skin_t *R_SceneSkinSlot(void)
+{
+	int i, oldest = 0;
+
+	if (scene_skin_count >= R_KEPT_SCENE_SKINS) {
+		for (i = 1; i < scene_skin_count; ++i) {
+			if (scene_skins[i].framecount < scene_skins[oldest].framecount) {
+				oldest = i;
+			}
+		}
+		// A skin of the last frame is likely asked for again later in this one
+		if (scene_skins[oldest].framecount < cls.framecount - 1) {
+			return &scene_skins[oldest];
+		}
+	}
+	if (scene_skin_count == scene_skin_size) {
+		scene_skin_size = max(scene_skin_size * 2, R_KEPT_SCENE_SKINS);
+		scene_skins = Q_realloc(scene_skins, scene_skin_size * sizeof(*scene_skins));
+	}
+	return &scene_skins[scene_skin_count++];
+}
+
+// The 8-bit texels of a skin as the model file has them, the first of a skin group.
+// NULL when the file can't be read or isn't the model that was loaded.
+static byte *R_SceneSkinTexels(model_t *mod, int skinnum, const aliashdr_t *hdr)
+{
+	int len, i, size = hdr->skinwidth * hdr->skinheight;
+	byte *file = FS_LoadGameHeapFile(mod->name, &len);
+	byte *p, *texels = NULL;
+	alias_skins_t skins;
+	mdl_t header;
+
+	if (!file || len < sizeof(header) || size <= 0) {
+		Q_free(file);
+		return NULL;
+	}
+	memcpy(&header, file, sizeof(header));
+	if (LittleLong(header.ident) != IDPOLYHEADER || LittleLong(header.version) != ALIAS_VERSION ||
+		LittleLong(header.skinwidth) != hdr->skinwidth || LittleLong(header.skinheight) != hdr->skinheight || LittleLong(header.numskins) <= skinnum) {
+		Q_free(file);
+		return NULL;
+	}
+
+	p = file + sizeof(header);
+	for (i = 0; i <= skinnum && Mod_ReadAliasSkins(p, file + len, size, &skins) == alias_skins_valid; ++i) {
+		if (i == skinnum) {
+			texels = Q_malloc(size);
+			memcpy(texels, skins.texels, size);
+			Mod_FloodFillSkin(texels, hdr->skinwidth, hdr->skinheight);
+		}
+		p = skins.next;
+	}
+	Q_free(file);
+	return texels;
+}
+
+// A colourable texel is the grey of its shade in palette row 0 tinted by the
+// brightest colour of the colour's row: rows 0 to 7 end bright, 8 to 15 start bright.
+static unsigned R_SceneColorTexel(int color, int shade)
+{
+	const byte *tint = (const byte *)&d_8to24table[color < 8 ? color * 16 + 15 : color * 16];
+	const byte *grey = (const byte *)&d_8to24table[shade];
+	byte rgba[4];
+	unsigned texel;
+	int i;
+
+	for (i = 0; i < 3; ++i) {
+		rgba[i] = grey[i] * tint[i] / 255;
+	}
+	rgba[3] = 255;
+	memcpy(&texel, rgba, sizeof(texel));
+	return texel;
+}
+
+// A skin of an alias model with its colourable texels in other colours. Invalid when the skin
+// has none, can't be read or is asked for in its own colours, so the model's own skin is drawn.
+texture_ref R_SceneSkin(model_t *mod, int skinnum, int top, int bottom)
+{
+	extern cvar_t gl_scaleModelTextures;
+	aliashdr_t *hdr = (mod && mod->type == mod_alias ? (aliashdr_t *)mod->cached_data : NULL);
+	int i, size, range, colors = (top & 15) * 16 + (bottom & 15);
+	scene_skin_t *entry;
+	qbool colourable = false;
+	unsigned *rgba;
+	byte *texels;
+
+	if (!hdr || ((top & 15) * 16 == TOP_RANGE && (bottom & 15) * 16 == BOTTOM_RANGE)) {
+		return null_texture_reference;
+	}
+	skinnum = (skinnum >= 0 && skinnum < hdr->numskins ? skinnum : 0);
+	for (i = 0; i < scene_skin_count; ++i) {
+		if (scene_skins[i].model == mod && scene_skins[i].skinnum == skinnum && scene_skins[i].colors == colors) {
+			scene_skins[i].framecount = cls.framecount;
+			return scene_skins[i].texture;
+		}
+	}
+
+	entry = R_SceneSkinSlot();
+	entry->model = mod;
+	entry->skinnum = skinnum;
+	entry->colors = colors;
+	entry->framecount = cls.framecount;
+	R_TextureReferenceInvalidate(entry->texture);
+
+	if (!(texels = R_SceneSkinTexels(mod, skinnum, hdr))) {
+		return null_texture_reference;
+	}
+	size = hdr->skinwidth * hdr->skinheight;
+	rgba = Q_malloc(size * sizeof(*rgba));
+	for (i = 0; i < size; ++i) {
+		range = texels[i] & 0xF0;
+		if (range == TOP_RANGE || range == BOTTOM_RANGE) {
+			rgba[i] = R_SceneColorTexel((range == TOP_RANGE ? top : bottom) & 15, texels[i] & 15);
+			colourable = true;
+		}
+		else {
+			rgba[i] = d_8to24table[texels[i]];
+		}
+	}
+	if (colourable) {
+		entry->texture = R_LoadTexture(va("$scene-skin-%d", (int)(entry - scene_skins)), hdr->skinwidth, hdr->skinheight, (byte *)rgba, TEX_MIPMAP | (!gl_scaleModelTextures.value ? TEX_NOSCALE : 0), 4);
+		// A replacement skin of another size is drawn as it is, the file's texels aren't its own.
+		if (R_TextureReferenceIsValid(entry->texture) && R_TextureReferenceIsValid(hdr->gl_texturenum[skinnum][0]) && !R_TexturesAreSameSize(entry->texture, hdr->gl_texturenum[skinnum][0])) {
+			R_TextureReferenceInvalidate(entry->texture);
+		}
+	}
+	Q_free(rgba);
+	Q_free(texels);
+	return entry->texture;
 }
 
 typedef struct {

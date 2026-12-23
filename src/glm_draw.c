@@ -42,6 +42,7 @@ void Atlas_SolidTextureCoordinates(texture_ref* ref, float* s, float* t);
 qbool GLM_CreateMultiImageProgram(void);
 
 extern float overall_alpha;
+extern qbool draw_additive;
 extern float cachedMatrix[16];
 
 // Flags to detect when the user has changed settings
@@ -135,9 +136,10 @@ void GLM_DrawRectangle(float x, float y, float width, float height, byte* color)
 	img->colour[0] = (img + 1)->colour[0] = (img + 2)->colour[0] = (img + 3)->colour[0] = color[0] * alpha;
 	img->colour[1] = (img + 1)->colour[1] = (img + 2)->colour[1] = (img + 3)->colour[1] = color[1] * alpha;
 	img->colour[2] = (img + 1)->colour[2] = (img + 2)->colour[2] = (img + 3)->colour[2] = color[2] * alpha;
-	img->colour[3] = (img + 1)->colour[3] = (img + 2)->colour[3] = (img + 3)->colour[3] = color[3] * overall_alpha;
+	// An additive fill counts its alpha once, and the colour already holds it.
+	img->colour[3] = (img + 1)->colour[3] = (img + 2)->colour[3] = (img + 3)->colour[3] = (draw_additive ? 255 : color[3] * overall_alpha);
 
-	GLM_SetCoordinates(img, x, y, x + width, y + height, s, 0, t, 0, IMAGEPROG_FLAGS_TEXTURE);
+	GLM_SetCoordinates(img, x, y, x + width, y + height, s, 0, t, 0, IMAGEPROG_FLAGS_TEXTURE | (draw_additive ? IMAGEPROG_FLAGS_ADDITIVE : 0));
 
 	++imageData.imageCount;
 }

@@ -43,6 +43,7 @@ $Id: cl_screen.c,v 1.156 2007-10-29 00:56:47 qqshka Exp $
 #include "qtv.h"
 #include "demo_controls.h"
 #include "csqc_client.h"
+#include "menuqc.h"
 #include "r_trace.h"
 #include "r_lightmaps.h"
 #include "r_local.h"
@@ -631,7 +632,7 @@ static void SCR_DrawCursor(void)
 	}
 
 	// Always draw the cursor if fullscreen
-	if (IN_QuakeMouseCursorRequired()) {
+	if (IN_QuakeMouseCursorRequired() && !MenuQC_DrawCursor()) {
 		float x_coord = scr_pointer_state.x;
 		float y_coord = scr_pointer_state.y;
 
@@ -842,9 +843,17 @@ static void SCR_DrawElements(void)
 		}
 
 		if (!SCR_TakingAutoScreenshot()) {
-			SCR_DrawConsole();
+			// A console that has the keys is drawn over the menu module.
+			if (key_dest != key_console) {
+				SCR_DrawConsole();
+			}
 
+			MenuQC_Draw();
 			M_Draw();
+
+			if (key_dest == key_console) {
+				SCR_DrawConsole();
+			}
 		}
 
 		SCR_DrawCursor();
@@ -887,6 +896,9 @@ qbool SCR_UpdateScreenPrePlayerView (void)
 	scr_copyeverything = 0;
 
 	host_screenupdatecount++;  // For HUD.
+
+	// An error that unwinds out of a draw can leave the additive mode set.
+	Draw_SetAdditive(false);
 
 	// Check for vid changes.
 	if (oldfov != scr_fov.value) 
@@ -1071,6 +1083,9 @@ qbool SCR_UpdateScreen(void)
 	SCR_UpdateScreenPlayerView(UPDATESCREEN_POSTPROCESS);
 
 	SCR_UpdateScreenPostPlayerView();
+
+	// put off by m_draw
+	Rulesets_ReloadCheck();
 
 	return true;
 }

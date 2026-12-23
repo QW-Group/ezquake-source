@@ -124,6 +124,26 @@ void GLC_AliasModelBindPoses(int pose1Vert, int pose2Vert)
 	R_GLC_TexturePointer(r_buffer_aliasmodel_vertex_data, 1, true, 3, GL_FLOAT, stride, (void*)(pose2 + (uintptr_t)VBO_FIELDOFFSET(vbo_model_vert_t, position)));
 }
 
+static void GLC_ResizeAliasPoseBuffer(int max_verts)
+{
+	if (temp_aliasmodel_buffer == NULL || temp_aliasmodel_buffer_size < max_verts) {
+		Q_free(temp_aliasmodel_buffer);
+		temp_aliasmodel_buffer = Q_malloc(sizeof(temp_aliasmodel_buffer[0]) * max_verts);
+		temp_aliasmodel_buffer_size = max_verts;
+	}
+
+	if (!buffers.supported) {
+		return;
+	}
+	// as big as the copy, which doesn't shrink for a map with smaller models, as a draw may fill it
+	if (R_BufferReferenceIsValid(r_buffer_aliasmodel_glc_pose_data)) {
+		buffers.Resize(r_buffer_aliasmodel_glc_pose_data, sizeof(temp_aliasmodel_buffer[0]) * temp_aliasmodel_buffer_size, NULL);
+	}
+	else {
+		buffers.Create(r_buffer_aliasmodel_glc_pose_data, buffertype_vertex, "glc-alias-pose", sizeof(temp_aliasmodel_buffer[0]) * temp_aliasmodel_buffer_size, NULL, bufferusage_reuse_per_frame);
+	}
+}
+
 void GLC_AllocateAliasPoseBuffer(void)
 {
 	if (!gl_program_aliasmodels.integer) {
@@ -166,18 +186,7 @@ void GLC_AllocateAliasPoseBuffer(void)
 			}
 		}
 
-		if (temp_aliasmodel_buffer == NULL || temp_aliasmodel_buffer_size < max_verts) {
-			Q_free(temp_aliasmodel_buffer);
-			temp_aliasmodel_buffer = Q_malloc(sizeof(temp_aliasmodel_buffer[0]) * max_verts);
-			temp_aliasmodel_buffer_size = max_verts;
-		}
-
-		if (R_BufferReferenceIsValid(r_buffer_aliasmodel_glc_pose_data)) {
-			buffers.Resize(r_buffer_aliasmodel_glc_pose_data, sizeof(temp_aliasmodel_buffer[0]) * max_verts, NULL);
-		}
-		else {
-			buffers.Create(r_buffer_aliasmodel_glc_pose_data, buffertype_vertex, "glc-alias-pose", sizeof(temp_aliasmodel_buffer[0]) * max_verts, NULL, bufferusage_reuse_per_frame);
-		}
+		GLC_ResizeAliasPoseBuffer(max_verts);
 	}
 
 	GLC_ConfigureAliasModelState();
@@ -506,6 +515,14 @@ static void GLC_DrawAliasFrameImpl_Immediate(entity_t* ent, model_t* model, int 
 	verts1 = &vbo_buffer[pose1 * paliashdr->poseverts];
 	verts2 = &vbo_buffer[pose2 * paliashdr->poseverts];
 
+	// The buffer is sized when the map loads, so a model loaded since can be bigger
+	if (temp_aliasmodel_buffer_size < paliashdr->vertsPerPose) {
+		GLC_ResizeAliasPoseBuffer(paliashdr->vertsPerPose);
+		GLC_ConfigureAliasModelState();
+		// a vertex array bound for an earlier model still points into the replaced buffer
+		R_BindVertexArray(vao_none);
+	}
+
 	GLC_DrawAliasFrameImpl_Immediate_Cache(paliashdr, ent, verts1, verts2, lerpfracDefault, limit_lerp, outline, mtex);
 	if (cache) {
 		buffers.Update(r_buffer_aliasmodel_glc_pose_data, sizeof(temp_aliasmodel_buffer[0]) * paliashdr->vertsPerPose, temp_aliasmodel_buffer);
@@ -546,7 +563,7 @@ static void GLC_DrawAliasFrameImpl_Immediate(entity_t* ent, model_t* model, int 
 
 void GLC_DrawAliasFrame(entity_t* ent, model_t* model, int pose1, int pose2, texture_ref texture, texture_ref fb_texture, qbool outline, int effects, int render_effects, float lerpfrac)
 {
-	qbool draw_caustics = r_refdef2.drawCaustics && gl_mtexable && R_PointIsUnderwater(ent->origin);
+	qbool draw_caustics = r_refdef2.drawCaustics && gl_mtexable && !r_refdef.noworld && R_PointIsUnderwater(ent->origin);
 
 	if (gl_program_aliasmodels.integer) {
 		GLC_DrawAliasFrameImpl_Program(ent, model, pose1, pose2, texture, fb_texture, outline, effects, render_effects | (draw_caustics ? RF_CAUSTICS : 0), lerpfrac);
