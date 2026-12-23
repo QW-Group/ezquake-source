@@ -106,12 +106,16 @@ qbool R_ImageInGameDir(const char *filename);
 mpic_t* R_LoadPicPNG(const char *filename, const char *id, int mode, png_textp *text, int *text_count);
 #endif
 byte* R_LoadImagePixels(const char *filename, int matchwidth, int matchheight, int mode, int *real_width, int *real_height);
+byte *R_LoadLocatedImagePixels(const char *filename, int matchwidth, int matchheight, int mode, int *real_width, int *real_height, fs_location_t *location);
+qbool R_LocateImage(const char *filename, int mode, fs_location_t *location);
 qbool R_LoadCharsetImage(char *filename, char *identifier, int flags, charset_t* pic);
 void R_ImagePreMultiplyAlpha(byte* image, int width, int height, qbool zero);
 
 texture_ref R_LoadTexture(const char *identifier, int width, int height, byte *data, int mode, int bpp);
 texture_ref R_LoadPicTexture(const char *name, mpic_t *pic, byte *data);
 texture_ref R_LoadTexturePixels(byte *data, const char *identifier, int width, int height, int mode);
+texture_ref R_FindLoadedImage(const char *identifier, const fs_location_t *location, const fs_location_t *luma, int matchwidth, int matchheight, int mode);
+void R_SetTextureSource(texture_ref texture, const fs_location_t *location, const fs_location_t *luma, int mode);
 texture_ref R_LoadTextureImage(const char *filename, const char *identifier, int matchwidth, int matchheight, int mode);
 texture_ref R_CreateTextureArray(const char* identifier, int width, int height, int depth, int mode);
 texture_ref R_CreateCubeMap(const char* identifier, int width, int height, int mode);

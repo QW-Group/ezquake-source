@@ -30,11 +30,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "vfs.h"
 
 // Room for the source of a texture
-#define TEXTURE_SOURCE_SIZE (sizeof(fs_location_t) + 64)
+#define TEXTURE_SOURCE_SIZE (2 * sizeof(fs_location_t) + 64)
 
 static void R_LoadTextureData(gltexture_t* glt, int width, int height, byte *data, int mode, int bpp);
-static qbool R_LocateImage(const char *filename, int mode, fs_location_t *location);
-static byte *R_LoadLocatedImagePixels(const char *filename, int matchwidth, int matchheight, int mode, int *real_width, int *real_height, fs_location_t *location);
 
 // 
 #define CHARSET_CHARS_PER_ROW	16
@@ -51,23 +49,30 @@ static qbool r_texture_support_non_power_of_two;
 #define ForceTextureReload (COM_CheckParm(cmdline_param_client_forcetexturereload))
 
 // Formats what a texture made of the image file at location depends on, besides
-// the settings that scale it. False when that can't be told.
-static qbool R_TextureSource(const fs_location_t *location, int mode, char *source, size_t size)
+// the settings that scale it. luma is NULL unless a luma image was merged into
+// the texture. False when that can't be told.
+static qbool R_TextureSource(const fs_location_t *location, const fs_location_t *luma, int mode, char *source, size_t size)
 {
+	extern cvar_t gl_wicked_luma_level;
 	extern float vid_gamma;
 	float gamma = R_OldGammaBehaviour() ? vid_gamma : 1;
 	int length;
 
-	if (!location->id[0]) {
+	if (!location->id[0] || (luma && !luma->id[0])) {
 		return false;
 	}
-	length = snprintf(source, size, "%x %.9g %s", mode & ~TEX_COMPLAIN, gamma, location->id);
+	if (luma) {
+		length = snprintf(source, size, "%x %.9g %s\n%d %s", mode & ~TEX_COMPLAIN, gamma, location->id, gl_wicked_luma_level.integer, luma->id);
+	}
+	else {
+		length = snprintf(source, size, "%x %.9g %s", mode & ~TEX_COMPLAIN, gamma, location->id);
+	}
 	return length >= 0 && (size_t)length < size;
 }
 
 // The texture that loading the image at location again would give, or an invalid
 // reference when it has to be loaded.
-static texture_ref R_FindLoadedImage(const char *identifier, const fs_location_t *location, int matchwidth, int matchheight, int mode)
+texture_ref R_FindLoadedImage(const char *identifier, const fs_location_t *location, const fs_location_t *luma, int matchwidth, int matchheight, int mode)
 {
 	char source[TEXTURE_SOURCE_SIZE];
 	gltexture_t *glt = R_FindTexture(identifier);
@@ -86,7 +91,7 @@ static texture_ref R_FindLoadedImage(const char *identifier, const fs_location_t
 	if ((matchwidth && matchwidth != glt->image_width) || (matchheight && matchheight != glt->image_height)) {
 		return invalid_texture_reference;
 	}
-	if (!R_TextureSource(location, mode, source, sizeof(source)) || strcmp(source, glt->source)) {
+	if (!R_TextureSource(location, luma, mode, source, sizeof(source)) || strcmp(source, glt->source)) {
 		return invalid_texture_reference;
 	}
 	R_TextureUtil_ImageDimensionsToTexture(glt->image_width, glt->image_height, &width, &height, mode);
@@ -97,7 +102,7 @@ static texture_ref R_FindLoadedImage(const char *identifier, const fs_location_t
 }
 
 // Remembers what R_LoadTexturePixels just loaded the texture from, for R_FindLoadedImage.
-static void R_SetTextureSource(texture_ref texture, const fs_location_t *location, int mode)
+void R_SetTextureSource(texture_ref texture, const fs_location_t *location, const fs_location_t *luma, int mode)
 {
 	char source[TEXTURE_SOURCE_SIZE];
 	gltexture_t *glt;
@@ -107,7 +112,7 @@ static void R_SetTextureSource(texture_ref texture, const fs_location_t *locatio
 	}
 	glt = &gltextures[texture.index];
 	Q_free(glt->source);
-	if (R_TextureSource(location, mode, source, sizeof(source))) {
+	if (R_TextureSource(location, luma, mode, source, sizeof(source))) {
 		glt->source = Q_strdup(source);
 	}
 }
@@ -131,7 +136,7 @@ texture_ref R_LoadTextureImage(const char *filename, const char *identifier, int
 
 	gltexture = R_FindTexture(identifier);
 	if (gltexture && gltexture->source && R_LocateImage(filename, mode, &location)) {
-		reference = R_FindLoadedImage(identifier, &location, matchwidth, matchheight, mode);
+		reference = R_FindLoadedImage(identifier, &location, NULL, matchwidth, matchheight, mode);
 		if (R_TextureReferenceIsValid(reference)) {
 			return reference;
 		}
@@ -145,7 +150,7 @@ texture_ref R_LoadTextureImage(const char *filename, const char *identifier, int
 	}
 	else {
 		reference = R_LoadTexturePixels(data, identifier, image_width, image_height, mode);
-		R_SetTextureSource(reference, &location, mode);
+		R_SetTextureSource(reference, &location, NULL, mode);
 		Q_free(data);	// Data was Q_malloc'ed by R_LoadLocatedImagePixels.
 	}
 
@@ -493,7 +498,7 @@ static qbool R_ImageBaseName(const char *filename, int mode, char *basename, int
 }
 
 // Finds the image file that R_LoadImagePixels tries first.
-static qbool R_LocateImage(const char *filename, int mode, fs_location_t *location)
+qbool R_LocateImage(const char *filename, int mode, fs_location_t *location)
 {
 	char basename[MAX_QPATH];
 	image_file_t image;
@@ -510,7 +515,7 @@ static qbool R_LocateImage(const char *filename, int mode, fs_location_t *locati
 }
 
 // As R_LoadImagePixels, and also gives the location of the file that was decoded.
-static byte *R_LoadLocatedImagePixels(const char *filename, int matchwidth, int matchheight, int mode, int *real_width, int *real_height, fs_location_t *location)
+byte *R_LoadLocatedImagePixels(const char *filename, int matchwidth, int matchheight, int mode, int *real_width, int *real_height, fs_location_t *location)
 {
 	char basename[MAX_QPATH];
 	image_file_t image;
