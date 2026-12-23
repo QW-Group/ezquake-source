@@ -1748,6 +1748,9 @@ void VID_Restore (void)
 		return;
 	}
 
+	// On Windows, SDL_RestoreWindow leaves a minimized fullscreen window as it is, and a
+	// background program is refused focus. Forced, SDL_RaiseWindow restores and focuses it.
+	SDL_SetHint(SDL_HINT_FORCE_RAISEWINDOW, "1");
 	SDL_RestoreWindow(sdl_window);
 	SDL_RaiseWindow(sdl_window);
 }
