@@ -30,40 +30,93 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 void GLM_CreateAliasModelVAO(void);
 #endif
 
+// Links of the vertices of a pose, as indexes into the pose
+typedef struct pose_vertex_s {
+	int first; // first vertex at the same position
+	int next;  // for a first vertex, the next one in its hash bucket or -1
+	int count; // for a first vertex, the number of vertices at its position
+} pose_vertex_t;
+
+// Equal for positions that VectorCompare finds equal, which includes 0 and -0
+static unsigned int R_HashPosition(const float *position)
+{
+	unsigned int bits, hash = 0;
+	float value;
+	int i;
+
+	for (i = 0; i < 3; ++i) {
+		value = position[i] == 0 ? 0 : position[i];
+		memcpy(&bits, &value, sizeof(bits));
+		hash = (hash ^ bits) * 0x9E3779B1u;
+		hash ^= hash >> 15;
+	}
+	return hash;
+}
+
+// Gives the vertices of a pose that share a position the average of their normals.
 // Also used by .md3
 void GL_AliasModelFixNormals(vbo_model_vert_t* vbo_buffer, int v, int vertsPerPose)
 {
-	int j, k;
-	vec3_t new_normal;  // 2020...
-	int matches;
+	vbo_model_vert_t *verts = vbo_buffer + v;
+	pose_vertex_t *links;
+	size_t num_buckets = 1;
+	int *buckets;
+	int j;
 
+	if (vertsPerPose < 2) {
+		return;
+	}
+
+	while (num_buckets < (size_t)vertsPerPose) {
+		num_buckets *= 2;
+	}
+	buckets = Q_malloc(num_buckets * sizeof(*buckets));
+	memset(buckets, -1, num_buckets * sizeof(*buckets));
+	links = Q_malloc(vertsPerPose * sizeof(*links));
+
+	// The first vertex at a position collects the sum of the normals
 	for (j = 0; j < vertsPerPose; ++j) {
-		if (vbo_buffer[v + j].flags & AM_VERTEX_NORMALFIXED) {
+		int *bucket, first;
+
+		links[j].first = j;
+		links[j].count = 1;
+		// A position with a NaN equals none
+		if (!VectorCompare(verts[j].position, verts[j].position)) {
 			continue;
 		}
 
-		VectorCopy(vbo_buffer[v + j].normal, new_normal);
-		matches = 1;
-
-		for (k = j + 1; k < vertsPerPose; ++k) {
-			if (VectorCompare(vbo_buffer[v + j].position, vbo_buffer[v + k].position)) {
-				VectorAdd(new_normal, vbo_buffer[v + k].normal, new_normal);
-				++matches;
+		bucket = &buckets[R_HashPosition(verts[j].position) & (num_buckets - 1)];
+		for (first = *bucket; first >= 0; first = links[first].next) {
+			if (VectorCompare(verts[first].position, verts[j].position)) {
+				break;
 			}
 		}
 
-		if (matches > 1) {
-			VectorScale(new_normal, 1.0f / matches, new_normal);
-
-			VectorCopy(new_normal, vbo_buffer[v + j].normal);
-			for (k = j + 1; k < vertsPerPose; ++k) {
-				if (VectorCompare(vbo_buffer[v + j].position, vbo_buffer[v + k].position)) {
-					VectorCopy(new_normal, vbo_buffer[v + k].normal);
-					vbo_buffer[v + k].flags |= AM_VERTEX_NORMALFIXED;
-				}
-			}
+		if (first >= 0) {
+			VectorAdd(verts[first].normal, verts[j].normal, verts[first].normal);
+			links[j].first = first;
+			links[first].count++;
+		}
+		else if (!(verts[j].flags & AM_VERTEX_NORMALFIXED)) {
+			links[j].next = *bucket;
+			*bucket = j;
 		}
 	}
+
+	for (j = 0; j < vertsPerPose; ++j) {
+		int first = links[j].first;
+
+		if (first != j) {
+			VectorCopy(verts[first].normal, verts[j].normal);
+			verts[j].flags |= AM_VERTEX_NORMALFIXED;
+		}
+		else if (links[j].count > 1) {
+			VectorScale(verts[j].normal, 1.0f / links[j].count, verts[j].normal);
+		}
+	}
+
+	Q_free(links);
+	Q_free(buckets);
 }
 
 void GL_PrepareAliasModel(model_t* m, aliashdr_t* hdr)
