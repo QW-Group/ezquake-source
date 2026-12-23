@@ -59,6 +59,7 @@ typedef struct searchpath_s
 	searchpathfuncs_t *funcs;
 	qbool copyprotected;	// don't allow downloads from here.
 	qbool istemporary;
+	unsigned int mount;		// differs for every directory or archive mounted
 	void *handle;
 	struct searchpath_s *next;
 } searchpath_t;
@@ -76,8 +77,16 @@ typedef struct {
 
 } vfsosfile_t;
 
+// Size and times of an open file, the times in seconds as time() gives them
+typedef struct {
+	long long size;
+	long long mtime;
+	long long ctime; // last status change, or the creation time on Windows
+} vfsosstate_t;
+
 vfsfile_t *FS_OpenTemp(void);
 vfsfile_t *VFSOS_Open(const char *osname, char *mode);
+qbool VFSOS_GetState(vfsfile_t *file, vfsosstate_t *state);
 
 extern searchpathfuncs_t osfilefuncs;
 

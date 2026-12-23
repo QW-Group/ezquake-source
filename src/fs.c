@@ -42,6 +42,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "fs.h"
 #include "vfs.h"
 #include <sys/stat.h>
+#include <time.h>
 #ifdef _WIN32
 #include <errno.h>
 #else
@@ -97,6 +98,7 @@ int		userdir_type = -1;
 
 searchpath_t	*fs_searchpaths = NULL;
 searchpath_t	*fs_base_searchpaths = NULL;	// without gamedirs
+static unsigned int fs_mounts;	// search paths added so far
 
 static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpathfuncs_t *funcs);
 #ifdef EZQUAKE_CMDLINE_PARAMS_H
@@ -133,7 +135,8 @@ static cvar_t fs_savegame_home = { "fs_savegame_home", "1" };
 static void FS_CreatePathRelative(const char *pname, int relativeto);
 static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only, const fs_bucket_t *known_entry);
 static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativeto_t relativeto,
-                                   qbool use_cache, const char **search_path);
+                                   qbool use_cache, const char **search_path, fs_location_t *location);
+static const char *FS_SearchPathName(const searchpath_t *path);
 void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm);
 int FS_FileOpenRead (char *path, FILE **hndl);
 void FS_ReloadPackFiles_f(void);
@@ -517,7 +520,7 @@ vfsfile_t *FS_OpenInstalledGameFile(const char *path, const char **search_path, 
 {
 	const char *found = NULL;
 	// Configs may be added outside the engine while the file cache is active.
-	vfsfile_t *vf = FS_OpenVFSInternal(path, "rb", FS_GAME, false, &found);
+	vfsfile_t *vf = FS_OpenVFSInternal(path, "rb", FS_GAME, false, &found, NULL);
 
 	if (refused) {
 		*refused = false;
@@ -1340,7 +1343,32 @@ static void FS_OverrideDirectories(unsigned int mask, fs_override_dirs_t *list)
 	}
 }
 
-static vfsfile_t *FS_OpenLooseOverride(const char *filename, unsigned int mask)
+// Leaves the id empty when the file's state can't be read, and while the file is
+// so new that another change could leave it with the same times.
+static void FS_LocateLooseFile(vfsfile_t *file, const char *dir, const char *filename, fs_location_t *location)
+{
+	long long newest = (long long)time(NULL) - 2;
+	vfsosstate_t state;
+
+	if (!VFSOS_GetState(file, &state) || state.mtime > newest || state.ctime > newest ||
+		!FS_FormatOSPath(location->id, sizeof(location->id), "file %lld %lld %lld %s/%s", state.mtime, state.ctime, state.size, dir, filename)) {
+		location->id[0] = '\0';
+	}
+}
+
+// The mount number tells apart archives that took turns at the same path.
+static void FS_LocateArchiveEntry(const flocation_t *loc, fs_location_t *location)
+{
+	const char *archive = FS_SearchPathName(loc->search);
+	struct stat st;
+	long long mtime = stat(archive, &st) == 0 ? (long long)st.st_mtime : 0;
+
+	if (!FS_FormatOSPath(location->id, sizeof(location->id), "pack %u %lld %d %d %s", loc->search->mount, mtime, loc->index, loc->len, archive)) {
+		location->id[0] = '\0';
+	}
+}
+
+static vfsfile_t *FS_OpenLooseOverride(const char *filename, unsigned int mask, fs_location_t *location)
 {
 	fs_override_dirs_t list;
 	int i;
@@ -1352,6 +1380,9 @@ static vfsfile_t *FS_OpenLooseOverride(const char *filename, unsigned int mask)
 	for (i = 0; i < list.count; ++i) {
 		vfsfile_t *file = FS_OpenGameOSPath(list.dirs[i], NULL, filename, "rb", false);
 		if (file) {
+			if (location) {
+				FS_LocateLooseFile(file, list.dirs[i], filename, location);
+			}
 			return file;
 		}
 	}
@@ -1412,7 +1443,7 @@ qbool FS_FormatOSPath(char *out, size_t size, const char *format, ...)
  * Open a file using the lookup rules for relativeto. Return NULL on failure.
  */
 static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativeto_t relativeto,
-                                   qbool use_cache, const char **search_path)
+                                   qbool use_cache, const char **search_path, fs_location_t *location)
 {
 #ifdef SERVERONLY
 	char cleanpath[MAX_OSPATH];
@@ -1428,7 +1459,7 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 
 	normalized = relativeto == FS_NONE_OS ? NULL : FS_CopyPathWithForwardSlashes(filename);
 	if (normalized) {
-		vfs = FS_OpenVFSInternal(normalized, mode, relativeto, use_cache, search_path);
+		vfs = FS_OpenVFSInternal(normalized, mode, relativeto, use_cache, search_path, location);
 		Q_free(normalized);
 		return vfs;
 	}
@@ -1458,7 +1489,7 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 		}
 		if (!FS_UnsafeFilename(filename) && !FS_HasAmbiguousWindowsPath(filename)) {
 			unsigned int mask = FS_OverrideMask(filename, &use_cache, &entry);
-			vfs = FS_OpenLooseOverride(filename, mask);
+			vfs = FS_OpenLooseOverride(filename, mask, location);
 			if (vfs || (use_cache && !entry)) {
 				return vfs;
 			}
@@ -1475,6 +1506,14 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 		if (vfs && search_path) {
 			*search_path = loc.search->handle;
 		}
+		if (vfs && location) {
+			if (loc.search->funcs == &osfilefuncs) {
+				FS_LocateLooseFile(vfs, loc.search->handle, loc.rawname, location);
+			}
+			else {
+				FS_LocateArchiveEntry(&loc, location);
+			}
+		}
 		return vfs;
 
 	default:
@@ -1485,7 +1524,16 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 
 vfsfile_t *FS_OpenVFS(const char *filename, char *mode, relativeto_t relativeto)
 {
-	return FS_OpenVFSInternal(filename, mode, relativeto, true, NULL);
+	return FS_OpenVFSInternal(filename, mode, relativeto, true, NULL, NULL);
+}
+
+// Opens a file for reading as FS_OpenVFS does. The id of location is empty
+// when it is not known which copy was opened, as with FS_NONE_OS and FS_GAME_OS,
+// and for a loose file that changed within the last second or so.
+vfsfile_t *FS_OpenVFSLocated(const char *filename, relativeto_t relativeto, fs_location_t *location)
+{
+	location->id[0] = '\0';
+	return FS_OpenVFSInternal(filename, "rb", relativeto, true, NULL, location);
 }
 
 
@@ -2393,6 +2441,7 @@ static searchpath_t *FS_AddPathHandle(char *probablepath, searchpathfuncs_t *fun
 	searchpath_t *search;
 
 	search = (searchpath_t*)Q_malloc (sizeof(searchpath_t));
+	search->mount = ++fs_mounts;
 	search->copyprotected = copyprotect;
 	search->istemporary = istemporary;
 	search->handle = handle;
@@ -2974,6 +3023,7 @@ static void FS_MapPackage_Open(const char *bspname)
 	search->handle = handle;
 	search->copyprotected = true;
 	search->istemporary = true;
+	search->mount = ++fs_mounts;
 
 	map_package = search;
 	strlcpy(map_package_bsp, bspname, sizeof(map_package_bsp));

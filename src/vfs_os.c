@@ -117,28 +117,47 @@ vfsfile_t *FS_OpenTemp(void)
 	return (vfsfile_t*)file;
 }
 
+#ifdef _WIN32
+typedef struct _stat64 vfsosstat_t;
+#else
+typedef struct stat vfsosstat_t;
+#endif
+
+static qbool VFSOS_Stat(FILE *f, vfsosstat_t *st)
+{
+#ifdef _WIN32
+	return _fstat64(_fileno(f), st) == 0;
+#else
+	return fstat(fileno(f), st) == 0;
+#endif
+}
+
+// The file must come from VFSOS_Open.
+qbool VFSOS_GetState(vfsfile_t *file, vfsosstate_t *state)
+{
+	vfsosstat_t st;
+
+	if (!VFSOS_Stat(((vfsosfile_t *)file)->handle, &st)) {
+		return false;
+	}
+	state->size = st.st_size;
+	state->mtime = st.st_mtime;
+	state->ctime = st.st_ctime;
+	return true;
+}
+
 // On some systems fopen succeeds on directories. Check the opened file
 // so a directory cannot hide a file further down the search path.
 static FILE *VFSOS_OpenRead(const char *path, const char *mode, int *length)
 {
 	FILE *f = fopen(path, mode);
-	int result;
-#ifdef _WIN32
-	struct _stat64 st;
-#else
-	struct stat st;
-#endif
+	vfsosstat_t st;
 
 	if (!f) {
 		return NULL;
 	}
 
-#ifdef _WIN32
-	result = _fstat64(_fileno(f), &st);
-#else
-	result = fstat(fileno(f), &st);
-#endif
-	if (result != 0 || (st.st_mode & S_IFMT) == S_IFDIR) {
+	if (!VFSOS_Stat(f, &st) || (st.st_mode & S_IFMT) == S_IFDIR) {
 		fclose(f);
 		return NULL;
 	}
