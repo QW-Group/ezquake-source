@@ -43,6 +43,13 @@ usercmd_t	cmd;
 cvar_t	sv_spectalk = {"sv_spectalk", "1"};
 cvar_t	sv_sayteam_to_spec = {"sv_sayteam_to_spec", "1"};
 cvar_t	sv_mapcheck = {"sv_mapcheck", "1"};
+
+// An empty list disables its check. Each list has its own action on a mismatch.
+cvar_t	sv_allowed_versions = {"sv_allowed_versions", ""};
+cvar_t	sv_allowed_versions_action = {"sv_allowed_versions_action", "0"};
+cvar_t	sv_allowed_rulesets = {"sv_allowed_rulesets", ""};
+cvar_t	sv_allowed_rulesets_action = {"sv_allowed_rulesets_action", "0"};
+
 cvar_t	sv_minping = {"sv_minping", "0"};
 cvar_t	sv_maxping = {"sv_maxping", "0"};
 cvar_t	sv_enable_cmd_minping = {"sv_enable_cmd_minping", "1"};
@@ -204,6 +211,109 @@ qbool PlayerCheckPing(void)
 		return false;
 	}
 	sv_client->maxping_met = true;
+	return true;
+}
+
+enum {
+	SV_REQUIREMENT_REJECT = 0,
+	SV_REQUIREMENT_WARN = 1
+};
+
+typedef struct {
+	const char *reported;
+	const char *reason;
+} sv_requirement_failure_t;
+
+static sv_requirement_failure_t SV_CheckClientVersion(client_t *client)
+{
+	const char *versions = sv_allowed_versions.string;
+	const char *reported;
+	char client_name[MAX_KEY_STRING], version[MAX_KEY_STRING];
+	qbool parsed;
+
+	if (!*versions) {
+		return (sv_requirement_failure_t){ 0 };
+	}
+
+	// *ver is "<client> v<version> [build]". Omit the build from public warnings.
+	reported = Info_Get(&client->_userinfo_ctx_, "*ver");
+	parsed = sscanf(reported, "%63s v%63s", client_name, version) == 2;
+	if (parsed && Version_MatchesRules(client_name, version, versions)) {
+		return (sv_requirement_failure_t){ 0 };
+	}
+
+	return (sv_requirement_failure_t){
+		.reported = parsed ? va("%s v%s", client_name, version) : "an unknown client",
+		.reason = va(
+			"Your client (%s) is not allowed on this server.\n"
+			"Allowed versions: %s\n",
+			*reported ? reported : "unknown", versions
+		)
+	};
+}
+
+static sv_requirement_failure_t SV_CheckClientRuleset(client_t *client)
+{
+	const char *list = sv_allowed_rulesets.string;
+	const char *ruleset;
+
+	if (!*list) {
+		return (sv_requirement_failure_t){ 0 };
+	}
+
+	ruleset = Info_Get(&client->_userinfo_ctx_, "*rsn");
+	while ((list = COM_Parse(list))) {
+		if (*com_token && !strcasecmp(com_token, ruleset)) {
+			return (sv_requirement_failure_t){ 0 };
+		}
+	}
+
+	return (sv_requirement_failure_t){
+		.reported = *ruleset ? ruleset : "an unknown ruleset",
+		.reason = va(
+			"Your ruleset (%s) is not allowed on this server.\n"
+			"Allowed rulesets: %s\n",
+			*ruleset ? ruleset : "unknown", sv_allowed_rulesets.string
+		)
+	};
+}
+
+// Unknown actions use the default of rejecting the join.
+static qbool SV_RejectsJoin(const cvar_t *action)
+{
+	switch (action->integer) {
+		case SV_REQUIREMENT_WARN:
+			return false;
+		case SV_REQUIREMENT_REJECT:
+		default:
+			return true;
+	}
+}
+
+static qbool SV_CheckClientRequirements(client_t *client)
+{
+	sv_requirement_failure_t version = SV_CheckClientVersion(client);
+	sv_requirement_failure_t ruleset = SV_CheckClientRuleset(client);
+
+	if (version.reason && SV_RejectsJoin(&sv_allowed_versions_action)) {
+		SV_ClientPrintf(client, PRINT_HIGH, "%s", version.reason);
+		return false;
+	}
+	if (ruleset.reason && SV_RejectsJoin(&sv_allowed_rulesets_action)) {
+		SV_ClientPrintf(client, PRINT_HIGH, "%s", ruleset.reason);
+		return false;
+	}
+
+	// Only broadcast warnings if both requirements allow the join.
+	if (version.reported) {
+		SV_BroadcastPrintf(PRINT_HIGH, "WARNING: %s is using %s (required: %s)\n",
+			client->name, version.reported, sv_allowed_versions.string);
+	}
+	if (ruleset.reported) {
+		SV_BroadcastPrintf(PRINT_HIGH, "WARNING: %s is using %s (required: %s)\n",
+			client->name, ruleset.reported, sv_allowed_rulesets.string);
+	}
+
 	return true;
 }
 
@@ -1137,6 +1247,12 @@ static void Cmd_Begin_f (void)
 		SV_ClearReliable (sv_client);
 		Con_Printf ("SV_Begin_f from different level\n");
 		Cmd_New_f ();
+		return;
+	}
+
+	// Spectators are checked when they try to join as players.
+	if (!sv_client->spectator && !SV_CheckClientRequirements(sv_client)) {
+		SV_DropClient(sv_client);
 		return;
 	}
 
@@ -2931,6 +3047,11 @@ static void Cmd_Join_f (void)
 	}
 
 	if (!PlayerCheckPing()) {
+		return;
+	}
+
+	// A spectator who fails a requirement can keep watching.
+	if (!SV_CheckClientRequirements(sv_client)) {
 		return;
 	}
 
@@ -5661,6 +5782,12 @@ void SV_UserInit (void)
 	Cvar_Register (&sv_spectalk);
 	Cvar_Register (&sv_sayteam_to_spec);
 	Cvar_Register (&sv_mapcheck);
+
+	Cvar_Register (&sv_allowed_versions);
+	Cvar_Register (&sv_allowed_versions_action);
+	Cvar_Register (&sv_allowed_rulesets);
+	Cvar_Register (&sv_allowed_rulesets_action);
+
 	Cvar_Register (&sv_minping);
 	Cvar_Register (&sv_maxping);
 	Cvar_Register (&sv_enable_cmd_minping);

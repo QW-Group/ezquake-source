@@ -293,7 +293,9 @@ void VersionCheck_Shutdown(void)
 		version_mutex = NULL;
 	}
 }
+#endif
 
+// The client update checker and the server share the same numeric version comparison.
 typedef struct semantic_version_St
 {
 	int major;
@@ -301,28 +303,105 @@ typedef struct semantic_version_St
 	int patch;
 } semantic_version_t;
 
+// Read major.minor.patch and ignore suffixes such as "-dev".
 static qbool SemanticVersionFromString(const char* value, semantic_version_t* version)
 {
+	int length;
+
 	if (!value)
 		return false;
-	if (sscanf(value, "%d.%d.%d", &version->major, &version->minor, &version->patch) != 3)
+
+	// Limit each component to nine digits so it fits in a signed 32-bit integer.
+	if (sscanf(value, "%9d.%9d.%9d%n", &version->major, &version->minor, &version->patch, &length) != 3)
 		return false;
-	return true;
+
+	// %n records where parsing stopped. Reject a truncated patch or an extra component.
+	return (size_t)length == strspn(value, "0123456789.");
 }
 
-static qbool VersionCheck_CompareVersions(const semantic_version_t *this_version, const semantic_version_t *latest_version)
+static int Version_Compare(const semantic_version_t *a, const semantic_version_t *b)
 {
-	if (this_version->major < latest_version->major)
-		return true;
-	if (this_version->major > latest_version->major)
-		return false;
-	if (this_version->minor < latest_version->minor)
-		return true;
-	if (this_version->minor > latest_version->minor)
-		return false;
-	return this_version->patch < latest_version->patch;
+	if (a->major != b->major) {
+		return a->major - b->major;
+	}
+	if (a->minor != b->minor) {
+		return a->minor - b->minor;
+	}
+	return a->patch - b->patch;
 }
 
+static qbool Version_MeetsMinimum(const char *value, const char *minimum, qbool inclusive)
+{
+	semantic_version_t current, required;
+	int comparison;
+
+	if (!SemanticVersionFromString(value, &current) ||
+		!SemanticVersionFromString(minimum, &required)) {
+		return false;
+	}
+
+	comparison = Version_Compare(&current, &required);
+	return inclusive ? comparison >= 0 : comparison > 0;
+}
+
+// Each rule requires a client name, > or >=, and one minimum version.
+static qbool Version_MatchesRule(const char *client_name, const char *version, const char *rule)
+{
+	size_t name_length;
+	const char *end;
+	qbool inclusive;
+
+	rule += strspn(rule, " \t");
+	name_length = strcspn(rule, " \t>");
+	if (name_length != strlen(client_name) || strncasecmp(rule, client_name, name_length)) {
+		return false;
+	}
+
+	rule += name_length;
+	rule += strspn(rule, " \t");
+	if (*rule != '>') {
+		return false;
+	}
+
+	// Only whitespace may follow the minimum version.
+	inclusive = rule[1] == '=';
+	end = COM_Parse(rule + (inclusive ? 2 : 1));
+	if (!end || strspn(end, " \t") != strlen(end)) {
+		return false;
+	}
+
+	return Version_MeetsMinimum(version, com_token, inclusive);
+}
+
+// Match any of the rules separated by "||", e.g. "ezquake >= 3.6.7 || unezquake > 2.0.5".
+qbool Version_MatchesRules(const char *client_name, const char *version, const char *rules)
+{
+	const char *separator;
+
+	// Give COM_Parse one rule at a time without modifying the cvar.
+	while ((separator = strstr(rules, "||"))) {
+		char rule[MAX_COM_TOKEN];
+		size_t length = separator - rules;
+
+		if (length >= sizeof(rule)) {
+			return false;
+		}
+
+		memcpy(rule, rules, length);
+		rule[length] = '\0';
+
+		if (Version_MatchesRule(client_name, version, rule)) {
+			return true;
+		}
+
+		rules = separator + 2;
+	}
+
+	// The last rule is already null-terminated, so we can check it directly.
+	return Version_MatchesRule(client_name, version, rules);
+}
+
+#ifndef SERVERONLY
 // Assumes any failures = already on latest version to avoid erroneous showing of update message
 static qbool VersionCheck_IsOutdated(const char recent_version[VERSION_MAX_LEN])
 {
@@ -343,7 +422,7 @@ static qbool VersionCheck_IsOutdated(const char recent_version[VERSION_MAX_LEN])
 		return false;
 	}
 
-	return VersionCheck_CompareVersions(&v1, &v2);
+	return Version_Compare(&v1, &v2) < 0;
 }
 
 qbool VersionCheck_GetLatest(char dest[VERSION_MAX_LEN])
