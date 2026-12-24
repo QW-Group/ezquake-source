@@ -1158,6 +1158,46 @@ static void SVC_Ping (void)
 	NET_SendPacket (NS_SERVER, 1, &data, net_from);
 }
 
+static unsigned int SV_FTE2Extensions(void)
+{
+	return svs.fteprotocolextensions2 | (SV_EntityCapacityRequiresRD() ? FTE_PEXT2_REPLACEMENTDELTAS : 0);
+}
+
+void SV_SetClientExtension(client_t *client, int protocol, unsigned int mask)
+{
+	unsigned int *extensions;
+	unsigned int supported;
+	const char *name;
+
+	switch (protocol) {
+	case PROTOCOL_VERSION_FTE:
+		extensions = &client->fteprotocolextensions;
+		supported = svs.fteprotocolextensions;
+		name = "FTE";
+		break;
+	case PROTOCOL_VERSION_FTE2:
+		extensions = &client->fteprotocolextensions2;
+		supported = SV_FTE2Extensions();
+		name = "FTE2";
+		break;
+	case PROTOCOL_VERSION_MVD1:
+		extensions = &client->mvdprotocolextensions1;
+		supported = svs.mvdprotocolextension1;
+		name = "MVD1";
+		break;
+	default:
+		return;
+	}
+
+	// A pext reply can only fill in groups missing from connect.
+	if (client->process_pext && *extensions)
+		return;
+
+	*extensions = mask & supported;
+	if (*extensions)
+		Con_DPrintf("%s extensions: 0x%x\n", name, *extensions);
+}
+
 /*
 =================
 SVC_GetChallenge
@@ -1173,6 +1213,7 @@ static void SVC_GetChallenge (void)
 {
 	int oldest = 0, i;
 	char buf[256], *over;
+	unsigned int fte2 = SV_FTE2Extensions();
 
 	// see if we already have a challenge for this ip
 	for (i = 0 ; i < MAX_CHALLENGES ; i++)
@@ -1216,7 +1257,7 @@ static void SVC_GetChallenge (void)
 
 #ifdef PROTOCOL_VERSION_FTE2
 	//tell the client what fte extensions2 we support
-	if (svs.fteprotocolextensions2 || SV_EntityCapacityRequiresRD())
+	if (fte2)
 	{
 		int lng;
 
@@ -1224,8 +1265,7 @@ static void SVC_GetChallenge (void)
 		memcpy(over, &lng, sizeof(int));
 		over += 4;
 
-		lng = LittleLong(svs.fteprotocolextensions2
-			| (SV_EntityCapacityRequiresRD() ? FTE_PEXT2_REPLACEMENTDELTAS : 0));
+		lng = LittleLong(fte2);
 		memcpy(over, &lng, sizeof(int));
 		over += 4;
 	}
@@ -1577,18 +1617,6 @@ static void SVC_DirectConnect (void)
 	netadr_t adr;
 	edict_t *ent;
 
-#ifdef PROTOCOL_VERSION_FTE
-	unsigned int protextsupported = 0;
-#endif // PROTOCOL_VERSION_FTE
-
-#ifdef PROTOCOL_VERSION_FTE2
-	unsigned int protextsupported2 = 0;
-#endif // PROTOCOL_VERSION_FTE2
-
-#ifdef PROTOCOL_VERSION_MVD1
-	unsigned int mvdext_supported1 = 0;
-#endif
-
 	// check version/protocol
 	if ( !CheckProtocol( Q_atoi( Cmd_Argv( 1 ) ) ) )
 		return; // wrong protocol number
@@ -1604,40 +1632,9 @@ static void SVC_DirectConnect (void)
 	if ( !CheckUserinfo( userinfo, sizeof( userinfo ), Cmd_Argv( 4 ) ) )
 		return; // wrong userinfo
 
-//
-// WARNING: WARNING: WARNING: using Cmd_TokenizeString() so do all Cmd_Argv() above.
-//
-
-	while( !msg_badread )
-	{
-		Cmd_TokenizeString( MSG_ReadStringLine() );
-
-		switch( Q_atoi( Cmd_Argv( 0 ) ) )
-		{
-#ifdef PROTOCOL_VERSION_FTE
-		case PROTOCOL_VERSION_FTE:
-			protextsupported = Q_atoi( Cmd_Argv( 1 ) );
-			Con_DPrintf("Client supports 0x%x fte extensions\n", protextsupported);
-			break;
-#endif // PROTOCOL_VERSION_FTE
-
-#ifdef PROTOCOL_VERSION_FTE2
-		case PROTOCOL_VERSION_FTE2:
-			protextsupported2 = Q_atoi( Cmd_Argv( 1 ) );
-			Con_DPrintf("Client supports 0x%x fte extensions2\n", protextsupported2);
-			break;
-#endif // PROTOCOL_VERSION_FTE2
-
-#ifdef PROTOCOL_VERSION_MVD1
-		case PROTOCOL_VERSION_MVD1:
-			mvdext_supported1 = Q_atoi( Cmd_Argv( 1 ) );
-			Con_DPrintf("Client supports 0x%x mvdsv extensions\n", mvdext_supported1);
-			break;
-#endif
-		}
-	}
-
-	msg_badread = false;
+	// Clear the raw connect arguments before reconnect can expose the
+	// password to the mod's ClientDisconnect callback.
+	Cmd_TokenizeString("");
 
 	spass = vip = rip_vip = spectator = false;
 
@@ -1712,20 +1709,12 @@ static void SVC_DirectConnect (void)
 
 	newcl->userid = SV_GenerateUserID();
 
-#ifdef PROTOCOL_VERSION_FTE
-	newcl->fteprotocolextensions = protextsupported;
-#endif // PROTOCOL_VERSION_FTE
-
-#ifdef PROTOCOL_VERSION_FTE2
-	newcl->fteprotocolextensions2 = protextsupported2;
-	/* A client-supplied mask must not bypass the server's RD setting. */
-	if (!(svs.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) && !SV_EntityCapacityRequiresRD())
-		newcl->fteprotocolextensions2 &= ~FTE_PEXT2_REPLACEMENTDELTAS;
-#endif // PROTOCOL_VERSION_FTE2
-
-#ifdef PROTOCOL_VERSION_MVD1
-	newcl->mvdprotocolextensions1 = mvdext_supported1 & svs.mvdprotocolextension1;
-#endif
+	// Each extension follows the connect line as a protocol/mask pair.
+	while (!msg_badread) {
+		Cmd_TokenizeString(MSG_ReadStringLine());
+		SV_SetClientExtension(newcl, Q_atoi(Cmd_Argv(0)), Q_atoi(Cmd_Argv(1)));
+	}
+	msg_badread = false;
 
 	newcl->_userinfo_ctx_.max      = MAX_CLIENT_INFOS;
 	newcl->_userinfoshort_ctx_.max = MAX_CLIENT_INFOS;
