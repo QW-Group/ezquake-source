@@ -900,8 +900,6 @@ void Host_Shutdown (void)
 	SYSINFO_Shutdown();
 	Q_free(com_args_original);
 
-	VersionCheck_Shutdown();
-
 	curl_global_cleanup();
 }
 
