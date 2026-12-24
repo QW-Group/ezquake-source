@@ -47,6 +47,7 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "removeinstant", MENUQC_BUILTIN_REMOVEINSTANT },
 	{ "findentityfield", MENUQC_BUILTIN_FINDENTITYFIELD },
 	{ "entityfieldref", MENUQC_BUILTIN_ENTITYFIELDREF },
+	{ "raisewindow", MENUQC_BUILTIN_RAISEWINDOW },
 	{ NULL, 0 }
 };
 
@@ -56,6 +57,7 @@ static int menuqc_new_cvars;
 const csqcvm_namedbuiltins_t menuqc_named_builtins = { menuqc_names, CSQCVM_BUILTIN_NAMED_UNKNOWN, "menu" };
 
 extern double connect_time;
+extern cvar_t match_auto_unminimize;
 
 /* float(string ext) checkextension = #1 */
 static void MenuQC_Checkextension(void)
@@ -492,6 +494,24 @@ static void MenuQC_Clipboard_Get(void)
 }
 
 /*
+ void() raisewindow = #0
+ Restores the window and asks for focus as the start of a match does, unless
+ match_auto_unminimize is 0. The system may refuse, and not all of them tell, so a
+ window without focus also flashes, unless vid_flashonactivity is 0.
+*/
+static void MenuQC_Raisewindow(void)
+{
+	if (!CSQCVM_Active()) {
+		return;
+	}
+
+	if (match_auto_unminimize.integer) {
+		VID_Restore();
+	}
+	VID_NotifyActivity();
+}
+
+/*
  string(string sample) precache_sound = #29
  Loads the sound from the game's search path, which includes the sounds of a mounted
  map package. The name, or null when the sound system cannot take it.
@@ -597,6 +617,7 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 602, (builtin_t)MenuQC_Getkeydest); // #602 float() getkeydest
 	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_CLIPBOARD_SET, (builtin_t)MenuQC_Clipboard_Set); // #0 void(float cliptype, string text) clipboard_set
 	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_CLIPBOARD_GET, (builtin_t)MenuQC_Clipboard_Get); // #0 void(float cliptype) clipboard_get
+	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_RAISEWINDOW, (builtin_t)MenuQC_Raisewindow); // #0 void() raisewindow
 	MenuQC_RegisterFileBuiltins(vm);
 	MenuQC_RegisterServerListBuiltins(vm);
 	MenuQC_RegisterWebBuiltins(vm);
