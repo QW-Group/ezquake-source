@@ -863,6 +863,8 @@ void Host_Init (int argc, char **argv, int default_memsize)
 	Cvar_ExecuteQueuedChanges();
 	Cbuf_Execute();
 
+	qtvlist_start();
+
 	host_everything_loaded = true;
 #ifdef DEBUG_MEMORY_ALLOCATIONS
 	Sys_Printf("\nevent,init\n");

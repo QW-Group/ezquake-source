@@ -20,12 +20,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <stddef.h>
 
-struct str_buf {
-	size_t len; /* len not size, basically strlen(str) so 1 byte less than actual size */
-	char *str; /* NULL terminated */
-};
-
 void qtvlist_init(void);
+void qtvlist_start(void);
 void qtvlist_deinit(void);
 void qtvlist_joinfromqtv_cmd(void);
 
