@@ -59,7 +59,7 @@ static size_t qtvlist_curl_callback(char *content, size_t size, size_t nmemb, vo
 }
 
 /* Caller must free */
-static char* qtvlist_get_jsondata(void)
+static char* qtvlist_get_jsondata(const char *url)
 {
 	CURL *handle;
 	struct str_buf buf;
@@ -74,7 +74,7 @@ static char* qtvlist_get_jsondata(void)
 
 	buf.str = Q_calloc(1, 128); /*  Initially set to 128 bytes, will grow if necessary */
 
-	res += curl_easy_setopt(handle, CURLOPT_URL, qtv_api_url.string);
+	res += curl_easy_setopt(handle, CURLOPT_URL, url);
 	res += curl_easy_setopt(handle, CURLOPT_WRITEDATA, (void*)&buf);
 	res += curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, qtvlist_curl_callback);
 
@@ -508,18 +508,21 @@ static void qtvlist_qtv_cmd(void)
 	SDL_UnlockMutex(qtvlist_mutex);
 }
 
-static int qtvlist_update(void *unused)
+/* Thread function, takes over ownership of the url string */
+static int qtvlist_update(void *data)
 {
+	char *url = (char *)data;
 	char *jsondata = NULL;
 	int ret = -1;
-	(void)unused;
 
 	if (!SDL_TryLockMutex(qtvlist_mutex)) {
 		Com_Printf("The qtvlist is already in the process of being updated\n");
+		Q_free(url);
 		return ret;
 	}
 
-	jsondata = qtvlist_get_jsondata();
+	jsondata = qtvlist_get_jsondata(url);
+	Q_free(url);
 	if (jsondata == NULL) {
 		goto out;
 	}
@@ -595,14 +598,18 @@ static void qtvlist_find_and_follow_player_cmd(void)
 static void qtvlist_spawn_updater(void)
 {
 	SDL_Thread *qtvlist_thread;
+	char *url;
 
 	if (qtvlist_mutex == NULL) {
 		Com_Printf("error: cannot update QTV list, mutex not initialized\n");
 		return;
 	}
 
-	qtvlist_thread = SDL_CreateThread(qtvlist_update, "qtvupdater", (void*)NULL);
+	/* The thread gets its own copy, the cvar's string is freed when the cvar is set */
+	url = Q_strdup(qtv_api_url.string);
+	qtvlist_thread = SDL_CreateThread(qtvlist_update, "qtvupdater", url);
 	if (qtvlist_thread == NULL) {
+		Q_free(url);
 		Com_Printf("error: failed to initialize qtvlist thread\n");
 		Com_Printf("error: qtv/observeqtv commands may not work...\n");
 		return;
