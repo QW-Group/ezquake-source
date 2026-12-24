@@ -3504,57 +3504,15 @@ void SV_DisableClientsCSQC(void)
 void Cmd_PEXT_f(void)
 {
 	int idx;
-	int proto_ver, proto_value;
 
 	if (!sv_client->process_pext)
 		return; // sorry, we do not expect it right now.
 
-	sv_client->process_pext = false;
-
-	for ( idx = 1; idx < Cmd_Argc(); )
-	{
-		proto_ver   = Q_atoi(Cmd_Argv(idx++));
-		proto_value = Q_atoi(Cmd_Argv(idx++));
-
-		switch( proto_ver )
-		{
-#ifdef PROTOCOL_VERSION_FTE
-		case PROTOCOL_VERSION_FTE:
-			// do not reset it.
-			if (!sv_client->fteprotocolextensions)
-			{
-				sv_client->fteprotocolextensions = proto_value & svs.fteprotocolextensions;
-				if (sv_client->fteprotocolextensions)
-					Con_DPrintf("PEXT: Client supports 0x%x fte extensions\n", sv_client->fteprotocolextensions);
-			}
-			break;
-#endif // PROTOCOL_VERSION_FTE
-
-#ifdef PROTOCOL_VERSION_FTE2
-		case PROTOCOL_VERSION_FTE2:
-			// do not reset it.
-			if (!sv_client->fteprotocolextensions2)
-			{
-				sv_client->fteprotocolextensions2 = proto_value & (svs.fteprotocolextensions2
-					| (SV_EntityCapacityRequiresRD() ? FTE_PEXT2_REPLACEMENTDELTAS : 0));
-				if (sv_client->fteprotocolextensions2)
-					Con_DPrintf("PEXT: Client supports 0x%x fte extensions2\n", sv_client->fteprotocolextensions2);
-			}
-			break;
-#endif // PROTOCOL_VERSION_FTE2
-
-#ifdef PROTOCOL_VERSION_MVD1
-		case PROTOCOL_VERSION_MVD1:
-			if (!sv_client->mvdprotocolextensions1)
-			{
-				sv_client->mvdprotocolextensions1 = proto_value & svs.mvdprotocolextension1;
-				if (sv_client->mvdprotocolextensions1)
-					Con_DPrintf("PEXT: Client supports 0x%x mvdsv extensions\n", sv_client->mvdprotocolextensions1);
-			}
-			break;
-#endif
-		}
+	for (idx = 1; idx + 1 < Cmd_Argc(); idx += 2) {
+		SV_SetClientExtension(sv_client, Q_atoi(Cmd_Argv(idx)), Cmd_Argv(idx + 1));
 	}
+
+	sv_client->process_pext = false;
 
 	// Cmd_New_f paused signon to request these extensions. Now that we have
 	// the reply, calling it directly saves a round trip for "cmd new".

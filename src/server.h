@@ -905,6 +905,8 @@ extern cvar_t sv_maxedicts;
 int SV_MapEdictCapacity(qbool map_loaded);
 qbool SV_EntityCapacityRequiresRD(void);
 
+void SV_SetClientExtension(client_t *client, int protocol, const char *value);
+
 extern	double	realtime; // not bounded in any way, changed at start of every frame, never reset
 
 typedef enum {
