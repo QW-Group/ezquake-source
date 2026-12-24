@@ -451,6 +451,15 @@ static void Cmd_New_f (void)
 	// we can be connected now, announce it, and possibly login
 	if (!sv_client->rip_vip)
 	{
+		// Ask the client to send "new" again so its reply acknowledges this packet
+		// and gives us a ping sample. With ACK 0, PlayerCheckPing would use server
+		// uptime as the ping and could force the player into spectator mode.
+		if (!sv_client->spectator && (int)sv_maxping.value && !sv_client->netchan.incoming_acknowledged) {
+			MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
+			MSG_WriteString (&sv_client->netchan.message, "cmd new\n");
+			return;
+		}
+
 		if (sv_client->state == cs_preconnected)
 		{
 			// get highest VIP level
@@ -3488,8 +3497,9 @@ void SV_DisableClientsCSQC(void)
 #endif
 
 /*
- * Parse protocol extensions which supported by client.
- * This is workaround for the proxy case, like: qwfwd. We can't use it in case of qizmo thought.
+ * Parse protocol extensions supported by the client.
+ * This is a workaround for proxies such as QWFWD that omit extension
+ * masks from the connect packet. It does not work with Qizmo.
  */
 void Cmd_PEXT_f(void)
 {
@@ -3546,9 +3556,9 @@ void Cmd_PEXT_f(void)
 		}
 	}
 
-	// we are ready for new command now.
-	MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
-	MSG_WriteString (&sv_client->netchan.message, "cmd new\n");
+	// Cmd_New_f paused signon to request these extensions. Now that we have
+	// the reply, calling it directly saves a round trip for "cmd new".
+	Cmd_New_f();
 }
 
 #if defined(SERVERONLY) && defined(WWW_INTEGRATION)

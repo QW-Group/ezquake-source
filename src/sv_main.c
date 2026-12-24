@@ -1731,17 +1731,12 @@ static void SVC_DirectConnect (void)
 	newcl->_userinfoshort_ctx_.max = MAX_CLIENT_INFOS;
 	Info_Convert(&newcl->_userinfo_ctx_, userinfo);
 
-	// request protocol extensions.
-	if (*Info_Get(&newcl->_userinfo_ctx_, "Qizmo")
-		|| *Info_Get(&newcl->_userinfo_ctx_, "*qtv")
-	)
-	{
-		newcl->process_pext = false; // this whould not work over such proxies.
-	}
-	else
-	{
-		newcl->process_pext = true;
-	}
+	// Cmd_PEXT_f only updates extension masks that are still zero after "connect".
+	// If all three are nonzero, asking the client again would waste a round trip.
+	// Skip "cmd pext" for Qizmo and QTV because they cannot relay it.
+	newcl->process_pext = (!newcl->fteprotocolextensions || !newcl->fteprotocolextensions2 || !newcl->mvdprotocolextensions1)
+		&& !*Info_Get(&newcl->_userinfo_ctx_, "Qizmo")
+		&& !*Info_Get(&newcl->_userinfo_ctx_, "*qtv");
 
 	Netchan_OutOfBandPrint (NS_SERVER, adr, "%c", S2C_CONNECTION);
 
