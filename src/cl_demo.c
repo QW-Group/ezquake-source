@@ -365,7 +365,7 @@ static void CL_WriteStartupDemoMessage (sizebuf_t *msg, int seq)
 // Writes a set demo message. The outgoing / incoming sequence at the start of the demo.
 // This is only written once at startup.
 //
-static void CL_WriteSetDemoMessage (void)
+void CL_WriteSetDemoMessage (void)
 {
 	int len;
 	float fl;
@@ -2039,6 +2039,8 @@ static void CL_DemoReadDemSet(void)
 
 	if (cls.mvdplayback)
 		cls.netchan.incoming_acknowledged = cls.netchan.incoming_sequence;
+	else
+		CL_WriteSetDemoMessage();
 }
 
 //
@@ -2148,6 +2150,7 @@ static qbool CL_DemoShouldWeReadNextMessage(double demotime)
 //
 qbool CL_GetDemoMessage (void)
 {
+	extern qbool host_skipframe;
 	double demotime;
 	byte c;
 	byte message_type;
@@ -2165,8 +2168,6 @@ qbool CL_GetDemoMessage (void)
 
 	// We're not ready to parse since we're buffering for QTV.
 	if (bufferingtime && (bufferingtime > Sys_DoubleTime())) {
-		extern qbool	host_skipframe;
-
 		pb_ensure();			// Fill the buffer for QTV.
 		host_skipframe = true;	// This will force not update cls.demotime.
 
@@ -2234,6 +2235,9 @@ qbool CL_GetDemoMessage (void)
 			}
 			else if (demo_jump_rewind.value < 0) {
 				CL_Demo_Jump(-demo_jump_rewind.value, -1, DST_SEEKING_NORMAL);
+				// Don't let the next frame advance past the rewind target before we check it.
+				if (cls.mvdplayback == MVD_FILE_PLAYBACK)
+					host_skipframe = true;
 				return false;
 			}
 		}
@@ -5046,11 +5050,20 @@ void CL_Demo_Stop_Rewinding(void)
 // 
 // Checks if demo needs to be rewound to previous point in time
 //
-void CL_Demo_Check_For_Rewind(float nextdemotime)
+void CL_Demo_Check_For_Rewind(double nextdemotime)
 {
 	// If we're seeking and our seek destination is in the past we need to rewind.
 	if (cls.demoseeking && !cls.demorewinding && (cls.demotime < nextdemotime))
 	{
+		// Rewinding replays the demo from the start, including the signon.
+		if (cls.demorecording || cls.mvdrecording) {
+			Com_Printf("Stopping demo recording before rewinding.\n");
+			if (cls.mvdrecording)
+				CL_StopMvd_f();
+			if (cls.demorecording)
+				CL_Stop_f();
+		}
+
 		// Restart playback from the start of the file and then demo seek to the rewind spot.
 		VFS_SEEK(playbackfile, 0, SEEK_SET);
 
@@ -5512,15 +5525,17 @@ void CL_Demo_Jump(double seconds, int relative, demoseekingtype_t seeking)
 	double initialtime = (cls.nqdemoplayback ? cl.servertime : cls.demotime);
 	double newdemotime = relative ? (initialtime + (relative * seconds)) : (demostarttime + seconds);
 
-	// We need to rewind.
-	if (newdemotime < initialtime)
-	{
-		cls.demo_rewindtime = newdemotime - demostarttime;
+	// Only interpolate between frames already read. A mark or status search
+	// still needs to finish the seek and clear effects from before the jump.
+	if (cls.mvdplayback == MVD_FILE_PLAYBACK && !cls.demorewinding
+	    && seeking == DST_SEEKING_NORMAL && cls.demoseeking != DST_SEEKING_FOUND
+	    && olddemotime < newdemotime && newdemotime <= cls.demopackettime) {
+		seeking = DST_SEEKING_NONE;
 	}
 
-	// Set the new demotime.	
+	// Several jumps can be queued before playback checks whether it needs to rewind.
+	cls.demo_rewindtime = newdemotime - demostarttime;
 	cls.demotime = newdemotime;
-
 	cls.demoseeking = seeking;
 	Con_ClearNotify ();
 }
