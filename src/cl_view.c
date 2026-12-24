@@ -1033,9 +1033,26 @@ typedef struct {
 	v_viewstate_t view;
 } v_refdefstate_t;
 
+// The engine's predicted player, while V_CalcRefdefAt has moved them for the scene.
+static vec3_t v_player_origin;
+static float v_player_crouch;
+static qbool v_player_moved;
+
+// Puts back the prediction V_CalcRefdefAt replaced. It must not outlive the scene: the next
+// CL_PredictMove does not always work cl.simorg out again.
+void V_RestorePlayer(void)
+{
+	if (v_player_moved) {
+		VectorCopy(v_player_origin, cl.simorg);
+		cl.crouch = v_player_crouch;
+		v_player_moved = false;
+	}
+}
+
 // The engine's first-person view of this frame for a player at origin, written to r_refdef,
-// with stair, bob and roll smoothing of its own that advances once per frame. Returns false,
-// changing nothing, in intermission and with the external cameras.
+// with stair, bob and roll smoothing of its own that advances once per frame. What the engine
+// draws at the player (their beam, model and glow) is there too, until V_RestorePlayer.
+// Returns false, changing nothing, in intermission and with the external cameras.
 qbool V_CalcRefdefAt(vec3_t origin, vec3_t velocity, qbool onground)
 {
 	static v_refdefstate_t start, after;
@@ -1071,6 +1088,14 @@ qbool V_CalcRefdefAt(vec3_t origin, vec3_t velocity, qbool onground)
 	after = start;
 	CL_StepCrouch(&after.crouch, origin, onground, false);
 	v_weaponbob = V_CalcPlayerView(&after.view, origin, velocity, onground, after.crouch.crouch, recorded ? v_dmg_time_start : v_dmg_time, V_ViewIsDead());
+
+	if (!v_player_moved) {
+		VectorCopy(cl.simorg, v_player_origin);
+		v_player_crouch = cl.crouch;
+		v_player_moved = true;
+	}
+	VectorCopy(origin, cl.simorg);
+	cl.crouch = after.crouch.crouch;
 
 	cent = CL_WeaponModelForView();
 	if (cent->current.modelindex) {
