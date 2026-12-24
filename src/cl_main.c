@@ -1751,6 +1751,16 @@ void CL_ConnectionlessPacket (void)
 				break;
 			}
 			Netchan_Setup(NS_CLIENT, &cls.netchan, net_from, cls.qport, 0);
+			if (!cls.demoplayback) {
+				// Servers discard sequence 0 as a duplicate, so send "new" as sequence 1.
+				// QWD playback also calls Netchan_Setup and can replay this reply.
+				// Old QWDs without an initial dem_set start at 0. Starting them at 1
+				// shifts both the command and delta_sequence into the next frame.
+				// Prediction then repeats an acknowledged command and classic entity
+				// deltas can reference the wrong base frame.
+				cls.netchan.outgoing_sequence = 1;
+				CL_WriteSetDemoMessage();
+			}
 			MSG_WriteChar (&cls.netchan.message, clc_stringcmd);
 			MSG_WriteString (&cls.netchan.message, "new");
 			cls.state = ca_connected;

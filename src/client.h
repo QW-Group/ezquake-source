@@ -970,6 +970,7 @@ void NQD_SetSpectatorFlags (void);
 
 // cl_demo.c
 qbool CL_GetDemoMessage (void);
+void CL_WriteSetDemoMessage (void);
 void CL_WriteDemoCmd (usercmd_t *pcmd);
 void CL_WriteDemoMessage (sizebuf_t *msg);
 void CL_WriteDemoEntities (void);

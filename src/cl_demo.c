@@ -365,7 +365,7 @@ static void CL_WriteStartupDemoMessage (sizebuf_t *msg, int seq)
 // Writes a set demo message. The outgoing / incoming sequence at the start of the demo.
 // This is only written once at startup.
 //
-static void CL_WriteSetDemoMessage (void)
+void CL_WriteSetDemoMessage (void)
 {
 	int len;
 	float fl;
@@ -2039,6 +2039,8 @@ static void CL_DemoReadDemSet(void)
 
 	if (cls.mvdplayback)
 		cls.netchan.incoming_acknowledged = cls.netchan.incoming_sequence;
+	else
+		CL_WriteSetDemoMessage();
 }
 
 //
