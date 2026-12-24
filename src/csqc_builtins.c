@@ -4625,8 +4625,8 @@ static void CSQC_Named_Unknown(void)
 static const csqcvm_builtinname_t csqc_named_builtins[] = {
 	{ "checkbuiltin", CSQCVM_BUILTIN_CHECKBUILTIN },
 	{ "argc", CSQC_BUILTIN_ARGC },
-	{ "getplayerkeyfloat", CSQC_BUILTIN_GETPLAYERKEYFLOAT },
-	{ "serverkeyfloat", CSQC_BUILTIN_SERVERKEYFLOAT },
+	{ "getplayerkeyfloat", CSQCVM_BUILTIN_GETPLAYERKEYFLOAT },
+	{ "serverkeyfloat", CSQCVM_BUILTIN_SERVERKEYFLOAT },
 	{ "findkeysforcommandex", CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX },
 	{ "getcursormode", CSQCVM_BUILTIN_GETCURSORMODE },
 	{ NULL, 0 }
@@ -8403,8 +8403,8 @@ void CSQCVM_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_CHECKBUILTIN, (builtin_t)CSQC_Checkbuiltin); // #0 checkbuiltin
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN, (builtin_t)CSQC_Named_Unknown); // #0 unknown name: call aborts
 	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_ARGC, (builtin_t)CSQC_Argc); // #0 float() argc
-	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_GETPLAYERKEYFLOAT, (builtin_t)CSQC_Getplayerkeyfloat); // #0 getplayerkeyfloat
-	PR1VM_RegisterBuiltin(vm, CSQC_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 serverkeyfloat
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETPLAYERKEYFLOAT, (builtin_t)CSQC_Getplayerkeyfloat); // #0 getplayerkeyfloat
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 serverkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
 	PR1VM_MarkBuiltinStub(vm, CSQCVM_BUILTIN_NAMED_UNKNOWN); // checkbuiltin reports unresolved names as 0
@@ -8504,6 +8504,7 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 341, (builtin_t)CSQC_Stringtokeynum); // #341 float(string keyname) stringtokeynum_csqc
 	PR1VM_RegisterBuiltin(vm, 342, (builtin_t)CSQC_Getkeybind); // #342 string(float keynum, optional float bindmap, optional float modifier) getkeybind
 	PR1VM_RegisterBuiltin(vm, 343, (builtin_t)CSQC_Setcursormode); // #343 void(float usecursor, optional string cursorimage, optional vector hotspot) setcursormode
+	PR1VM_RegisterBuiltin(vm, 348, (builtin_t)CSQC_Getplayerkeyvalue); // #348 string(float playernum, string keyname) getplayerkeyvalue
 	PR1VM_RegisterBuiltin(vm, 353, (builtin_t)CSQC_Wasfreed); // #353 float(entity e) wasfreed
 	PR1VM_RegisterBuiltin(vm, 354, (builtin_t)CSQC_Serverkey); // #354 string(string key) serverkey
 	PR1VM_RegisterBuiltin(vm, 440, (builtin_t)CSQC_Buf_Create); // #440 strbuf(optional string type, optional float flags) buf_create
@@ -8583,6 +8584,8 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_HTOS, (builtin_t)CSQC_Htos); // #0 string(int i) htos
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FINDKEYSFORCOMMANDEX, (builtin_t)CSQC_Findkeysforcommandex); // #0 string(string command, optional float bindmap) findkeysforcommandex
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETCURSORMODE, (builtin_t)CSQC_Getcursormode); // #0 float(float effective) getcursormode
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_SERVERKEYFLOAT, (builtin_t)CSQC_Serverkeyfloat); // #0 float(string key, optional float assumevalue) serverkeyfloat
+	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_GETPLAYERKEYFLOAT, (builtin_t)CSQC_Getplayerkeyfloat); // #0 float(float playernum, string keyname, optional float assumevalue) getplayerkeyfloat
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_ITOF, (builtin_t)CSQC_Itof); // #0 float(int i, optional float shift, optional float bits) itof
 	PR1VM_RegisterBuiltin(vm, CSQCVM_BUILTIN_FTOI, (builtin_t)CSQC_Ftoi); // #0 int(float f) ftoi
 }
