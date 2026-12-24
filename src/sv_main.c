@@ -3118,27 +3118,26 @@ SV_VIPbyPass
 */
 int SV_VIPbyPass (char *pass)
 {
-	qbool use_value = false;
-	int vip_value[MAX_ARGS];
+	tokenizecontext_t ctx;
 	int i;
 
 	if (!vip_password.string[0] || !strcasecmp(vip_password.string, "none"))
 		return 0;
 
-	if (vip_values.string[0]) {
-		use_value = true;
-		// 2VVD: vip_password count may be not equal vip_values count, what we must do in this case?
-		memset((void*)vip_value, 0, sizeof(vip_value));
-		Cmd_TokenizeString(vip_values.string);
-		for (i = 0; i < Cmd_Argc(); i++)
-			vip_value[i] = atoi(Cmd_Argv(i));
+	Cmd_TokenizeStringEx(&ctx, vip_password.string);
+	for (i = 0; i < Cmd_ArgcEx(&ctx); i++) {
+		const char *entry = Cmd_ArgvEx(&ctx, i);
+
+		if (strcmp(entry, pass) || !strcasecmp(entry, "none"))
+			continue;
+
+		if (!vip_values.string[0])
+			return i + 1;
+
+		Cmd_TokenizeStringEx(&ctx, vip_values.string);
+		// A missing level yields an empty string, which atoi converts to zero.
+		return atoi(Cmd_ArgvEx(&ctx, i));
 	}
-
-	Cmd_TokenizeString(vip_password.string);
-
-	for (i = 0; i < Cmd_Argc(); i++)
-		if (!strcmp(Cmd_Argv(i), pass) && strcasecmp(Cmd_Argv(i), "none"))
-			return (use_value ? vip_value[i] : i+1);
 
 	return 0;
 }
