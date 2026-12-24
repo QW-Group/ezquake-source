@@ -5053,6 +5053,15 @@ void CL_Demo_Check_For_Rewind(double nextdemotime)
 	// If we're seeking and our seek destination is in the past we need to rewind.
 	if (cls.demoseeking && !cls.demorewinding && (cls.demotime < nextdemotime))
 	{
+		// Rewinding replays the demo from the start, including the signon.
+		if (cls.demorecording || cls.mvdrecording) {
+			Com_Printf("Stopping demo recording before rewinding.\n");
+			if (cls.mvdrecording)
+				CL_StopMvd_f();
+			if (cls.demorecording)
+				CL_Stop_f();
+		}
+
 		// Restart playback from the start of the file and then demo seek to the rewind spot.
 		VFS_SEEK(playbackfile, 0, SEEK_SET);
 
