@@ -980,7 +980,7 @@ void CL_CheckQizmoCompletion(void);
 void CL_Demo_Jump(double seconds, int relative, demoseekingtype_t seeking);
 void CL_Demo_Init(void);
 void CL_Demo_Jump_Status_Check (void);
-void CL_Demo_Check_For_Rewind(float nextdemotime);
+void CL_Demo_Check_For_Rewind(double nextdemotime);
 void CL_Demo_Stop_Rewinding(void);
 double Demo_GetSpeed(void);
 void Demo_AdjustSpeed(void);
