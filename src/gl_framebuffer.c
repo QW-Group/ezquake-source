@@ -491,21 +491,9 @@ qbool GL_FramebufferCreate(framebuffer_id id, int width, int height)
 	return false;
 }
 
-qbool GL_FramebufferStartWorldNormals(framebuffer_id id)
+static qbool GL_FramebufferCreateWorldNormalsTexture(framebuffer_id id)
 {
-	framebuffer_data_t* fb = NULL;
-	GLenum buffers[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
-	float clearValue[] = { 0.0f, 0.0f, 0.0f, 0.0f };
-
-	if (!(gl_outline.integer & 2) || !GL_Supported(R_SUPPORT_FRAMEBUFFERS) || !RuleSets_AllowEdgeOutline()) {
-		return false;
-	}
-
-	id = VID_MultisampledAlternateId(id);
-	fb = &framebuffer_data[id];
-	if (!fb->glref) {
-		return false;
-	}
+	framebuffer_data_t* fb = &framebuffer_data[id];
 
 	if (!R_TextureReferenceIsValid(fb->texture[fbtex_worldnormals])) {
 		char label[128];
@@ -532,6 +520,32 @@ qbool GL_FramebufferStartWorldNormals(framebuffer_id id)
 			renderer.TextureWrapModeClamp(fb->texture[fbtex_worldnormals]);
 		}
 		R_TextureSetFlag(fb->texture[fbtex_worldnormals], R_TextureGetFlag(fb->texture[fbtex_worldnormals]) | TEX_NO_TEXTUREMODE);
+	}
+	return true;
+}
+
+qbool GL_FramebufferStartWorldNormals(framebuffer_id id)
+{
+	framebuffer_data_t* fb = NULL;
+	framebuffer_id resolved_id = id;
+	GLenum buffers[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+	float clearValue[] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+	if (!(gl_outline.integer & 2) || !GL_Supported(R_SUPPORT_FRAMEBUFFERS) || !RuleSets_AllowEdgeOutline()) {
+		return false;
+	}
+
+	id = VID_MultisampledAlternateId(id);
+	fb = &framebuffer_data[id];
+	if (!fb->glref) {
+		return false;
+	}
+
+	if (!GL_FramebufferCreateWorldNormalsTexture(id)) {
+		return false;
+	}
+	if (id != resolved_id && !GL_FramebufferCreateWorldNormalsTexture(resolved_id)) {
+		return false;
 	}
 
 	GL_FramebufferTexture(fb->glref, GL_COLOR_ATTACHMENT1, GL_TextureNameFromReference(fb->texture[fbtex_worldnormals]), 0);
