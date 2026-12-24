@@ -68,6 +68,13 @@ typedef enum {
 	FS_GAME_OVERRIDE, // Read a loose home, profile or game override before FS_GAME.
 } relativeto_t;
 
+// Tells which copy of a file was opened. Two equal ids that are not empty
+// stand for the same loose file, unchanged by its size and times, or for the
+// same entry of an archive that stayed mounted.
+typedef struct {
+	char id[MAX_OSPATH + 96];
+} fs_location_t;
+
 // mostly analogs for stdio functions
 void 			VFS_CLOSE  (struct vfsfile_s *vf);
 unsigned long	VFS_TELL   (struct vfsfile_s *vf);
@@ -86,6 +93,7 @@ qbool			VFS_COPYPROTECTED(struct vfsfile_s *vf);
 
 // some general function to open VFS file, except TCP
 vfsfile_t *FS_OpenVFS(const char *filename, char *mode,relativeto_t relativeto);
+vfsfile_t *FS_OpenVFSLocated(const char *filename, relativeto_t relativeto, fs_location_t *location);
 qbool FS_FormatOSPath(char *out, size_t size, const char *format, ...);
 #ifndef SERVERONLY
 vfsfile_t *FS_OpenAssetWithDefaultChecksums(const char *path);

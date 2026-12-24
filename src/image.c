@@ -778,6 +778,8 @@ png_data *Image_LoadPNGData(vfsfile_t *fin, const char *filename, int matchwidth
 			png_set_strip_16(png_ptr);
 		}
 
+		png_set_interlace_handling(png_ptr);
+
 		// Update the pnginfo structure with our transformation changes.
 		png_read_update_info(png_ptr, pnginfo);
 	}

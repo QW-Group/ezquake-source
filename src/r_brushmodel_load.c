@@ -1966,7 +1966,6 @@ void R_LoadBrushModelTextures(model_t *m)
 
 		if (m->bspversion == HL_BSPVERSION) {
 			if ((data = WAD3_LoadTexture(tx))) {
-				fs_netpath[0] = 0;
 				tx->gl_texturenum = R_LoadTexturePixels(data, tx->name, tx->width, tx->height, texmode | alpha_flag);
 				Q_free(data);
 				tx->loaded = true; // mark as loaded

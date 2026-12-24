@@ -94,6 +94,45 @@ void R_CompressFullbrightTexture(byte* skin_pixels, int skin_width, int skin_hei
 	Q_free(fb_pixels);
 }
 
+// Finds the textures Mod_LoadExternalSkin would load when they are loaded already
+static qbool Mod_FindLoadedSkin(const char *identifier, int texmode, int luma_texmode, qbool luma_allowed, texture_ref *texnum, texture_ref *fb_texnum)
+{
+	char path[MAX_OSPATH];
+	fs_location_t skin, luma;
+	texture_ref skin_texture, luma_texture;
+
+	snprintf(path, sizeof(path), "textures/models/%s", identifier);
+	if (!R_LocateImage(path, texmode, &skin)) {
+		snprintf(path, sizeof(path), "textures/%s", identifier);
+		if (!R_LocateImage(path, texmode, &skin)) {
+			return false;
+		}
+	}
+	strlcat(path, "_luma", sizeof(path));
+
+	R_TextureReferenceInvalidate(luma_texture);
+	if (!luma_allowed || !R_LocateImage(path, luma_texmode, &luma)) {
+		skin_texture = R_FindLoadedImage(identifier, &skin, NULL, 0, 0, texmode);
+	}
+	else if (R_CompressFullbrightTextures()) {
+		skin_texture = R_FindLoadedImage(identifier, &skin, &luma, 0, 0, texmode | TEX_ALPHA | TEX_MERGED_LUMA);
+	}
+	else {
+		skin_texture = R_FindLoadedImage(identifier, &skin, NULL, 0, 0, texmode);
+		luma_texture = R_FindLoadedImage(va("@fb_%s", identifier), &luma, NULL, 0, 0, luma_texmode);
+		if (!R_TextureReferenceIsValid(luma_texture)) {
+			return false;
+		}
+	}
+	if (!R_TextureReferenceIsValid(skin_texture)) {
+		return false;
+	}
+
+	*texnum = skin_texture;
+	*fb_texnum = luma_texture;
+	return true;
+}
+
 static texture_ref Mod_LoadExternalSkin(model_t* loadmodel, char *identifier, texture_ref *fb_texnum)
 {
 	char loadpath[MAX_OSPATH] = {0};
@@ -104,6 +143,8 @@ static texture_ref Mod_LoadExternalSkin(model_t* loadmodel, char *identifier, te
 	int luma_width = 0, luma_height = 0;
 	byte* skin_pixels = NULL;
 	byte* luma_pixels = NULL;
+	fs_location_t skin_location, luma_location;
+	qbool merged = false;
 
 	R_TextureReferenceInvalidate(texnum);
 	R_TextureReferenceInvalidate(*fb_texnum);
@@ -117,24 +158,28 @@ static texture_ref Mod_LoadExternalSkin(model_t* loadmodel, char *identifier, te
 	texmode |= (!gl_scaleModelTextures.value ? TEX_NOSCALE : 0);
 	luma_texmode = texmode | TEX_FULLBRIGHT | TEX_ALPHA | TEX_LUMA;
 
+	if (Mod_FindLoadedSkin(identifier, texmode, luma_texmode, luma_allowed, &texnum, fb_texnum)) {
+		return texnum;
+	}
+
 	// try "textures/models/..." path
 	strlcpy(loadpath, "textures/models/", sizeof(loadpath));
 	strlcat(loadpath, identifier, sizeof(loadpath));
-	skin_pixels = R_LoadImagePixels(loadpath, 0, 0, texmode, &skin_width, &skin_height);
+	skin_pixels = R_LoadLocatedImagePixels(loadpath, 0, 0, texmode, &skin_width, &skin_height, &skin_location);
 
 	if (!skin_pixels) {
 		// try "textures/..." path
 		strlcpy(loadpath, "textures/", sizeof(loadpath));
 		strlcat(loadpath, identifier, sizeof(loadpath));
 
-		skin_pixels = R_LoadImagePixels(loadpath, 0, 0, texmode, &skin_width, &skin_height);
+		skin_pixels = R_LoadLocatedImagePixels(loadpath, 0, 0, texmode, &skin_width, &skin_height, &skin_location);
 	}
 
 	if (skin_pixels && luma_allowed) {
 		// not a luma actually, but which suffix use then? _fb or what?
 		strlcat(loadpath, "_luma", sizeof(loadpath));
 
-		luma_pixels = R_LoadImagePixels(loadpath, 0, 0, luma_texmode, &luma_width, &luma_height);
+		luma_pixels = R_LoadLocatedImagePixels(loadpath, 0, 0, luma_texmode, &luma_width, &luma_height, &luma_location);
 	}
 
 	if (R_CompressFullbrightTextures() && skin_pixels && luma_pixels) {
@@ -142,12 +187,15 @@ static texture_ref Mod_LoadExternalSkin(model_t* loadmodel, char *identifier, te
 
 		texmode |= (TEX_ALPHA | TEX_MERGED_LUMA);
 		luma_pixels = NULL;
+		merged = true;
 	}
 
 	if (skin_pixels) {
 		texnum = R_LoadTexturePixels(skin_pixels, identifier, skin_width, skin_height, texmode);
+		R_SetTextureSource(texnum, &skin_location, merged ? &luma_location : NULL, texmode);
 		if (luma_pixels) {
 			*fb_texnum = R_LoadTexturePixels(luma_pixels, va("@fb_%s", identifier), luma_width, luma_height, luma_texmode);
+			R_SetTextureSource(*fb_texnum, &luma_location, NULL, luma_texmode);
 			Q_free(luma_pixels);
 		}
 
