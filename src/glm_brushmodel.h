@@ -9,9 +9,10 @@
 
 // Cross-material textures which might be used up before we start binding materials
 // May well be lower in practise, depending on configuration options enabled
-// Currently lightmaps + detail + caustics + (2*skydome|1*skybox) = 5
-#define MAX_STANDARD_TEXTURES 5
+// Currently lightmaps + detail + caustics + (2*skydome|1*skybox) + surface data = 6
+#define MAX_STANDARD_TEXTURES 6
 
 void GLM_CreateBrushModelVAO(void);
+qbool GLM_WorldSurfaceDataReadable(void);
 
 #endif

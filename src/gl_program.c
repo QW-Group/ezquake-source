@@ -365,6 +365,8 @@ static r_program_uniform_t program_uniforms[] = {
 	{ r_program_brushmodel, "lightmapTex", 1, false },
 	// r_program_uniform_brushmodel_materialtex
 	{ r_program_brushmodel, "materialTex", 1, false },
+	// r_program_uniform_brushmodel_surfacetex
+	{ r_program_brushmodel, "surfaceTex", 1, false },
 	// r_program_uniform_brushmodel_at_detailtex
 	{ r_program_brushmodel_alphatested, "detailTex", 1, false },
 	// r_program_uniform_brushmodel_at_causticstex
@@ -379,6 +381,8 @@ static r_program_uniform_t program_uniforms[] = {
 	{ r_program_brushmodel_alphatested, "lightmapTex", 1, false },
 	// r_program_uniform_brushmodel_at_materialtex
 	{ r_program_brushmodel_alphatested, "materialTex", 1, false },
+	// r_program_uniform_brushmodel_at_surfacetex
+	{ r_program_brushmodel_alphatested, "surfaceTex", 1, false },
 	// r_program_uniform_aliasmodel_causticstex
 	{ r_program_aliasmodel, "causticsTex", 1, false },
 	// r_program_uniform_aliasmodel_samplers

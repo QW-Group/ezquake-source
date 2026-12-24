@@ -31,12 +31,46 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "glm_vao.h"
 #include "r_buffers.h"
 #include "r_brushmodel.h"
+#include "r_texture.h"
+#include "gl_texture_internal.h"
 
 typedef struct vbo_world_surface_s {
 	float normal[4];
 	float lm_vecs0[4];
 	float lm_vecs1[4];
 } vbo_world_surface_t;
+
+// Buffer texture over the surface data, for shaders to read it without SSBOs
+texture_ref brushmodel_surface_texture;
+
+#ifdef C_ASSERT
+C_ASSERT(sizeof(vbo_world_surface_t) == 16 * WORLD_SURFACE_TEXELS);
+#endif
+
+qbool GLM_WorldSurfaceDataReadable(void)
+{
+	return GL_ShaderBindingsSupported() || R_TextureReferenceIsValid(brushmodel_surface_texture);
+}
+
+static void GLM_CreateBrushModelSurfaceTexture(void)
+{
+	GLint max_texels = 0;
+
+	if (GL_ShaderBindingsSupported()) {
+		return;
+	}
+
+	if (!R_TextureReferenceIsValid(brushmodel_surface_texture)) {
+		GL_CreateTexturesWithIdentifier(texture_type_buffer, 1, &brushmodel_surface_texture, "brushmodel-surfs");
+		R_TextureSetFlag(brushmodel_surface_texture, TEX_NO_TEXTUREMODE);
+	}
+
+	glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &max_texels);
+	if (buffers.Size(r_buffer_brushmodel_surface_data) / 16 > (size_t)max_texels || !GL_TexBuffer(brushmodel_surface_texture, GL_RGBA32F, r_buffer_brushmodel_surface_data)) {
+		Con_Printf("World surface data can't be read as a buffer texture, the world won't be outlined\n");
+		R_DeleteTexture(&brushmodel_surface_texture);
+	}
+}
 
 void GLM_CreateBrushModelVAO(void)
 {
@@ -78,6 +112,7 @@ void GLM_CreateBrushModelVAO(void)
 		buffers.Create(r_buffer_brushmodel_surface_data, buffertype_storage, "brushmodel-surfs", cl.worldmodel->numsurfaces * sizeof(vbo_world_surface_t), surfaces, bufferusage_constant_data);
 		Q_free(surfaces);
 		buffers.BindBase(r_buffer_brushmodel_surface_data, EZQ_STORAGE_BLOCK_BINDING(EZQ_GL_BINDINGPOINT_WORLDMODEL_SURFACES));
+		GLM_CreateBrushModelSurfaceTexture();
 	}
 }
 

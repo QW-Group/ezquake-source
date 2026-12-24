@@ -47,6 +47,8 @@
 
 #define MAX_SAMPLER_MAPPINGS 256
 
+#define WORLD_SURFACE_TEXELS 3 // size of a world surface's data in RGBA32F texels, for reading it from a buffer texture
+
 // SSBO/UBO bindings
 #define EZQ_GL_BINDINGPOINT_FRAMECONSTANTS      0
 
