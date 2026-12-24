@@ -4453,9 +4453,15 @@ static void SV_ExecuteClientMove(client_t* cl, usercmd_t oldest, usercmd_t oldcm
 {
 	int net_drop;
 	int playernum = cl - svs.clients;
+	usercmd_t lastcmd = cl->lastcmd;
 
 	if (sv.paused) {
 		return;
+	}
+
+	// the mod has taken its impulse already
+	if (sv.postthinkpercommand) {
+		lastcmd.impulse = 0;
 	}
 
 	SV_PreRunCmd();
@@ -4463,18 +4469,27 @@ static void SV_ExecuteClientMove(client_t* cl, usercmd_t oldest, usercmd_t oldcm
 	net_drop = cl->netchan.dropped;
 	if (net_drop < 20) {
 		while (net_drop > 2) {
-			SV_DebugClientCommand(playernum, &cl->lastcmd, net_drop);
-			SV_RunCmd(&cl->lastcmd, false, false);
+			SV_DebugClientCommand(playernum, &lastcmd, net_drop);
+			SV_RunCmd(&lastcmd, false, false);
+			if (sv.postthinkpercommand) {
+				SV_PostRunCmd();
+			}
 			net_drop--;
 		}
 	}
 	if (net_drop > 1) {
 		SV_DebugClientCommand(playernum, &oldest, 2);
 		SV_RunCmd(&oldest, false, false);
+		if (sv.postthinkpercommand) {
+			SV_PostRunCmd();
+		}
 	}
 	if (net_drop > 0) {
 		SV_DebugClientCommand(playernum, &oldcmd, 1);
 		SV_RunCmd(&oldcmd, false, false);
+		if (sv.postthinkpercommand) {
+			SV_PostRunCmd();
+		}
 	}
 	SV_DebugClientCommand(playernum, &newcmd, 0);
 	SV_RunCmd(&newcmd, false, false);

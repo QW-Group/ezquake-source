@@ -64,6 +64,7 @@ static intptr_t EXT_globalstat(intptr_t *args);
 static intptr_t EXT_QCRequestArg(intptr_t *args);
 #endif
 static intptr_t EXT_SkipEntityPhysics(intptr_t *args);
+static intptr_t EXT_PostThinkPerCommand(intptr_t *args);
 static intptr_t EXT_MapExtFieldPtr(intptr_t *args);
 static intptr_t EXT_SetExtFieldPtr(intptr_t *args);
 static intptr_t EXT_GetExtFieldPtr(intptr_t *args);
@@ -87,6 +88,7 @@ struct
 	{"qcrequestarg",		EXT_QCRequestArg},
 #endif
 	{"SkipEntityPhysics",	EXT_SkipEntityPhysics},
+	{"PostThinkPerCommand",	EXT_PostThinkPerCommand},
 };
 ext_syscall_t ext_syscall_tbl[256];
 
@@ -2176,6 +2178,18 @@ intptr_t EXT_SkipEntityPhysics(intptr_t *args)
 		return 0;
 
 	EDICT_NUM(entnum)->e.lastruntime = sv.time;
+	return 0;
+}
+
+/*
+ * Whether GAME_CLIENT_POSTTHINK is called after each of a player's commands,
+ * and not once after all of those a packet brings. For mods that fire their
+ * weapons there and have a client predict them, which runs them command by
+ * command. Holds until the next map.
+ */
+static intptr_t EXT_PostThinkPerCommand(intptr_t *args)
+{
+	sv.postthinkpercommand = args[1] != 0;
 	return 0;
 }
 
