@@ -91,7 +91,6 @@ char *VersionStringFull(void);
 qbool Version_MatchesRules(const char *client_name, const char *version, const char *rules);
 
 void VersionCheck_Init(void);
-void VersionCheck_Shutdown(void);
 qbool VersionCheck_GetLatest(char dest[VERSION_MAX_LEN]);
 
 #define SERVER_NAME         "EZQUAKE"

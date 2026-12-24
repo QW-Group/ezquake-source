@@ -18,76 +18,20 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 
-#include <curl/curl.h>
 #include <jansson.h>
-#include <SDL3/SDL.h>
 #include "quakedef.h"
+#include "cl_http.h"
 #include "EX_qtvlist.h"
 
 cvar_t qtv_api_url = {"qtv_api_url", "http://qtvapi.quakeworld.nu/api/v1/servers", CVAR_NOTFROMSERVER};
 
 static json_t *root;
-static SDL_Mutex *qtvlist_mutex;
+static unsigned int qtvlist_request; /* 0 when no update is on its way */
+
+#define QTVLIST_MAX_BYTES (4*1024*1024) /* Some sort of sanity check */
+#define QTVLIST_TIMEOUT 64 /* Seconds an update may take */
 
 extern char *CL_QTV_GetCurrentStream(void);
-
-static size_t qtvlist_curl_callback(char *content, size_t size, size_t nmemb, void *userp)
-{
-	size_t realsize = nmemb * size;
-	struct str_buf *buf = (struct str_buf *)userp;
-	char *tmpstr = NULL;
-
-	if (buf->len > (4*1024*1024)) { /* Some sort of sanity check */
-		Com_Printf("error: file too big\n");
-		return -1;
-	}
-
-	tmpstr = Q_realloc(buf->str, buf->len + realsize + 1);
-	if (tmpstr == NULL) {
-		Com_Printf("error: Out of memory (realloc returned NULL)\n");
-		return 0;
-	}
-	else {
-		buf->str = tmpstr;
-	}
-
-	memcpy(&(buf->str[buf->len]), content, realsize);
-	buf->len += realsize;
-	buf->str[buf->len] = 0;
-
-	return realsize;
-}
-
-/* Caller must free */
-static char* qtvlist_get_jsondata(void)
-{
-	CURL *handle;
-	struct str_buf buf;
-	int res = 0;
-
-	memset(&buf, 0, sizeof(buf));
-
-	if ((handle = curl_easy_init()) == NULL) {
-		Com_Printf("error: failed to init curl\n");
-		return NULL;
-	}
-
-	buf.str = Q_calloc(1, 128); /*  Initially set to 128 bytes, will grow if necessary */
-
-	res += curl_easy_setopt(handle, CURLOPT_URL, qtv_api_url.string);
-	res += curl_easy_setopt(handle, CURLOPT_WRITEDATA, (void*)&buf);
-	res += curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, qtvlist_curl_callback);
-
-	res += curl_easy_perform(handle);
-
-	if (res != CURLE_OK) {
-		Com_Printf("error: Failed to fetch qtv list JSON data\n");
-		Q_free(buf.str); /* Will set to NULL */
-	}
-	
-	curl_easy_cleanup(handle);
-	return buf.str;
-}
 
 static void qtvlist_json_load_and_verify_string(const char *input)
 {
@@ -427,11 +371,6 @@ static void qtvlist_qtv_cmd(void)
 	const char *qtvaddress;
 	extern qbool connected_via_proxy;
 
-	if (qtvlist_mutex == NULL) {
-		Com_Printf("error: cannot read QTV list, mutex not initialized\n");
-		return;
-	}
-
 	if (Cmd_Argc() < 2) {
 		/* No argument, use current connected server ip:port */
 		if (cls.state < ca_connected) {
@@ -489,7 +428,7 @@ static void qtvlist_qtv_cmd(void)
 		port = Q_atoi(separator + 1);
 	}
 
-	if (!SDL_TryLockMutex(qtvlist_mutex)) {
+	if (qtvlist_request) {
 		Com_Printf("QTV list is being updated, please try again soon\n");
 		return;
 	}
@@ -504,49 +443,11 @@ static void qtvlist_qtv_cmd(void)
 		Com_Printf(is_ipv6 ? "No QTV stream address found for '[%s]:%d'\n" :
 		                      "No QTV stream address found for '%s:%d'\n", host, port);
 	}
-
-	SDL_UnlockMutex(qtvlist_mutex);
-}
-
-static int qtvlist_update(void *unused)
-{
-	char *jsondata = NULL;
-	int ret = -1;
-	(void)unused;
-
-	if (!SDL_TryLockMutex(qtvlist_mutex)) {
-		Com_Printf("The qtvlist is already in the process of being updated\n");
-		return ret;
-	}
-
-	jsondata = qtvlist_get_jsondata();
-	if (jsondata == NULL) {
-		goto out;
-	}
-
-	qtvlist_json_load_and_verify_string(jsondata);
-	Q_free(jsondata);
-
-	if (root == NULL) {
-		goto out;
-	}
-
-	ret = 0;
-
-out:
-	SDL_UnlockMutex(qtvlist_mutex);
-
-	return ret;
 }
 
 static void qtvlist_find_player_cmd(void)
 {
 	qbool list_all = false;
-
-	if (qtvlist_mutex == NULL) {
-		Com_Printf("error: cannot read QTV list, mutex not initialized\n");
-		return;
-	}
 
 	if (Cmd_Argc() == 1) {
 		list_all = true;
@@ -555,7 +456,7 @@ static void qtvlist_find_player_cmd(void)
 		return;
 	}
 
-	if (!SDL_TryLockMutex(qtvlist_mutex)) {
+	if (qtvlist_request) {
 		Com_Printf("Player list is being updated, please try again soon\n");
 		return;
 	}
@@ -565,50 +466,55 @@ static void qtvlist_find_player_cmd(void)
 	} else {
 		qtvlist_find_player(Cmd_Argv(1), false);
 	}
-
-	SDL_UnlockMutex(qtvlist_mutex);
 }
 
 static void qtvlist_find_and_follow_player_cmd(void)
 {
-	if (qtvlist_mutex == NULL) {
-		Com_Printf("error: cannot read QTV list, mutex not initialized\n");
-		return;
-	}
-
 	if (Cmd_Argc() == 1) {
 		Com_Printf("usage: find_and_follow [nickname]\n");
 		return;
 	}
 
-	if (!SDL_TryLockMutex(qtvlist_mutex)) {
+	if (qtvlist_request) {
 		Com_Printf("Player list is being updated, please try again soon\n");
 		return;
 	}
 
 	qtvlist_find_and_follow_player(Cmd_Argv(1));
 
-	SDL_UnlockMutex(qtvlist_mutex);
-
 }
 
-static void qtvlist_spawn_updater(void)
+static void qtvlist_update_done(void *ctx, int status, cl_http_error_t error, char *data, size_t len)
 {
-	SDL_Thread *qtvlist_thread;
+	qtvlist_request = 0;
 
-	if (qtvlist_mutex == NULL) {
-		Com_Printf("error: cannot update QTV list, mutex not initialized\n");
+	if (data == NULL) {
+		Com_Printf("error: Failed to fetch qtv list JSON data\n");
 		return;
 	}
 
-	qtvlist_thread = SDL_CreateThread(qtvlist_update, "qtvupdater", (void*)NULL);
-	if (qtvlist_thread == NULL) {
-		Com_Printf("error: failed to initialize qtvlist thread\n");
-		Com_Printf("error: qtv/observeqtv commands may not work...\n");
+	qtvlist_json_load_and_verify_string(data);
+	Q_free(data);
+}
+
+static void qtvlist_update(void)
+{
+	cl_http_request_t request = { 0 };
+
+	if (qtvlist_request) {
+		Com_Printf("The qtvlist is already in the process of being updated\n");
 		return;
 	}
 
-	SDL_DetachThread(qtvlist_thread);
+	/* http is assumed for an address without a scheme */
+	request.url = strstr(qtv_api_url.string, "://") ? qtv_api_url.string : va("http://%s", qtv_api_url.string);
+	request.max_bytes = QTVLIST_MAX_BYTES;
+	request.timeout = QTVLIST_TIMEOUT;
+	request.done = qtvlist_update_done;
+	qtvlist_request = CL_HTTP_Start(&request);
+	if (!qtvlist_request) {
+		Com_Printf("error: Failed to fetch qtv list JSON data\n");
+	}
 }
 
 void qtvlist_joinfromqtv_cmd(void)
@@ -636,12 +542,11 @@ void qtvlist_joinfromqtv_cmd(void)
 	
 	snprintf(&httpaddr[0], sizeof(httpaddr), "http://%s/watch.qtv?sid=%s", server, &addr[0]);
 
-	if (!SDL_TryLockMutex(qtvlist_mutex)) {
+	if (qtvlist_request) {
 		Com_Printf("qtvlist is being updated, please try again soon\n");
 		return;
 	}
 	qtvlist_get_gameaddress((const char*)&httpaddr[0], &gameaddress[0], sizeof(gameaddress));
-	SDL_UnlockMutex(qtvlist_mutex);
 
 	if (gameaddress[0] != 0) {
 		Cbuf_AddText(va("connect %s\n", &gameaddress[0]));
@@ -655,23 +560,21 @@ void qtvlist_init(void)
 	Cmd_AddCommand("qtv", qtvlist_qtv_cmd);
 	Cmd_AddCommand("find", qtvlist_find_player_cmd);
 	Cmd_AddCommand("find_and_follow", qtvlist_find_and_follow_player_cmd);
-	Cmd_AddCommand("find_update", qtvlist_spawn_updater);
+	Cmd_AddCommand("find_update", qtvlist_update);
 	Cmd_AddCommand("observeqtv", qtvlist_qtv_cmd); /* For backwards compat */
-	Cmd_AddCommand("qtv_update", qtvlist_spawn_updater);
+	Cmd_AddCommand("qtv_update", qtvlist_update);
 
 	Cvar_SetCurrentGroup(CVAR_GROUP_QTV);
 	Cvar_Register(&qtv_api_url);
 	Cvar_ResetCurrentGroup();
+}
 
-	qtvlist_mutex = SDL_CreateMutex();
-	if (qtvlist_mutex == NULL) {
-		Com_Printf("error: failed to initialize qtvlist mutex\n");
-		Com_Printf("error: qtv/observeqtv commands won't work...\n");
-		return;
+/* The first update, unless a config already asked for one */
+void qtvlist_start(void)
+{
+	if (!qtvlist_request) {
+		qtvlist_update();
 	}
-
-	/* Initialize by running the updater at startup */
-	qtvlist_spawn_updater();
 }
 
 void qtvlist_deinit(void)
@@ -679,11 +582,6 @@ void qtvlist_deinit(void)
 	if (root != NULL) {
 		json_decref(root);
 		root = NULL;
-	}
-
-	if (qtvlist_mutex != NULL) {
-		SDL_DestroyMutex(qtvlist_mutex);
-		qtvlist_mutex = NULL;
 	}
 }
 

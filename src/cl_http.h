@@ -29,6 +29,7 @@ typedef struct cl_http_request_s {
 	const char *content_type; // NULL for a GET, else a POST of body
 	const char *body;
 	size_t body_len;
+	const char *user_agent; // NULL to send none
 	size_t max_bytes; // a longer body fails the request
 	int timeout; // seconds the whole request may take, 0 for no limit
 	cl_http_done_t done;
