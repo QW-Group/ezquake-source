@@ -3509,7 +3509,7 @@ void Cmd_PEXT_f(void)
 		return; // sorry, we do not expect it right now.
 
 	for (idx = 1; idx + 1 < Cmd_Argc(); idx += 2) {
-		SV_SetClientExtension(sv_client, Q_atoi(Cmd_Argv(idx)), Q_atoi(Cmd_Argv(idx + 1)));
+		SV_SetClientExtension(sv_client, Q_atoi(Cmd_Argv(idx)), Cmd_Argv(idx + 1));
 	}
 
 	sv_client->process_pext = false;

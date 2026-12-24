@@ -1163,7 +1163,7 @@ static unsigned int SV_FTE2Extensions(void)
 	return svs.fteprotocolextensions2 | (SV_EntityCapacityRequiresRD() ? FTE_PEXT2_REPLACEMENTDELTAS : 0);
 }
 
-void SV_SetClientExtension(client_t *client, int protocol, unsigned int mask)
+void SV_SetClientExtension(client_t *client, int protocol, const char *value)
 {
 	unsigned int *extensions;
 	unsigned int supported;
@@ -1193,7 +1193,7 @@ void SV_SetClientExtension(client_t *client, int protocol, unsigned int mask)
 	if (client->process_pext && *extensions)
 		return;
 
-	*extensions = mask & supported;
+	*extensions = Q_atoi(value) & supported;
 	if (*extensions)
 		Con_DPrintf("%s extensions: 0x%x\n", name, *extensions);
 }
@@ -1710,9 +1710,10 @@ static void SVC_DirectConnect (void)
 	newcl->userid = SV_GenerateUserID();
 
 	// Each extension follows the connect line as a protocol/mask pair.
+	// FTE can send a string GUID alongside the numeric extension masks.
 	while (!msg_badread) {
 		Cmd_TokenizeString(MSG_ReadStringLine());
-		SV_SetClientExtension(newcl, Q_atoi(Cmd_Argv(0)), Q_atoi(Cmd_Argv(1)));
+		SV_SetClientExtension(newcl, Q_atoi(Cmd_Argv(0)), Cmd_Argv(1));
 	}
 	msg_badread = false;
 
