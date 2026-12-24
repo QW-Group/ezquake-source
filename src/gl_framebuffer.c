@@ -614,6 +614,10 @@ qbool GL_FramebufferEndWorldNormals(framebuffer_id id)
 	if (fb->samples && id == framebuffer_std_ms) {
 		// Resolve multi-samples
 		GL_MultiSamplingResolve(framebuffer_std_ms, framebuffer_std, fbtex_worldnormals, framebuffer_std_blit_ms, framebuffer_std_blit);
+
+		if (!GL_Available(glNamedFramebufferTexture) || !GL_Available(glBlitNamedFramebuffer)) {
+			GL_FramebufferStartUsing(id);
+		}
 	}
 	return true;
 }
