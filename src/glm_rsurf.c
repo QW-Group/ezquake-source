@@ -123,6 +123,7 @@ static int TEXTURE_UNIT_CAUSTICS;
 static int TEXTURE_UNIT_SKYBOX;
 static int TEXTURE_UNIT_SKYDOME_TEXTURE;
 static int TEXTURE_UNIT_SKYDOME_CLOUD_TEXTURE;
+static int TEXTURE_UNIT_SURFACES;
 
 // Without base instance (OpenGL < 4.2) each request is drawn on its own from the request
 // itself, so the indirect draw buffer isn't read.
@@ -144,6 +145,7 @@ static qbool GLM_CompileDrawWorldProgramImpl(r_program_id program_id, qbool alph
 	qbool skybox = r_skyboxloaded && !r_fastsky.integer;
 	qbool skydome = !skybox && !r_fastsky.integer && R_TextureReferenceIsValid(solidskytexture);
 	qbool skywind = skybox && Skywind_Active();
+	qbool geometry = (gl_outline.integer & 2) && GLM_WorldSurfaceDataReadable();
 
 	int drawworld_desiredOptions =
 		(detail_textures ? DRAW_DETAIL_TEXTURES : 0) |
@@ -157,7 +159,7 @@ static qbool GLM_CompileDrawWorldProgramImpl(r_program_id program_id, qbool alph
 		(r_drawflat.integer == 1 || r_drawflat.integer == 2 ? DRAW_FLATFLOORS : 0) |
 		(r_drawflat.integer == 1 || r_drawflat.integer == 3 ? DRAW_FLATWALLS : 0) |
 		(gl_textureless.integer ? DRAW_TEXTURELESS : 0) |
-		((gl_outline.integer & 2) && GL_VersionAtLeast(4, 3) ? DRAW_GEOMETRY : 0) |
+		(geometry ? DRAW_GEOMETRY : 0) |
 		(alpha_test ? DRAW_ALPHATESTED : 0) |
 		(skywind ? DRAW_SKYWIND : 0) |
 		(GL_Supported(R_SUPPORT_INSTANCED_RENDERING) ? DRAW_INSTANCED : 0);
@@ -218,8 +220,11 @@ static qbool GLM_CompileDrawWorldProgramImpl(r_program_id program_id, qbool alph
 			strlcat(included_definitions, va("#define SAMPLER_SKYDOME_TEXTURE %d\n", TEXTURE_UNIT_SKYDOME_TEXTURE), sizeof(included_definitions));
 			strlcat(included_definitions, va("#define SAMPLER_SKYDOME_CLOUDTEXTURE %d\n", TEXTURE_UNIT_SKYDOME_CLOUD_TEXTURE), sizeof(included_definitions));
 		}
-		if (gl_outline.integer & 2 && GL_VersionAtLeast(4, 3)) {
+		if (geometry) {
 			strlcat(included_definitions, "#define DRAW_GEOMETRY\n", sizeof(included_definitions));
+			if (!GL_ShaderBindingsSupported()) {
+				TEXTURE_UNIT_SURFACES = samplers++;
+			}
 		}
 		TEXTURE_UNIT_LIGHTMAPS = samplers++;
 		strlcat(included_definitions, va("#define SAMPLER_LIGHTMAP_TEXTURE %d\n", TEXTURE_UNIT_LIGHTMAPS), sizeof(included_definitions));
@@ -269,6 +274,9 @@ static qbool GLM_CompileDrawWorldProgramImpl(r_program_id program_id, qbool alph
 			}
 			R_ProgramUniform1i(base + 5, TEXTURE_UNIT_LIGHTMAPS);
 			R_ProgramUniform1iArrayBase(base + 6, material_sampler_units, TEXTURE_UNIT_MATERIAL);
+			if (geometry) {
+				R_ProgramUniform1i(base + 7, TEXTURE_UNIT_SURFACES);
+			}
 		}
 
 		R_ProgramSetCustomOptions(program_id, drawworld_desiredOptions);
@@ -332,6 +340,11 @@ static void GL_StartWorldBatch(qbool alphatest_enabled)
 
 		std_textures[TEXTURE_UNIT_SKYDOME_TEXTURE] = solidskytexture;
 		std_textures[TEXTURE_UNIT_SKYDOME_CLOUD_TEXTURE] = alphaskytexture;
+	}
+	if ((options & DRAW_GEOMETRY) && !GL_ShaderBindingsSupported()) {
+		extern texture_ref brushmodel_surface_texture;
+
+		std_textures[TEXTURE_UNIT_SURFACES] = brushmodel_surface_texture;
 	}
 	renderer.TextureUnitMultiBind(0, TEXTURE_UNIT_MATERIAL, std_textures);
 }

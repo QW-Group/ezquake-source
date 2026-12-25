@@ -337,8 +337,10 @@ void R_DeleteTextures(void)
 	{
 		extern texture_ref particletexture_array;
 		extern texture_ref aliasmodel_pose_texture;
+		extern texture_ref brushmodel_surface_texture;
 		R_TextureReferenceInvalidate(particletexture_array);
 		R_TextureReferenceInvalidate(aliasmodel_pose_texture);
+		R_TextureReferenceInvalidate(brushmodel_surface_texture);
 	}
 #endif
 
