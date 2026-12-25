@@ -78,6 +78,8 @@ typedef struct
 
 	double		physicstime;		// last time physics was run
 
+	qbool		postthinkpercommand;	// the mod asked for it, see EXT_PostThinkPerCommand
+
 	int			lastcheck;			// used by PF_checkclient
 	byte		*checkpvs;			// map-owned copy for the current checkclient selection
 	double		lastchecktime;			// for monster ai
