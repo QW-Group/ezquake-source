@@ -422,6 +422,8 @@ void SV_Map (qbool now)
 	// if now, change it
 	if (now)
 	{
+		char current_level[MAX_QPATH], current_entityfile[MAX_QPATH];
+
 		if (!changed)
 			return;
 
@@ -432,6 +434,10 @@ void SV_Map (qbool now)
 			Sys_Printf ("Can't find %s\n", expanded);
 			return;
 		}
+
+		// The mod can queue another map while SV_SpawnServer is still loading this one.
+		strlcpy (current_level, level, sizeof(current_level));
+		strlcpy (current_entityfile, entityfile, sizeof(current_entityfile));
 
 		if (sv.mvdrecording)
 			SV_MVDStop_f();
@@ -448,7 +454,7 @@ void SV_Map (qbool now)
 			date_t date;
 			SV_TimeOfDay(&date, "%a %b %d, %H:%M:%S %Y");
 			s = va("\\newmap\\%s\\\\\\\\%d-%d-%d %d:%d:%d\\\n",
-			       level,
+			       current_level,
 			       date.year,
 			       date.mon+1,
 			       //bliP: check me - date.mon or date.mon+1? existing code was date.mon+1
@@ -463,7 +469,7 @@ void SV_Map (qbool now)
 		}
 		// <-
 
-		SV_SpawnServer (level, !strcasecmp(Cmd_Argv(0), "devmap"), entityfile, false);
+		SV_SpawnServer (current_level, !strcasecmp(Cmd_Argv(0), "devmap"), current_entityfile, false);
 
 #ifdef SERVERONLY
 		SV_BroadcastCommand ("changing\n"

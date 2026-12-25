@@ -27,7 +27,7 @@
 #include "vm_local.h"
 #include "pr1vm.h"
 
-gameData_t gamedata;
+static gameData_t gamedata;
 extern field_t *fields;
 
 // 0 = pr1 (qwprogs.dat etc), 1 = native (.so/.dll), 2 = q3vm (.qvm), 3 = q3vm (.qvm) with JIT
@@ -242,7 +242,7 @@ void PR2_LoadEnts(char *data)
 //===========================================================================
 void PR2_GameStartFrame(qbool isBotFrame)
 {
-	if (isBotFrame && (!sv_vm || sv_vm->type == VMI_NONE || gamedata.APIversion < 15)) {
+	if (isBotFrame && (!sv_vm || sv_vm->type == VMI_NONE)) {
 		return;
 	}
 
@@ -642,7 +642,6 @@ void PR2_InitProg(void)
 
 	PR2_FS_Restart();
 
-	gamedata.APIversion = 0;
 	gamedata_ptr = (intptr_t) VM_Call(sv_vm, 2, GAME_INIT, (int)(sv.time * 1000), (int)time(NULL), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 	if (!gamedata_ptr) {
 		SV_Error("PR2_InitProg: gamedata == NULL");
@@ -658,10 +657,10 @@ void PR2_InitProg(void)
 		}
 	}
 
-	sv_vm->pr2_references = gamedata.APIversion >= 15 && (int)sv_pr2references.value;
+	sv_vm->pr2_references = (int)sv_pr2references.value != 0;
 #ifdef idx64
-	if (sv_vm->type == VMI_NATIVE && (!sv_vm->pr2_references || gamedata.APIversion < 15))
-		SV_Error("PR2_InitProg: Native prog must support sv_pr2references for 64bit mode (mod API version (%i should be 15+))", gamedata.APIversion);
+	if (sv_vm->type == VMI_NATIVE && !sv_vm->pr2_references)
+		SV_Error("PR2_InitProg: Native prog must support sv_pr2references for 64bit mode");
 #endif
 	pr_edict_size = gamedata.sizeofent;
 	Con_DPrintf("edict size %d\n", pr_edict_size);
@@ -670,13 +669,7 @@ void PR2_InitProg(void)
 	pr_globals = (float *)pr_global_struct;
 	LoadFields();
 
-	sv.max_edicts = MAX_EDICTS;
-	if (gamedata.APIversion >= 14) {
-		sv.max_edicts = min(sv.max_edicts, gamedata.maxentities);
-	}
-	else {
-		sv.max_edicts = min(sv.max_edicts, 512);
-	}
+	sv.max_edicts = min(MAX_EDICTS, gamedata.maxentities);
 }
 
 #endif /* USE_PR2 */
