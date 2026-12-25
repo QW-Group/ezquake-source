@@ -27,7 +27,7 @@
 #include "vm_local.h"
 #include "pr1vm.h"
 
-static gameData_t gamedata;
+gameData_t gamedata;
 extern field_t *fields;
 
 // 0 = pr1 (qwprogs.dat etc), 1 = native (.so/.dll), 2 = q3vm (.qvm), 3 = q3vm (.qvm) with JIT
@@ -642,6 +642,7 @@ void PR2_InitProg(void)
 
 	PR2_FS_Restart();
 
+	gamedata.APIversion = 0;
 	gamedata_ptr = (intptr_t) VM_Call(sv_vm, 2, GAME_INIT, (int)(sv.time * 1000), (int)time(NULL), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 	if (!gamedata_ptr) {
 		SV_Error("PR2_InitProg: gamedata == NULL");

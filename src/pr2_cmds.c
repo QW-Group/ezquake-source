@@ -33,6 +33,7 @@
 
 const char *pr2_ent_data_ptr;
 vm_t *sv_vm = NULL;
+extern gameData_t gamedata;
 #ifdef SV_HAS_CSQC
 extern sizebuf_t csqcmsgbuffer;
 #endif
@@ -1166,7 +1167,7 @@ MESSAGE WRITING
 
 
 #define	MSG_BROADCAST	0		// unreliable to all
-#define	MSG_ONE			1		// reliable to one (msg_entity)
+#define	MSG_ONE			1		// Deprecated: use MSG_MULTICAST for complete commands
 #define	MSG_ALL			2		// reliable to all
 #define	MSG_INIT		3		// write to the init string
 #define	MSG_MULTICAST	4		// for multicast()
@@ -1732,6 +1733,23 @@ void PF2_multicast(float x, float y, float z, int to)
 //(vec3_t o, int to)
 {
 	vec3_t o;
+
+	// GAME_INIT has not returned the mod's API version or globals yet.
+	if (!gamedata.APIversion) {
+		SZ_Clear(&sv.multicast);
+#ifdef SV_HAS_CSQC
+		sv.multicast_csqc = false;
+#endif
+		return;
+	}
+
+	// PR2 API 16/17 only supported modes 0-5 and hidden data at 7.
+	if (gamedata.APIversion < 18 && sv.multicast.cursize) {
+		if (to == 7)
+			to = MULTICAST_MVD_HIDDEN;
+		else if (to < MULTICAST_ALL || to > MULTICAST_PVS_R)
+			SV_Error("SV_Multicast: bad to:%i", to);
+	}
 
 	o[0] = x;
 	o[1] = y;

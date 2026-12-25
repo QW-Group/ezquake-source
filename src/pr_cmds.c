@@ -1796,7 +1796,7 @@ MESSAGE WRITING
 */
 
 #define	MSG_BROADCAST	0		// unreliable to all
-#define	MSG_ONE			1		// reliable to one (msg_entity)
+#define	MSG_ONE			1		// Deprecated: use MSG_MULTICAST for complete commands
 #define	MSG_ALL			2		// reliable to all
 #define	MSG_INIT		3		// write to the init string
 #define	MSG_MULTICAST	4		// for multicast()
@@ -2924,6 +2924,11 @@ static void PF_checkextension (void)
 #endif
 	char **pstr, *extension;
 	extension = G_STRING(OFS_PARM0);
+
+	if (!pr_nqprogs && !strcasecmp(extension, "FTE_QC_MULTICAST")) {
+		G_FLOAT(OFS_RETURN) = 1.0;
+		return;
+	}
 
 #ifdef SV_HAS_CSQC
 	if (SV_PointParticlesAvailable()) {
