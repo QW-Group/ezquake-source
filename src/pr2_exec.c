@@ -183,7 +183,7 @@ char *PR2_GetEntityString(string_t num)
 			return "";
 		if (sv_vm->pr2_references) {
 			const string_t *location = (const string_t *)PR2_EntityStringLocation(num, sizeof(string_t));
-			if (!location) {
+			if (!location || !*location) {
 				return "";
 			}
 			num = *location;
