@@ -829,8 +829,14 @@ typedef struct
 #define	MULTICAST_PHS_R			4
 #define	MULTICAST_PVS_R			5
 
-#define MULTICAST_KTX1_EXT      6  // Only send to those using ktx1 protocol extension (todo)
-#define MULTICAST_MVD_HIDDEN    7  // Insert into MVD stream only, as dem_multiple(0)
+#define	MULTICAST_ONE			6	// Target and tracking spectators
+#define	MULTICAST_ONE_R			7	// Same, reliable
+// 8 is reserved for FTE MULTICAST_INIT.
+#define	MULTICAST_ONE_NOSPECS	9	// Target only, no MVD or QTV
+#define	MULTICAST_ONE_R_NOSPECS	10	// Same, reliable
+
+#define	MULTICAST_KTX1_EXT		16	// Only send to those using ktx1 protocol extension (todo)
+#define	MULTICAST_MVD_HIDDEN	17	// Insert into MVD stream only, as dem_multiple(0)
 
 #define MAX_LOCALINFOS			10000
 // maps in localinfo {
@@ -902,6 +908,7 @@ extern char			master_rcon_password[128];
 
 /* Map-latched entity capacity policy. */
 extern cvar_t sv_maxedicts;
+extern cvar_t sv_mod_extensions;
 int SV_MapEdictCapacity(qbool map_loaded);
 qbool SV_EntityCapacityRequiresRD(void);
 

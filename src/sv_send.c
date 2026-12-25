@@ -429,11 +429,17 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 	qbool       reliable;
 	vec3_t      vieworg;
 	qbool       mvd_only = false;
+	int         target = 0;
+	qbool       nospecs = false;
 #ifdef SV_HAS_CSQC
 	qbool       csqc_only = false;
 	qbool       csqc_packet = false;
 #endif
 	const sizebuf_t *message;
+
+	// Ignore empty calls before validating the mode. Extended sounds can be RD-only.
+	if (!legacy->cursize && (!rd || !rd->cursize))
+		return;
 
 	reliable = false;
 
@@ -456,6 +462,27 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 	case MULTICAST_PVS:
 		mask = CM_LeafPVS (CM_PointInLeaf (origin));
 		break;
+
+	case MULTICAST_ONE:
+	case MULTICAST_ONE_R:
+	case MULTICAST_ONE_NOSPECS:
+	case MULTICAST_ONE_R_NOSPECS:
+	{
+		int offset = PR_GLOBAL(msg_entity);
+
+		// msg_entity is a byte offset. Validate it before indexing a slot.
+		if (offset <= 0 || offset > MAX_CLIENTS * pr_edict_size || offset % pr_edict_size)
+			return;
+		target = NUM_FOR_EDICT(PROG_TO_EDICT(offset));
+		if (target < 1 || target > MAX_CLIENTS || svs.clients[target - 1].state != cs_spawned)
+			return;
+
+		reliable = to == MULTICAST_ONE_R || to == MULTICAST_ONE_R_NOSPECS;
+		nospecs = to == MULTICAST_ONE_NOSPECS || to == MULTICAST_ONE_R_NOSPECS;
+		mask = NULL;
+		break;
+	}
+
 	case MULTICAST_MVD_HIDDEN:
 		mask = NULL;
 		mvd_only = true;
@@ -467,6 +494,9 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 	}
 
 #ifdef SV_HAS_CSQC
+	if (csqc == SV_MULTICAST_PEXT_CSQC && reliable)
+		SV_FlushReliableDatagram();
+
 	// A CSQC packet (svc_fte_cgamepacket) is the whole multicast when it is the
 	// first byte of the buffer (the byte before any payload is always the svc
 	// code, so this can never false-positive on payload). Detect it here as well
@@ -491,6 +521,8 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 		int trackent = 0;
 
 		if (client->state != cs_spawned)
+			continue;
+		if (target && j + 1 != target && (nospecs || !client->spectator || client->spec_track != target))
 			continue;
 		if (SV_SkipCommsBotMessage(client))
 			continue;
@@ -574,13 +606,21 @@ inrange:
 #endif
 			if (reliable || (cl_reliable_key && *cl_reliable_key && strcmp("0", Info_Get(&client->_userinfo_ctx_, cl_reliable_key))))
 			{
+				// ClientReliableCheckBlock reserves one extra byte.
+				if (target && len >= client->netchan.message.maxsize) {
+					Con_DPrintf("SV_Multicast: %d bytes too large for %s\n", len, client->name);
+					continue;
+				}
 				ClientReliableCheckBlock(client, len);
 				ClientReliableWrite_SZ(client, data, len);
 			}
-			else
+			else if (!target || len <= client->datagram.maxsize - client->datagram.cursize)
 				SZ_Write (&client->datagram, data, len);
 		}
 	}
+
+	if (nospecs)
+		return;
 
 	if (sv.mvdrecording && (!extended_sound || legacy->cursize
 	    || (demo.recorder.fteprotocolextensions & FTE_PEXT_SOUNDDBL)
@@ -605,8 +645,9 @@ inrange:
 			// the MVD/QTV stream
 		}
 #endif
-		else if (reliable) {
-			if (MVDWrite_Begin(dem_all, 0, message->cursize)) {
+		else if (target || reliable) {
+			// A single POV record also serves all spectators tracking the target.
+			if (MVDWrite_Begin(target ? dem_single : dem_all, target ? target - 1 : 0, message->cursize)) {
 				MVD_SZ_Write(message->data, message->cursize);
 			}
 		}
@@ -654,9 +695,6 @@ when sv_mvd_csqc gave it the extension.
 */
 void SV_PextCSQCMulticast(vec3_t origin, int to, const sizebuf_t *legacy, const sizebuf_t *rd)
 {
-	if (to == MULTICAST_ALL_R || to == MULTICAST_PHS_R || to == MULTICAST_PVS_R) {
-		SV_FlushReliableDatagram();
-	}
 	SV_MulticastExFiltered(origin, to, NULL, false, legacy, rd, SV_MULTICAST_PEXT_CSQC);
 }
 #endif

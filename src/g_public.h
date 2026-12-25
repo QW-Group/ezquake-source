@@ -30,9 +30,18 @@
 //
 // g_public.h -- game module information visible to server
 
-#define	GAME_API_VERSION	17
+#define	GAME_API_VERSION	18
 
 /*
+ * Changes in GAME_API_VERSION 18:
+ * - Set msg_entity, write a complete command to MSG_MULTICAST and call
+ *   multicast once. ONE (6) and ONE_R (7) include tracking spectators
+ *   and record the target's POV. ONE_NOSPECS (9) and ONE_R_NOSPECS (10)
+ *   only reach the target. The _R variants use reliable delivery.
+ * - MSG_ONE is deprecated. Separate writes can cross reliable blocks.
+ * - KTX1_EXT and MVD_HIDDEN move to 16 and 17. During GAME_INIT the
+ *   server discards multicast calls until the mod returns its API version.
+ *
  * Changes in GAME_API_VERSION 17:
  * - GAME_EDICT_CSQCSEND (200) and GAME_QCREQUEST exports for CSQC
  * - clientstat/pointerstat/setsendneeded extensions via G_Map_Extension

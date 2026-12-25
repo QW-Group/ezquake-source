@@ -532,6 +532,10 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	// which determines how big each edict is
 	// and allocate edicts
 	PR_LoadProgs ();
+
+	// NetQuake writes bypass sv.multicast, so only QW QuakeC and PR2
+	// can advertise HIDDEN (bit 2).
+	Cvar_SetROM(&sv_mod_extensions, pr_nqprogs ? "0" : "2");
 #ifdef WITH_NQPROGS
 	PR_InitPatchTables();
 #endif
