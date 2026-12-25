@@ -150,7 +150,7 @@ void StatsGrid_Init(stats_weight_grid_t **grid,
 	(*grid)->hold_threshold						= hold_threshold;
 }
 
-#define STATS_MAX_IMPORTANT_ENTS	16
+#define STATS_MAX_IMPORTANT_ENTS	64
 
 void StatsGrid_ResetHoldItemsOrder(void)
 {
@@ -224,11 +224,8 @@ void StatsGrid_InitHoldItems(void)
 	// Buffer.
 	stats_entity_t temp_ents[STATS_MAX_IMPORTANT_ENTS];
 
-	// Entities (weapons and such). cl_main.c
-	extern visentlist_t cl_visents;
-
-	// Don't create the list before we have any entities to work with.
-	if(cl_visents.count <= 0)
+	// Don't create the list before the server has sent all the baselines.
+	if(cls.state < ca_active)
 	{
 		return;
 	}
@@ -241,58 +238,67 @@ void StatsGrid_InitHoldItems(void)
 		return;
 	}
 
-	// Go through the entities and check for the important ones
-	// and save their name and location.
-	for (i = 0; i < cl_visents.count && (ents_count < STATS_MAX_IMPORTANT_ENTS); i++)
+	// Go through the baselines and check for the important entities
+	// and save their name and location. The entities that are visible
+	// now can't be used for this, any item could be picked up already.
+	for (i = 0; i < CL_MAX_EDICTS && (ents_count < STATS_MAX_IMPORTANT_ENTS); i++)
 	{
-		if(cl_visents.list[i].ent.model->modhint == MOD_PENT)
+		const entity_state_t *baseline = &cl_entities[i].baseline;
+		const model_t *model = cl.model_precache[baseline->modelindex];
+
+		if(model == NULL)
+		{
+			continue;
+		}
+
+		if(model->modhint == MOD_PENT)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "PENT", ++pent_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_QUAD)
+		else if(model->modhint == MOD_QUAD)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "QUAD", ++quad_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_RING)
+		else if(model->modhint == MOD_RING)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "RING", ++ring_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_SUIT)
+		else if(model->modhint == MOD_SUIT)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "SUIT", ++suit_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_ROCKETLAUNCHER)
+		else if(model->modhint == MOD_ROCKETLAUNCHER)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "RL", ++rl_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_LIGHTNINGGUN)
+		else if(model->modhint == MOD_LIGHTNINGGUN)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "LG", ++lg_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_GRENADELAUNCHER)
+		else if(model->modhint == MOD_GRENADELAUNCHER)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "GL", ++gl_count);
 		}
-		else if(!strcmp(cl_visents.list[i].ent.model->name, "progs/g_nail2.mdl"))
+		else if(!strcmp(model->name, "progs/g_nail2.mdl"))
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "SNG", ++sng_count);
 		}
-		else if (cl_visents.list[i].ent.model->modhint == MOD_MEGAHEALTH)
+		else if (model->modhint == MOD_MEGAHEALTH)
 		{
 			// Megahealth.
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "MH", ++mega_count);
 		}
-		else if (cl_visents.list[i].ent.model->modhint == MOD_ARMOR)
+		else if (model->modhint == MOD_ARMOR)
 		{
-			if(cl_visents.list[i].ent.skinnum == 0)
+			if(baseline->skinnum == 0)
 			{
 				StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "GA", ++ga_count);
 			}
-			else if(cl_visents.list[i].ent.skinnum == 1)
+			else if(baseline->skinnum == 1)
 			{
 				StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "YA", ++ya_count);
 			}
-			else if(cl_visents.list[i].ent.skinnum == 2)
+			else if(baseline->skinnum == 2)
 			{
 				StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "RA", ++ra_count);
 			}
@@ -308,7 +314,9 @@ void StatsGrid_InitHoldItems(void)
 		}
 
 		// Copy the position of the entity into the buffer.
-		VectorCopy(cl_visents.list[i].ent.origin, temp_ents[ents_count].origin);
+		VectorCopy(baseline->origin, temp_ents[ents_count].origin);
+
+		temp_ents[ents_count].number = i;
 
 		// Reset the team values.
 		temp_ents[ents_count].teams_hold_count[STATS_TEAM1] = 0;
@@ -347,6 +355,16 @@ void StatsGrid_InitHoldItems(void)
 		int current = strlen(stats_important_ents->list[i].name);
 		stats_important_ents->longest_name = max(current, stats_important_ents->longest_name);
 	}
+}
+
+// The baselines also have items that the game doesn't use: the mod can turn off
+// the powerups before a match, or take items off the map when it starts. So an
+// item is only in use if the server has sent it since the start of the match.
+qbool StatsGrid_HoldItemInUse(const stats_entity_t *item)
+{
+	const centity_t *cent = &cl_entities[item->number];
+
+	return cent->sequence > cl.gamestartsequence && cent->current.modelindex == cent->baseline.modelindex;
 }
 
 void StatsGrid_InitTeamNames(stats_weight_grid_t *grid)
@@ -1196,6 +1214,10 @@ void SCR_HUD_DrawTeamHoldInfo(hud_t *hud)
 			// Don't draw outside the specified height.
 			if ((_y - y) + 8 * hud_teamholdinfo_scale->value > height) {
 				break;
+			}
+
+			if (!StatsGrid_HoldItemInUse(&stats_important_ents->list[i])) {
+				continue;
 			}
 
 			// If the item isn't of the specified type, then skip it.
