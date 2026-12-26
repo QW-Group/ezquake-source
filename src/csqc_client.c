@@ -8603,6 +8603,15 @@ static void CSQC_Client_AddSolidBrushes(pr1vm_t *vm, int skipslot)
 	}
 }
 
+// After CL_SetSolidEntities: what the module moves itself is not in the packet, and the
+// engine's prediction would have a player who stands on it fall through it.
+void CSQC_Client_SetSolidEntities(void)
+{
+	if (s_csqc.loaded && s_csqc.inited && !s_csqc.errored) {
+		CSQC_Client_AddSolidBrushes(&s_csqc.vm, 0);
+	}
+}
+
 void CSQC_Client_RunPlayerPhysics(int entnum)
 {
 	extern vec3_t player_mins, player_maxs;

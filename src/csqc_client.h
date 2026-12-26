@@ -146,6 +146,7 @@ void CSQC_Client_DeltaListen(const char *model, int func, int flags);
 // MASK_DELTA: a delta callback returning !=0 means the engine does not draw the
 // entity (the module draws it via #301); getters for cl_ents.c.
 qbool CSQC_Client_DeltaPlayerOwned(int pnum);
+void CSQC_Client_SetSolidEntities(void);
 qbool CSQC_Client_DeltaEntityOwned(int number);
 qbool CSQC_Client_DeltaEntitySlot(int slot); // arena slot the entity bridge maps to a packet entity
 qbool CSQC_Client_DeltaSlot(int slot); // arena slot either bridge (players or packet entities) maps
