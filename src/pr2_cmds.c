@@ -1629,6 +1629,7 @@ void PF2_infokey(int e1, char *key, char *valbuff, int sizebuff)
 				|| !strcmp(key, "*ping_current")
 				|| !strcmp(key, "*userid") || !strncmp(key, "login", 6)
 				|| !strcmp(key, "*VIP") || !strcmp(key, "*state")
+				|| !strcmp(key, "*iscuffed")
 				|| !strcmp(key, "netname")
 				|| !strcmp(key, "mapname") || !strcmp(key, "modelname")
 				|| !strcmp(key, "version") || !strcmp(key, "servername")
@@ -1696,6 +1697,8 @@ void PF2_infokey(int e1, char *key, char *valbuff, int sizebuff)
 			snprintf(ov, sizeof(ov), "%d", cl->vip);
 		else if (!strcmp(key, "netname"))
 			value = cl->name;
+		else if (!strcmp(key, "*iscuffed")) // FTE's name; the test that takes the attack button and the impulse in SV_RunCmd
+			value = (cl->cuff_time > curtime) ? "1" : "";
 		else if (!strcmp(key, "*state"))
 		{
 			switch (cl->state)
