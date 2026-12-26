@@ -325,15 +325,10 @@ static float Draw_StringBase(float x, float y, const char *text, clrinfo_t *colo
 		return 0;
 	}
 
-	// Make sure we set the color from scratch so that the 
-	// overall opacity is applied properly.
-	rgba[0] = rgba[1] = rgba[2] = rgba[3] = 255;
-	if (Draw_ColoredTextEnabled() && color_count > 0) {
-		COLOR_TO_RGBA(color[0].c, rgba);
-	}
-
 	// Draw the string.
 	R_Draw_StringBase_StartString(x, y, scale);
+	// Not Draw_SetColor, alpha also applies when colored text is turned off.
+	cache_currentColor[3] = 255 * bound(0, alpha, 1);
 	for (i = 0; text[i]; i++) {
 		// If we didn't get a color array, check for color codes in the text instead.
 		if (!color) {
@@ -377,9 +372,8 @@ static float Draw_StringBase(float x, float y, const char *text, clrinfo_t *colo
 		else if (Draw_ColoredTextEnabled() && (color_index < color_count) && (i == color[color_index].i)) {
 			// Change color if the color array tells us this index should have a new color.
 
-			// Set the new color if it's not the same as the last. The first one is
-			// always set, so that the opacity is applied to white text too.
-			if (color_index == 0 || color[color_index].c != last_color) {
+			// Set the new color if it's not the same as the last.
+			if (color[color_index].c != last_color) {
 				last_color = color[color_index].c;
 				COLOR_TO_RGBA(color[color_index].c, rgba);
 				rgba[3] = 255 * alpha;
