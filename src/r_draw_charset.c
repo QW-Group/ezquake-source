@@ -395,12 +395,17 @@ static float Draw_StringBase(float x, float y, const char *text, clrinfo_t *colo
 			curr_char |= 128;
 		}
 
+		int image_position = Draw_ImagePosition();
+
 		// Draw the character but don't apply overall opacity, we've already done that
 		// And don't update the glstate, we've done that also!
 		char_width = Draw_CharacterBaseW(x, y, curr_char, scale, false, bigchar, false, proportional);
 
 		if (max_x && x + char_width > max_x) {
-			R_UndoLastCharacter();
+			// A space adds no image, there is nothing to undo then.
+			if (Draw_ImagePosition() > image_position) {
+				R_UndoLastCharacter();
+			}
 			break;
 		}
 
