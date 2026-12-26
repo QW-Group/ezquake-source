@@ -2438,7 +2438,7 @@ void CL_Init (void)
 
 	cls.state = ca_disconnected;
 	cls.min_fps = 999999;
-	cls.max_frametime = 1;
+	cls.max_frametime = 0;
 
 	SZ_Init(&cls.cmdmsg, cls.cmdmsg_data, sizeof(cls.cmdmsg_data));
 	cls.cmdmsg.allowoverflow = true;
@@ -2636,8 +2636,16 @@ void CL_CalcFPS(void)
 {
 	double t = Sys_DoubleTime();
 	perfinfo_t* stats = &cls.fps_stats;
-	double frametime = stats->last_run_time == 0 ? 0 : t - stats->last_run_time;
-	double time_since_snapshot = (t - stats->last_snapshot_time);
+	double frametime, time_since_snapshot;
+
+	if (cls.framecount <= 1) {
+		// First frame, or a config before it: don't count the client's start as a slow frame
+		stats->last_run_time = t;
+		stats->last_snapshot_time = t;
+		stats->fps_count = 0;
+	}
+	frametime = t - stats->last_run_time;
+	time_since_snapshot = (t - stats->last_snapshot_time);
 	stats->last_run_time = t;
 
 	// Average over previous second
