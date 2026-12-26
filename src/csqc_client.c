@@ -99,7 +99,7 @@ typedef struct csqc_client_state_s {
 	int field_entnum; // float word of the .entnum field in entvars (or -1)
 	// #347: standard physics field offsets (or -1).
 	int f_origin, f_velocity, f_angles, f_mins, f_maxs;
-	int f_movetype, f_flags, f_gravity, f_pmove_flags;
+	int f_movetype, f_flags, f_gravity, f_pmove_flags, f_teleport_time;
 	int f_modelindex, f_skin; // #371 player/delta bridge (raw state fields)
 	int f_frame, f_effects, f_colormap, f_drawmask; // #371 bridge (raw state fields)
 	int f_frame1time, f_frame2time; // #371 bridge frame blend (or -1)
@@ -6136,7 +6136,7 @@ static qbool CSQC_Client_Load(const char *path)
 	s_csqc.global_physics_mode = -1;
 	s_csqc.field_entnum = -1;
 	s_csqc.f_origin = s_csqc.f_velocity = s_csqc.f_angles = s_csqc.f_mins = s_csqc.f_maxs = -1;
-	s_csqc.f_movetype = s_csqc.f_flags = s_csqc.f_gravity = s_csqc.f_pmove_flags = -1;
+	s_csqc.f_movetype = s_csqc.f_flags = s_csqc.f_gravity = s_csqc.f_pmove_flags = s_csqc.f_teleport_time = -1;
 	s_csqc.f_modelindex = s_csqc.f_skin = -1;
 	s_csqc.f_frame = s_csqc.f_effects = s_csqc.f_colormap = s_csqc.f_drawmask = -1;
 	s_csqc.f_frame1time = s_csqc.f_frame2time = -1;
@@ -6294,6 +6294,7 @@ static qbool CSQC_Client_Load(const char *path)
 	s_csqc.f_flags = CSQC_Client_FindField(vm, "flags");
 	s_csqc.f_gravity = CSQC_Client_FindField(vm, "gravity");
 	s_csqc.f_pmove_flags = CSQC_Client_FindField(vm, "pmove_flags");
+	s_csqc.f_teleport_time = CSQC_Client_FindField(vm, "teleport_time");
 	s_csqc.f_modelindex = CSQC_Client_FindField(vm, "modelindex");
 	s_csqc.f_skin = CSQC_Client_FindField(vm, "skin");
 	s_csqc.f_frame = CSQC_Client_FindField(vm, "frame");
@@ -8510,8 +8511,8 @@ cl_pred.c):
 - the solid set is rebuilt inside the call (CL_SetSolidEntities + Players + the
   module's SOLID_BSP brush entities at their .origin, unrotated; a deltalisten
   packet entity is in it once, as its packet entry); entity fields
-  .mins/.maxs/.gravity/.pmove_flags/.flags; writes .origin/.velocity/.angles,
-  .flags (FL_ONGROUND), .pmove_flags (PMF_JUMP_HELD);
+  .mins/.maxs/.gravity/.pmove_flags/.flags/.teleport_time; writes .origin/.velocity/.angles,
+  .flags (FL_ONGROUND), .pmove_flags (PMF_JUMP_HELD), .teleport_time (jump out of water);
 - chunks <=50 ms (as cl_pred.c).
 
 Limits of the QW PM:
@@ -8709,7 +8710,9 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	}
 	pmove.jump_held = (s_csqc.f_pmove_flags >= 0) ? ((Q_ftoi(base[s_csqc.f_pmove_flags]) & CSQC_PMF_JUMP_HELD) != 0) : false;
 	pmove.jump_msec = 0;
-	pmove.waterjumptime = 0;
+	// As the server does (SV_RunCmd), .teleport_time holds what is left of a jump out of
+	// water, so a module that replays several commands carries it from one to the next.
+	pmove.waterjumptime = (s_csqc.f_teleport_time >= 0) ? max(0, base[s_csqc.f_teleport_time]) : 0;
 
 	// The server-sent entgravity belongs to the viewed player only.
 	movevars.entgravity = (skipnum == cl.viewplayernum + 1) ? cl.entgravity : 1;
@@ -8764,6 +8767,9 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	}
 	if (s_csqc.f_pmove_flags >= 0) {
 		base[s_csqc.f_pmove_flags] = (float)(pmove.jump_held ? CSQC_PMF_JUMP_HELD : 0);
+	}
+	if (s_csqc.f_teleport_time >= 0) {
+		base[s_csqc.f_teleport_time] = pmove.waterjumptime;
 	}
 
 	VectorCopy(saved_mins, player_mins);
@@ -9211,7 +9217,7 @@ void CSQC_Client_Disconnect(void)
 	s_csqc.global_physics_mode = -1;
 	s_csqc.field_entnum = -1;
 	s_csqc.f_origin = s_csqc.f_velocity = s_csqc.f_angles = s_csqc.f_mins = s_csqc.f_maxs = -1;
-	s_csqc.f_movetype = s_csqc.f_flags = s_csqc.f_gravity = s_csqc.f_pmove_flags = -1;
+	s_csqc.f_movetype = s_csqc.f_flags = s_csqc.f_gravity = s_csqc.f_pmove_flags = s_csqc.f_teleport_time = -1;
 	s_csqc.f_modelindex = s_csqc.f_skin = -1;
 	s_csqc.f_frame = s_csqc.f_effects = s_csqc.f_colormap = s_csqc.f_drawmask = -1;
 	s_csqc.f_frame1time = s_csqc.f_frame2time = -1;
