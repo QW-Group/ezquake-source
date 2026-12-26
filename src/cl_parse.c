@@ -4773,6 +4773,7 @@ void CL_ParseServerMessage (void)
 	}
 
 	CL_SetSolidEntities ();
+	CSQC_Client_SetSolidEntities(true);
 }
 
 static void CL_DemoMessageBufferOverflow(struct sizebuf_s* buf, int length)
