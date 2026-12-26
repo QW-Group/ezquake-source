@@ -2157,6 +2157,14 @@ static void SV_Say (qbool team)
 		return;
 	}
 
+	// a mod that handles say itself returns before the flood protection below,
+	// so a muted client is refused before the mod is asked.
+	if (curtime < sv_client->lockedtill)
+	{
+		SV_ClientPrintf(sv_client, PRINT_CHAT, "You can't talk for %d more seconds\n", (int) (sv_client->lockedtill - curtime));
+		return;
+	}
+
 	// try handle say in the mod.
 	SV_EndRedirect ();
 
@@ -2180,10 +2188,6 @@ static void SV_Say (qbool team)
 	}
 
 	if (fp_messages) {
-		if (curtime < sv_client->lockedtill) {
-			SV_ClientPrintf(sv_client, PRINT_CHAT, "You can't talk for %d more seconds\n", (int) (sv_client->lockedtill - curtime));
-			return;
-		}
 		tmp = sv_client->whensaidhead - fp_messages + 1;
 		if (tmp < 0)
 			tmp = 10+tmp;
