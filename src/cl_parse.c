@@ -456,7 +456,7 @@ int CL_CalcNetStatistics(
     res->lost_netlimit = lost_netlimit * 100.0 / (q-p);
     res->lost_lost     = lost_lost     * 100.0 / samples_sent;
     res->lost_rate     = lost_rate     * 100.0 / samples_sent;
-    res->bandwidth_in  = lost_delta    * 100.0 / samples_sent;
+    res->lost_delta    = lost_delta    * 100.0 / samples_sent;
 
     res->size_out = size_sent      / (float)samples_sent;
     res->size_in  = size_received  / (float)samples_received;
