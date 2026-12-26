@@ -249,14 +249,15 @@ static qbool FontCreate(int grouping, const char* userpath)
 	COM_DefaultExtension(path, ".ttf", sizeof(path));
 
 	error = ezFT_New_Face(library, path, 0, &face);
-	if (error == FT_Err_Unknown_File_Format) {
-		Con_Printf("Font file found, but format is unsupported\n");
-		ezCloseFTDLL(dll);
-		return false;
-	}
-	else if (error) {
-		Con_Printf("Font file could not be opened\n");
-		Con_Printf("> Attempted path: %s\n", path);
+	if (error) {
+		if (error == FT_Err_Unknown_File_Format) {
+			Con_Printf("Font file found, but format is unsupported\n");
+		}
+		else {
+			Con_Printf("Font file could not be opened\n");
+			Con_Printf("> Attempted path: %s\n", path);
+		}
+		ezFT_Done_FreeType(library);
 		ezCloseFTDLL(dll);
 		return false;
 	}
