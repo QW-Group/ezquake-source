@@ -56,6 +56,11 @@ qbool CL_CheckServerCommand (void);
 qbool CSQC_Client_ConsoleCommand(const char *line);
 #endif
 
+#ifdef SERVERONLY
+// Returns true if the ConsoleCmd function of QuakeC progs handled the line.
+qbool PR_ConsoleCmd(const char *line);
+#endif
+
 static void Cmd_ExecuteStringEx (cbuf_t *context, char *text);
 static int gtf = 0; // global trigger flag
 
@@ -2352,7 +2357,13 @@ checkaliases:
 	}
 #endif
 
-#ifndef SERVERONLY
+#ifdef SERVERONLY
+	// As in MVDSV, a command the server does not know is offered to the ConsoleCmd
+	// function of QuakeC progs; if handled, the "Unknown command" message below is
+	// not printed. Without such a function the helper returns false.
+	if (PR_ConsoleCmd(text_exp))
+		goto done;
+#else
 	if (!cl_warncmd.integer && !developer.integer)
 		goto done;
 #endif

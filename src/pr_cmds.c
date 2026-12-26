@@ -1017,6 +1017,13 @@ void PF_tokenize (void)
 	G_FLOAT(OFS_RETURN) = Cmd_ArgcEx(&pr1_tokencontext);
 }
 
+// ConsoleCmd takes no parameters: the progs read the console line with argc()
+// and argv(), which use the word list of tokenize() and not the engine's own.
+void PR1_TokenizeConsoleCmd(const char *line)
+{
+	Cmd_TokenizeStringEx(&pr1_tokencontext, line);
+}
+
 // void(entity e, string s) clientcommand = #440
 // Runs a command that SV_ParseClientCommand did not handle itself.
 static void PF_clientcommand(void)
