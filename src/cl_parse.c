@@ -3562,8 +3562,10 @@ void CL_ParseStufftext (void)
 		}
 	}
 
-	// Any processing after this point will be ignored if not tracking the target player
-	if (cls.state == ca_active && CL_Demo_SkipMessage(true))
+	// Any processing after this point will be ignored if not tracking the target player.
+	// Weapon stats are the exception: each line names its player, and a skipped one would
+	// leave the old numbers until that player uses the weapon again.
+	if (cls.state == ca_active && CL_Demo_SkipMessage(true) && strncmp(s, "//wps ", sizeof("//wps ") - 1))
 		return;
 
 	if (!strncmp(s, "//wps ", sizeof("//wps ") - 1) || !strncmp(s, "alias ", 6) || !strncmp(s, "cmd mapslist_dl ", sizeof("cmd mapslist_dl ") - 1) || !strncmp(s, "cmd cmdslist_dl ", sizeof("cmd cmdslist_dl ") - 1)) {
