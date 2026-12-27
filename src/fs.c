@@ -55,14 +55,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 #endif
 
-#ifdef EZQUAKE_CMDLINE_PARAMS_H
-#define FS_BASEDIR_ARGUMENT cmdline_param_filesystem_basedir
-#define FS_GAME_ARGUMENT cmdline_param_filesystem_game
-#else
-#define FS_BASEDIR_ARGUMENT "-basedir"
-#define FS_GAME_ARGUMENT "-game"
-#endif
-
 static void FS_RebuildFSHash(void);
 static qbool FS_HasSafePathComponents(const char *path);
 static void FS_RefreshFSCache_f(void);
@@ -860,17 +852,13 @@ void FS_InitFilesystemEx( qbool guess_cwd ) {
 	}
 	else
 #endif
-	if ((i = COM_CheckParm(FS_BASEDIR_ARGUMENT)) && i < COM_Argc() - 1) {
+	if ((i = COM_CheckParm(cmdline_param_filesystem_basedir)) && i < COM_Argc() - 1) {
 		// -basedir <path>
 		// Overrides the system supplied base directory (under id1)
 		strlcpy (com_basedir, COM_Argv(i + 1), sizeof(com_basedir));
 	}
 	else {
-#ifdef EZQUAKE_CMDLINE_PARAMS_H
 		Sys_getcwd(com_basedir, sizeof(com_basedir) - 1);
-#else
-		strlcpy(com_basedir, ".", sizeof(com_basedir));
-#endif
 	}
 
 	for (i = 0; i < (int) strlen(com_basedir); i++)
@@ -948,7 +936,7 @@ void FS_InitFilesystemEx( qbool guess_cwd ) {
 #endif
 
 	// the user might want to override default game directory
-	if (!(i = COM_CheckParm(FS_GAME_ARGUMENT))) {
+	if (!(i = COM_CheckParm(cmdline_param_filesystem_game))) {
 		i = COM_FindParm("+gamedir");
 	}
 	if (i && i < COM_Argc() - 1 && !FS_SetGamedir(COM_Argv(i + 1), true)) {
@@ -1486,11 +1474,9 @@ vfsfile_t *FS_OpenVFSLocated(const char *filename, relativeto_t relativeto, fs_l
 	return FS_OpenVFSInternal(filename, "rb", relativeto, true, NULL, location);
 }
 
-#ifdef EZQUAKE_CMDLINE_PARAMS_H
-#define CHUNK 16384
-#endif
-
 #if defined(WITH_ZLIB) && !defined(SERVERONLY)
+
+#define CHUNK 16384
 
 int FS_GZipPack(char *source_path, char *destination_path)
 {
@@ -1852,15 +1838,9 @@ void FS_InitModuleFS (void)
 	Cmd_AddCommand("fs_dir", FS_Dir_f);
 	Cmd_AddCommand("fs_locate", FS_Locate_f);
 	Cmd_AddCommand("fs_search", FS_ListFiles_f);
-#ifdef EZQUAKE_CMDLINE_PARAMS_H
 	Cmd_AddLegacyCommand("path", "fs_path");
 	Cmd_AddLegacyCommand("dir", "fs_dir");
 	Cmd_AddLegacyCommand("locate", "fs_locate");
-#else
-	Cmd_AddCommand("path", FS_Path_f);
-	Cmd_AddCommand("dir", FS_Dir_f);
-	Cmd_AddCommand("locate", FS_Locate_f);
-#endif
 
 	Cvar_SetCurrentGroup(CVAR_GROUP_FILESYSTEM);
 	Cvar_Register(&fs_cache);
@@ -2189,7 +2169,7 @@ qbool FS_FileInGameDir(const char *filename)
 // True when the game directory was named with -game on the command line.
 qbool FS_GameDirFromGameParm(void)
 {
-	return COM_CheckParm(FS_GAME_ARGUMENT) != 0;
+	return COM_CheckParm(cmdline_param_filesystem_game) != 0;
 }
 
 #ifndef SERVERONLY

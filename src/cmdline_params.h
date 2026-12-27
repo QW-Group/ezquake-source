@@ -1,6 +1,4 @@
-
-#ifndef EZQUAKE_CMDLINE_PARAMS_H
-#define EZQUAKE_CMDLINE_PARAMS_H
+#pragma once
 
 #define CMDLINE_DEF(x, str) cmdline_param_ ## x
 
@@ -10,6 +8,3 @@ typedef enum {
 } cmdline_param_id;
 
 #undef CMDLINE_DEF
-
-#endif // EZQUAKE_CMDLINE_PARAMS_H
-
