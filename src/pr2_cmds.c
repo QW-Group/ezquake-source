@@ -1997,102 +1997,82 @@ static int GetFileList_Compare (const void *p1, const void *p2)
 #define FILELIST_WITH_PATH		(1<<1) // include path to file
 #define FILELIST_WITH_EXT		(1<<2) // include extension of file
 
-intptr_t PF2_FS_GetFileList(char *path, char *ext,
-			char *listbuff, intptr_t buffsize, intptr_t flags)
+static int PF2_FS_GetFileList(const char *path, const char *ext, char *out, size_t remaining, intptr_t flags)
 {
-//	extern	searchpath_t *com_searchpaths; // evil, because this must be used in fs.c only...
-	char	*gpath = NULL;
+	char *list[MAX_DIRFILES];
+	char *gpath = NULL;
+	char directory[MAX_OSPATH], fullpath[MAX_OSPATH];
+	size_t path_len;
+	int count = 0, written = 0;
+	int i;
 
-	char 	*list[MAX_DIRFILES];
-	const 	int	list_cnt = sizeof(list) / sizeof(list[0]);
+	*out = 0;
+	if (strstr(path, "..") || strstr(path, "::")) {
+		return 0;
+	}
 
-	dir_t	dir;
+	// Ignore trailing separators before checking whether the directory fits.
+	path_len = strlen(path);
+	while (path_len && IS_SLASH(path[path_len - 1])) {
+		path_len--;
+	}
+	if (path_len >= sizeof(directory)) {
+		return 0;
+	}
 
-//	searchpath_t *search;
-	char	netpath[MAX_OSPATH], *fullname;
+	while (count < MAX_DIRFILES && (gpath = FS_NextPath(gpath))) {
+		dir_t dir;
 
-	char	*dirptr;
-
-	int numfiles = 0;
-	int i, j;
-
-	memset(list, 0, sizeof(list));
-
-	dirptr   = listbuff;
-	*dirptr  = 0;
-
-	if (strstr( path, ".." ) || strstr( path, "::" ))
-		return 0; // do not allow relative paths
-
-	// search through the path, one element at a time
-	for (i = 0, gpath = NULL; i < list_cnt && ( gpath = FS_NextPath( gpath ) ); )
-	{
-		// if FILELIST_GAMEDIR_ONLY set then search in gamedir only
-		if ((flags & FILELIST_GAMEDIR_ONLY) && strcmp(gpath, fs_gamedir))
+		if ((flags & FILELIST_GAMEDIR_ONLY) && strcmp(gpath, fs_gamedir)) {
 			continue;
+		}
+		if (!FS_FormatOSPath(directory, sizeof(directory), "%s%s%.*s", gpath, path_len ? "/" : "", (int)path_len, path)) {
+			continue;
+		}
 
-		snprintf (netpath, sizeof (netpath), "%s/%s", gpath, path);
+		dir = Sys_listdir_no_metadata(directory, ext);
+		for (i = 0; i < dir.numfiles && count < MAX_DIRFILES; i++) {
+			char *name = dir.files[i].name;
 
-		// reg exp search...
-		dir = Sys_listdir_no_metadata(netpath, ext);
-
-		for (j = 0; i < list_cnt && dir.files[j].name[0]; j++, i++)
-		{
-			if (flags & FILELIST_WITH_PATH)
-			{
-				// with path
-				snprintf (netpath, sizeof (netpath), "%s/%s", gpath, dir.files[j].name);
-				fullname = netpath;
-
-				// skip "./" prefix
-				if (!strncmp(fullname, "./", sizeof("./") - 1))
-					fullname += 2;
-			}
-			else
-			{
-				// just name
-				fullname = dir.files[j].name;
-			}
-
-			// skip file extension
 			if (!(flags & FILELIST_WITH_EXT)) {
-				COM_StripExtension(fullname, fullname, 0);
+				COM_StripExtension(name, name, 0);
 			}
-
-			list[i] = Q_strdup(fullname); // a bit below we will free it
+			if (!*name) {
+				continue;
+			}
+			if (flags & FILELIST_WITH_PATH) {
+				if (!FS_FormatOSPath(fullpath, sizeof(fullpath), "%s/%s", directory, name)) {
+					continue;
+				}
+				name = !strncmp(fullpath, "./", 2) ? fullpath + 2 : fullpath;
+			}
+			list[count++] = Q_strdup(name);
 		}
 	}
 
-	// sort it, this will help exclude duplicates a bit below
-	qsort (list, i, sizeof(list[0]), GetFileList_Compare);
+	// Multiple search paths can yield the same name. Only count it once
+	// when deciding how many complete, NUL-terminated names fit.
+	qsort(list, count, sizeof(list[0]), GetFileList_Compare);
+	for (i = 0; i < count; i++) {
+		size_t len;
 
-	// copy
-	for (i = 0; i < list_cnt && list[i]; i++)
-	{
-		size_t namelen = strlen(list[i]) + 1;
-
-		if(dirptr + namelen > listbuff + buffsize)
-			break;
-
-		if (!*list[i])
-			continue; // hrm, empty
-
-		// simple way to exclude duplicates, since we sorted it above!
-		if (i && !strcmp(list[i-1], list[i]))
+		if (i && !strcmp(list[i - 1], list[i])) {
 			continue;
-
-//		Con_Printf("%4d %s\n", i, list[i]);
-
-		strlcpy(dirptr, list[i], namelen);
-		dirptr += namelen;
-
-		numfiles++;
+		}
+		len = strlen(list[i]) + 1;
+		if (len > remaining) {
+			break;
+		}
+		memcpy(out, list[i], len);
+		out += len;
+		remaining -= len;
+		written++;
 	}
 
-	// free allocated mem
-	for (i = 0; i < list_cnt; i++)
+	for (i = 0; i < count; i++) {
 		Q_free(list[i]);
-	return numfiles;
+	}
+	return written;
 }
 
 #ifdef SV_HAS_CSQC
@@ -2999,8 +2979,11 @@ intptr_t PR2_GameSystemCalls(intptr_t *args) {
 	case G_FSTellFile:
 		return PF2_FS_TellFile((fileHandle_t)args[1]);
 	case G_FSGetFileList:
+		if (args[4] <= 0 || args[4] > INT_MAX || !VMA(3)) {
+			return 0;
+		}
 		VM_CheckBounds(sv_vm, args[3], args[4]);
-		return PF2_FS_GetFileList(VMA(1), VMA(2), VMA(3), args[4], args[5]);
+		return PF2_FS_GetFileList(VMA(1), VMA(2), VMA(3), (size_t)args[4], args[5]);
 	case G_CVAR_SET_FLOAT:
 		if (PR2_CvarWritable(VMA(1)))
 			Cvar_SetValueByName(VMA(1), VMF(2));
