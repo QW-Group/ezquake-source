@@ -80,14 +80,14 @@ static size_t Hunk_BlockSize(size_t bytes, size_t overhead)
 	return (bytes + overhead + 15) & ~(size_t)15;
 }
 
-byte	*hunk_base;
-size_t	hunk_size;
+static byte	*hunk_base;
+static size_t	hunk_size;
 
-size_t	hunk_low_used;
-size_t	hunk_high_used;
+static size_t	hunk_low_used;
+static size_t	hunk_high_used;
 
-qbool	hunk_tempactive;
-size_t	hunk_tempmark;
+static qbool	hunk_tempactive;
+static size_t	hunk_tempmark;
 
 static void Hunk_CheckBlock(const hunk_t *h, const byte *end)
 {
