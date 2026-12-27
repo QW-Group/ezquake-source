@@ -416,20 +416,28 @@ static void M_BigMenu_DrawItems(bigmenu_items_t *menuitems, const unsigned int i
 {
 	int i;
 	int mheight = 0;
-	int mwidth = 0;
 	int x = left_corner;
 	int y = top_corner;
+	int maxlen = 1;
+	int gaps;
+	float scale;
+
+	// Shrink the letters when the longest label does not fit in a narrow menu.
+	// The rows keep their height, the cursor and the mouse depend on it.
+	for (i = 0; i < items; i++) {
+		maxlen = max(maxlen, (int)strlen(menuitems[i].label));
+	}
+	gaps = (maxlen - 1) * BIGMENU_LETTER_SPACING;
+	scale = min(BIGMENU_ITEMS_SCALE, (float)(menuwidth - left_corner - gaps) / (maxlen * BIGLETTER_WIDTH));
 
 	for (i = 0; i < items; i++) {
-		int thiswidth = strlen(menuitems[i].label)*BIGMENU_ITEMS_SCALE*BIGLETTER_WIDTH;
 		mheight += BIGMENU_ITEMS_SCALE*BIGLETTER_HEIGHT + BIGMENU_VERTICAL_PADDING;
-		mwidth = max(mwidth, thiswidth);
 		Draw_BigString(x, y, menuitems[i].label, NULL, 0, 
-			BIGMENU_ITEMS_SCALE, 1, BIGMENU_LETTER_SPACING);
+			scale, 1, BIGMENU_LETTER_SPACING);
 		y += BIGMENU_ITEMS_SCALE*BIGLETTER_HEIGHT + BIGMENU_VERTICAL_PADDING;
 	}
 
-	*width = mwidth;
+	*width = maxlen * scale * BIGLETTER_WIDTH + gaps;
 	*height = mheight;
 }
 

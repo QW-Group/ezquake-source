@@ -526,8 +526,8 @@ qbool FontAlterCharCoordsWide(float* x, float* y, wchar ch, qbool bigchar, float
 		return false;
 	}
 
-	// Space (& 'red' version).
-	if (ch == 32 || ch == (32 | 128)) {
+	// Space (& 'red' version). The big font has its own width, see R_Draw_CharacterBase.
+	if (!bigchar && (ch == 32 || ch == (32 | 128))) {
 		*x += FontCharacterWidthWide(ch, scale, proportional);
 		return false;
 	}
