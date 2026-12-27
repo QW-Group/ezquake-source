@@ -8479,7 +8479,6 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 58, (builtin_t)CSQC_Tokenize); // #58 float(string s) tokenize
 	PR1VM_RegisterBuiltin(vm, 59, (builtin_t)CSQC_Argv); // #59 string(float n) argv
 	PR1VM_RegisterBuiltin(vm, 60, (builtin_t)CSQC_Isserver); // #60 float() isserver
-	PR1VM_RegisterBuiltin(vm, 65, (builtin_t)CSQC_Localsound); // #65 void(string sample, optional float channel, optional float volume) localsound
 	PR1VM_RegisterBuiltin(vm, 66, (builtin_t)CSQC_Getmousepos); // #66 vector() getmousepos
 	PR1VM_RegisterBuiltin(vm, 67, (builtin_t)CSQC_Gettimef); // #67 float(optional float timer) gettime
 	PR1VM_RegisterBuiltin(vm, 70, (builtin_t)CSQC_Mod); // #70 float(float a, float n) mod

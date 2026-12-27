@@ -1167,6 +1167,12 @@ static void S_SoundList_f (void)
 	S_UnlockMixer();
 }
 
+// Local channels are independent of the player's weapon and other entity sounds.
+void S_StartLocalSound(sfx_t *sfx, int channel, float volume)
+{
+	S_StartSound(SELF_SOUND_ENTITY, channel, sfx, vec3_origin, volume, 0);
+}
+
 void S_LocalSound (char *sound)
 {
 	sfx_t *sfx;
