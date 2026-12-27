@@ -36,8 +36,10 @@ int				pr_edict_size;	// in bytes
 
 #define NQ_PROGHEADER_CRC 5927
 
-// Map string handles follow the fixed engine and strzone tables.
-#define PR1_MAP_STRING_BASE (2 * MAX_PRSTR)
+// Like FTE's STRING_TEMP, use the high bits 10 and a one-based ID.
+// This avoids both -0 and NaN when QuakeC treats the bits as a float.
+#define PR1_MAP_STRING_BASE INT_MIN
+#define PR1_MAP_STRING_MAX  0x3fffffff
 
 #ifdef WITH_NQPROGS
 qbool pr_nqprogs;
@@ -782,7 +784,7 @@ static string_t ED_MapStringHandle(char *text)
 
 	// PVS and PHS can put the text more than INT_MAX bytes past pr_strings.
 	index = vm->num_map_strings;
-	if (index > INT_MAX - PR1_MAP_STRING_BASE) {
+	if (index >= PR1_MAP_STRING_MAX) {
 		SV_Error("ED_NewString: too many map strings");
 	}
 	if (index == vm->map_string_capacity) {
@@ -796,7 +798,7 @@ static string_t ED_MapStringHandle(char *text)
 	}
 
 	vm->map_strings[vm->num_map_strings++] = text;
-	return -PR1_MAP_STRING_BASE - (int)index;
+	return PR1_MAP_STRING_BASE + 1 + (int)index;
 }
 
 /*
@@ -1419,10 +1421,10 @@ char *PR1VM_GetString(pr1vm_t *vm, int num)
 	if (num < 0) {
 		int idx;
 
-		if (num <= -PR1_MAP_STRING_BASE) {
-			// Remove the tag before negating so INT_MIN is safe.
-			size_t index = (size_t)-(num + PR1_MAP_STRING_BASE);
-			return index < vm->num_map_strings ? vm->map_strings[index] : NULL;
+		// The engine and strzone tables use the negative values closest to zero.
+		if (num <= -(2 * MAX_PRSTR)) {
+			int id = num - PR1_MAP_STRING_BASE;
+			return id > 0 && (size_t)id <= vm->num_map_strings ? vm->map_strings[id - 1] : NULL;
 		}
 
 		idx = -num;
