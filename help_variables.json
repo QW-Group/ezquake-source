@@ -3335,6 +3335,12 @@
         }
       ]
     },
+    "con_line_spacing": {
+      "default": "0",
+      "desc": "Extra pixels between text rows in the open console, from 0 to 8. Try 2 for easier reading.",
+      "group-id": "47",
+      "type": "integer"
+    },
     "con_margin_left": {
       "default": "0",
       "desc": "If set, messages are padded on the left by the number of spaces defined in the variable",

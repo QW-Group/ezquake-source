@@ -1298,7 +1298,7 @@ void Key_Console (int key, int unichar)
 			{
 				if (keydown[K_CTRL] && key == K_PGUP)
 				{
-					con.display -= ((int)scr_conlines - 22) >> 3;
+					con.display -= Con_VisibleRows((int)scr_conlines);
 				}
 				else
 				{
@@ -1316,7 +1316,7 @@ void Key_Console (int key, int unichar)
 			{
 				if (keydown[K_CTRL] && key == K_PGDN)
 				{
-					con.display += ((int)scr_conlines - 22) >> 3;
+					con.display += Con_VisibleRows((int)scr_conlines);
 				}
 				else
 				{

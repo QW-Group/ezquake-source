@@ -80,6 +80,7 @@ cvar_t      con_shift               = {"con_shift", "-10"};
 cvar_t      cl_textEncoding         = {"cl_textencoding", "0"};
 cvar_t      con_mm2_only            = {"con_mm2_only", "0"};
 cvar_t      con_proportional        = {"con_proportional", "0"};
+cvar_t      con_line_spacing        = {"con_line_spacing", "0"};
 cvar_t      con_margin_left         = {"con_margin_left", "0"};
 
 #ifdef _WIN32
@@ -481,6 +482,7 @@ void Con_Init (void) {
 	Cvar_Register (&con_shift); 
 	Cvar_Register (&con_mm2_only);
 	Cvar_Register (&con_proportional);
+	Cvar_Register (&con_line_spacing);
 	Cvar_Register (&con_margin_left);
 
 	Cvar_ResetCurrentGroup();
@@ -901,9 +903,21 @@ void SCR_DrawNotify(int posX, int posY, float scale, int notifyTime, int notifyL
 	}
 }
 
+static int Con_LineHeight(void)
+{
+	return 8 + bound(0, con_line_spacing.integer, 8);
+}
+
+int Con_VisibleRows(int lines)
+{
+	// Reserve the bottom 22 pixels for the prompt and progress bar.
+	return max(0, lines - 22) / Con_LineHeight();
+}
+
 //Draws the console with the solid background
 void Con_DrawConsole (int lines) {
 	int i, j, x, y, n=0, rows, row, idx, probing_progress;
+	int line_height = Con_LineHeight();
 	char *text, dlbar[1024];
 	qbool is_probing;
 
@@ -916,25 +930,23 @@ void Con_DrawConsole (int lines) {
 	// draw the text
 	con_vislines = lines;
 
-	// changed to line things up better
-	rows = (lines - 22) >> 3;		// rows of text to draw
-
-	y = lines - 30;
+	rows = Con_VisibleRows(lines);
+	y = lines - 22 - line_height;
 
 	row = con.display;
 
 	// draw from the bottom up
-	if (con.display != con.current) {
+	if (rows > 0 && con.display != con.current) {
 	// draw arrows to show the buffer is backscrolled
 		for (x = 0; x < con_linewidth; x += 4)
 			Draw_Character ((x + 1) << 3, y + bound(0, con_shift.value, 8), '^');
 
-		y -= 8;
+		y -= line_height;
 		rows--;
 		row--;
 	}
 
-	for (i = 0; i < rows; i++, y -= 8, row--) {
+	for (i = 0; i < rows; i++, y -= line_height, row--) {
 		if (row < 0)
 			break;
 		if (con.current - row >= con_totallines)
