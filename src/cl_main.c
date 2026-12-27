@@ -2576,10 +2576,12 @@ static double CL_MinFrameTime (void)
 
 	if ((cls.state == ca_disconnected) || (Minimized && !cls.download))
 	{
-		if (cl_maxfps_menu.value >= 30)
+		if (cl_maxfps_menu.value >= 30) {
 			return 1 / cl_maxfps_menu.value;
-		else
-			return 1 / (r_displayRefresh.autoString ? atoi(r_displayRefresh.autoString) : 30.0);
+		}
+
+		fps = r_displayRefresh.autoString ? atoi(r_displayRefresh.autoString) : 0;
+		return 1.0 / (fps > 0 ? fps : 30.0);
 	}
 
 	if (cls.demoplayback)
