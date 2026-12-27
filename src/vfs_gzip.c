@@ -97,39 +97,29 @@ static int VFSGZIP_WriteBytes(vfsfile_t *file, const void *buffer, int bytestowr
 	return r;
 }
 
-static int VFSGZIP_Seek(vfsfile_t *file, unsigned long offset, int whence) 
+static int VFSGZIP_Seek(vfsfile_t *file, int64_t offset, int whence)
 {
-	int r;
 	vfsgzipfile_t *vfsgz = (vfsgzipfile_t *)file;
 
-	r = gzseek((gzFile)vfsgz->parent->handle, offset, whence);
-
-	if (r == -1)
+	if (whence != SEEK_SET && whence != SEEK_CUR) {
 		return -1;
-	else
-		return 0;
+	}
+	if (sizeof(z_off_t) < sizeof(offset) && (offset < INT32_MIN || offset > INT32_MAX)) {
+		return -1;
+	}
+	return gzseek((gzFile)vfsgz->parent->handle, (z_off_t)offset, whence) < 0 ? -1 : 0;
 }
 
-static unsigned long VFSGZIP_Tell(vfsfile_t *file) 
+static int64_t VFSGZIP_Tell(vfsfile_t *file)
 {
-	int r;
 	vfsgzipfile_t *vfsgz = (vfsgzipfile_t *)file;
-
-	r = gztell((gzFile)vfsgz->parent->handle);
-	return r;
+	return gztell((gzFile)vfsgz->parent->handle);
 }
 
-static unsigned long VFSGZIP_GetLen(vfsfile_t *file) 
+static int64_t VFSGZIP_GetLen(vfsfile_t *file)
 {
-	int r, currentpos;
-	vfsgzipfile_t *vfsgz = (vfsgzipfile_t *)file;
-	
-	// VFS-FIXME: Error handling
-	currentpos = gztell((gzFile)vfsgz->parent->handle);
-	r = gzseek((gzFile)vfsgz->parent->handle, 0, SEEK_END);
-	gzseek((gzFile)vfsgz->parent->handle, currentpos, SEEK_SET);
-
-	return r;
+	// gzseek does not support SEEK_END.
+	return -1;
 }
 
 static void FSGZIP_ClosePath(void *handle);
@@ -138,6 +128,7 @@ static void VFSGZIP_Close(vfsfile_t *file)
 	vfsgzipfile_t *vfsgz = (vfsgzipfile_t *)file;
 
 	FSGZIP_ClosePath(vfsgz->parent);
+	Q_free(vfsgz);
 }
 
 static void VFSGZIP_Flush(vfsfile_t *file) 

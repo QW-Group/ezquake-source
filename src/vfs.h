@@ -23,6 +23,8 @@
 
 #include "hash.h"
 
+int64_t VFS_SeekPosition(int64_t current, int64_t length, int64_t offset, int whence);
+
 //=================================
 // Quake filesystem
 //=================================
@@ -117,9 +119,9 @@ void *FSZIP_LoadFromVFS(vfsfile_t *file, const char *desc, qbool (*accept)(const
 //=============================
 int VFSTCP_ReadBytes (struct vfsfile_s *file, void *buffer, int bytestoread, vfserrno_t *err);
 int VFSTCP_WriteBytes (struct vfsfile_s *file, const void *buffer, int bytestowrite);
-int VFSTCP_Seek (struct vfsfile_s *file, unsigned long pos, int whence);
-unsigned long VFSTCP_Tell (struct vfsfile_s *file);
-unsigned long VFSTCP_GetLen (struct vfsfile_s *file);
+int VFSTCP_Seek (struct vfsfile_s *file, int64_t pos, int whence);
+int64_t VFSTCP_Tell (struct vfsfile_s *file);
+int64_t VFSTCP_GetLen (struct vfsfile_s *file);
 void VFSTCP_Close (struct vfsfile_s *file);
 void VFSTCP_Tick(void);
 vfsfile_t *FS_OpenTCP(char *name);

@@ -46,13 +46,13 @@ static int VFSMMAP_ReadBytes(vfsfile_t *file, void *buffer, int bytestoread_, vf
 	vfsmmapfile_t *intfile = (vfsmmapfile_t *)file;
 	size_t bytestoread = bytestoread_;
 
-	if (bytestoread < 0) {
+	if (bytestoread_ < 0) {
 		Sys_Error("VFSMMAP_ReadBytes: bytestoread < 0");
 	}
 
 	/* Make sure we don't read past the valid memory */
-	if ((bytestoread + intfile->position) > intfile->len) {
-		bytestoread = max(0, intfile->len - intfile->position);
+	if (bytestoread > intfile->len - intfile->position) {
+		bytestoread = intfile->len - intfile->position;
 	}
 
 	// Read.
@@ -73,6 +73,10 @@ static int VFSMMAP_WriteBytes(vfsfile_t *file, const void *buffer, int bytestowr
 {
 	vfsmmapfile_t *intfile = (vfsmmapfile_t *)file;
 
+	if (bytestowrite < 0 || (size_t)bytestowrite > PTRDIFF_MAX - intfile->position) {
+		return 0;
+	}
+
 	/* Allocate more memory if we would overflow */
 	if (bytestowrite + intfile->position > intfile->len) {
 		size_t newlen  = bytestowrite + intfile->position;
@@ -82,6 +86,7 @@ static int VFSMMAP_WriteBytes(vfsfile_t *file, const void *buffer, int bytestowr
 			return 0;
 		} 
 		intfile->handle = p;
+		intfile->len = newlen;
 	}
 
 	memcpy(intfile->handle + intfile->position, buffer, bytestowrite);
@@ -90,49 +95,30 @@ static int VFSMMAP_WriteBytes(vfsfile_t *file, const void *buffer, int bytestowr
 	return bytestowrite;
 }
 
-static int VFSMMAP_Seek(vfsfile_t *file, unsigned long offset, int whence) 
+static int VFSMMAP_Seek(vfsfile_t *file, int64_t offset, int whence)
 {
 	vfsmmapfile_t *intfile = (vfsmmapfile_t *)file;
+	int64_t pos = VFS_SeekPosition(intfile->position, intfile->len, offset, whence);
 
-	switch(whence) 
-	{
-		case SEEK_SET: 
-			intfile->position = offset;
-			break;
-		case SEEK_CUR: 
-			intfile->position += offset;
-			break;
-		case SEEK_END: 
-			intfile->position = intfile->len + offset; 
-			break;
-		default:
-			Sys_Error("VFSMMAP_Seek: Unknown whence value(%d)\n", whence);
-			return -1;
-	}
-
-	// We seeked outside the bounds.
-	if (intfile->position > intfile->len)
-	{
-		// Be sure we don't have an invalid file position. (Should we do this?)
-		clamp(intfile->position, 0, intfile->len);
+	if (pos < 0) {
 		return -1;
 	}
-
+	intfile->position = (size_t)pos;
 	return 0;
 }
 
-static unsigned long VFSMMAP_Tell(vfsfile_t *file) 
+static int64_t VFSMMAP_Tell(vfsfile_t *file)
 {
 	vfsmmapfile_t *intfile = (vfsmmapfile_t *)file;
 
-	return (unsigned long)intfile->position;
+	return intfile->position;
 }
 
-static unsigned long VFSMMAP_GetLen(vfsfile_t *file) 
+static int64_t VFSMMAP_GetLen(vfsfile_t *file)
 {
 	vfsmmapfile_t *intfile = (vfsmmapfile_t *)file;
 	
-	return (unsigned long)intfile->len;
+	return intfile->len;
 }
 
 static void VFSMMAP_Close(vfsfile_t *file) 
@@ -153,7 +139,12 @@ static void VFSMMAP_Flush(vfsfile_t *file)
 
 vfsfile_t *FSMMAP_OpenVFS(void *buf, size_t buf_len) 
 {
-	vfsmmapfile_t *mmapfile = Q_calloc(1, sizeof(*mmapfile));
+	vfsmmapfile_t *mmapfile;
+
+	if (buf_len > PTRDIFF_MAX) {
+		return NULL;
+	}
+	mmapfile = Q_calloc(1, sizeof(*mmapfile));
 
 	mmapfile->handle           = buf;
 	mmapfile->len              = buf_len;

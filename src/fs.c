@@ -1100,13 +1100,31 @@ void VFS_CLOSE (struct vfsfile_s *vf) {
 	vf->Close(vf);
 }
 
-unsigned long VFS_TELL (struct vfsfile_s *vf) {
+// Calculate a position within a bounded stream without overflowing on addition.
+int64_t VFS_SeekPosition(int64_t current, int64_t length, int64_t offset, int whence)
+{
+	int64_t base;
+
+	switch (whence) {
+		case SEEK_SET: base = 0; break;
+		case SEEK_CUR: base = current; break;
+		case SEEK_END: base = length; break;
+		default: return -1;
+	}
+
+	if (base < 0 || base > length || offset < -base || offset > length - base) {
+		return -1;
+	}
+	return base + offset;
+}
+
+int64_t VFS_TELL (struct vfsfile_s *vf) {
 	assert(vf);
 	VFS_CHECKCALL(vf, vf->Tell, "VFS_TELL");
 	return vf->Tell(vf);
 }
 
-unsigned long VFS_GETLEN (struct vfsfile_s *vf) {
+int64_t VFS_GETLEN (struct vfsfile_s *vf) {
 	assert(vf);
 	VFS_CHECKCALL(vf, vf->GetLen, "VFS_GETLEN");
 	return vf->GetLen(vf);
@@ -1121,7 +1139,7 @@ unsigned long VFS_GETLEN (struct vfsfile_s *vf) {
  * Upon successful completion, VFS_SEEK(), returns 0.
  * Otherwise, -1 is returned
  */
-int VFS_SEEK (struct vfsfile_s *vf, unsigned long pos, int whence) {
+int VFS_SEEK (struct vfsfile_s *vf, int64_t pos, int whence) {
 	assert(vf);
 	VFS_CHECKCALL(vf, vf->Seek, "VFS_SEEK");
 	return vf->Seek(vf, pos, whence);
@@ -3005,7 +3023,7 @@ static void FS_MapPackage_Open(const char *bspname)
 	}
 
 	end = vf->seekingisabadplan ? -1 : Mod_BSPX_FindDataEnd(vf);
-	if (end < 0 || VFS_GETLEN(vf) - (unsigned long)end <= ZIP_END_RECORD_SIZE) {
+	if (end < 0 || VFS_GETLEN(vf) <= (int64_t)end + ZIP_END_RECORD_SIZE) {
 		VFS_CLOSE(vf);
 		return;
 	}
@@ -3105,7 +3123,7 @@ vfsfile_t *FS_DecompressGZip(vfsfile_t *infile, gzheader_t *header)
 	{
 		VFS_READ(infile, &inshort, sizeof(inshort), &err);
 		inshort = LittleShort(inshort);
-		VFS_SEEK(infile, VFS_TELL(infile) + inshort, SEEK_SET);
+		VFS_SEEK(infile, inshort, SEEK_CUR);
 	}
 
 	if (header->flags & GZ_FNAME)

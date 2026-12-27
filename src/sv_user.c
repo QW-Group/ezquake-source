@@ -1524,7 +1524,17 @@ static void Cmd_NextDownload_f (void)
 		r = tmp;
 
 	Con_DPrintf("Downloading: %d", r);
-	r = VFS_READ(sv_client->download, buffer, r, NULL);
+	if (r > 0) {
+		r = VFS_READ(sv_client->download, buffer, r, NULL);
+		if (r <= 0) {
+			SV_ClientDownloadComplete(sv_client);
+			ClientReliableWrite_Begin(sv_client, svc_download, 4);
+			ClientReliableWrite_Short(sv_client, -1);
+			ClientReliableWrite_Byte(sv_client, 0);
+			SV_DownloadNextFile();
+			return;
+		}
+	}
 	Con_DPrintf(" => %d, total: %d => %d", r, sv_client->downloadsize, sv_client->downloadcount);
 	ClientReliableWrite_Begin (sv_client, svc_download, 6 + r);
 	ClientReliableWrite_Short (sv_client, r);
@@ -1896,7 +1906,12 @@ static void Cmd_Download_f(void)
 		sv_client->download = FS_OpenVFS(name, "rb", FS_GAME);
 	}
 	if (sv_client->download) {
-		sv_client->downloadsize = VFS_GETLEN(sv_client->download);
+		int64_t size = VFS_GETLEN(sv_client->download);
+		if (size < 0 || size > INT_MAX) {
+			SV_ClientDownloadComplete(sv_client);
+			goto deny_download;
+		}
+		sv_client->downloadsize = (int)size;
 	}
 
 	// if not techlogin, perform extra check to block .pak maps
@@ -1932,7 +1947,6 @@ static void Cmd_Download_f(void)
 	}
 #endif
 
-	Cmd_NextDownload_f ();
 	Sys_Printf ("Downloading %s to %s\n", name, sv_client->name);
 
 	//bliP: download info/download url ->
@@ -1957,6 +1971,7 @@ static void Cmd_Download_f(void)
 	}
 	//<-
 
+	Cmd_NextDownload_f();
 	return;
 
 deny_download:

@@ -59,32 +59,22 @@ static int VFSOS_WriteBytes (struct vfsfile_s *file, const void *buffer, int byt
 	return (int)fwrite(buffer, 1, bytestowrite, intfile->handle);
 }
 
-static int VFSOS_Seek (struct vfsfile_s *file, unsigned long pos, int whence)
+static int VFSOS_Seek (struct vfsfile_s *file, int64_t pos, int whence)
 {
 	vfsosfile_t *intfile = (vfsosfile_t*)file;
-	return (int)fseek(intfile->handle, pos, whence);
+	return FS_FileSeek(intfile->handle, pos, whence);
 }
 
-static unsigned long VFSOS_Tell (struct vfsfile_s *file)
+static int64_t VFSOS_Tell (struct vfsfile_s *file)
 {
 	vfsosfile_t *intfile = (vfsosfile_t*)file;
-	return ftell(intfile->handle);
+	return FS_FileTell(intfile->handle);
 }
 
-static unsigned long VFSOS_GetSize (struct vfsfile_s *file)
+static int64_t VFSOS_GetSize (struct vfsfile_s *file)
 {
 	vfsosfile_t *intfile = (vfsosfile_t*)file;
-
-	unsigned long curpos, maxlen;
-
-	// FIXME: add error checks here?
-
-	curpos = ftell(intfile->handle);
-	fseek(intfile->handle, 0, SEEK_END);
-	maxlen = ftell(intfile->handle);
-	fseek(intfile->handle, curpos, SEEK_SET);
-
-	return maxlen;
+	return FS_FileLength(intfile->handle);
 }
 
 static void VFSOS_Close(vfsfile_t *file)

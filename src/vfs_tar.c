@@ -40,7 +40,7 @@ typedef struct tarfile_s
 	int numfiles;
 	packfile_t  *files;
 
-	unsigned long filepos;
+	int64_t filepos;
 
 	int references;
 } tarfile_t;
@@ -51,9 +51,9 @@ typedef struct
 
 	tarfile_t *parent;
 
-	unsigned long startpos;
-	unsigned long length;
-	unsigned long currentpos;
+	int64_t startpos;
+	int64_t length;
+	int64_t currentpos;
 } vfstarfile_t;
 
 // convert octal digits to int
@@ -70,8 +70,9 @@ static int getoct (char *p,int width)
 			break;
 		if (c == ' ')
 			continue;
-		if (c < '0' || c > '7')
+		if (c < '0' || c > '7' || result > INT_MAX / 8) {
 			return -1;
+		}
 		result = result * 8 + (c - '0');
 	}
 	return result;
@@ -95,7 +96,9 @@ static int tarOperationIndexFiles(vfsfile_t *in, packfile_t *files) {
 	// Quake vars
 	int numfiles = 0;
 
-	VFS_SEEK(in, 0, SEEK_SET); /* Read the file from the begining */
+	if (VFS_SEEK(in, 0, SEEK_SET)) {
+		return -1;
+	}
 
 	while (1)
 	{
@@ -142,9 +145,13 @@ static int tarOperationIndexFiles(vfsfile_t *in, packfile_t *files) {
 				//Com_Printf(" %9d %s\n",remaining,fname);
 
 				if (files) {
+					int64_t pos = VFS_TELL(in);
+					if (pos < 0 || pos > INT_MAX) {
+						return -1;
+					}
 					strlcpy(files[numfiles].name, fname, sizeof(files[numfiles].name));
 					files[numfiles].filelen = remaining;
-					files[numfiles].filepos = VFS_TELL(in);
+					files[numfiles].filepos = (int)pos;
 				}
 				numfiles++;
 
@@ -179,16 +186,10 @@ static int tarOperationIndexFiles(vfsfile_t *in, packfile_t *files) {
 
 		/* Seek the next valid header which contains file names */
 		if (getheader == HEADER_NONE) {
-			unsigned int offset; 
-
-			/* Round up to the nearest BLOCKSIZE */
-			if (remaining % BLOCKSIZE) {
-				offset = remaining + (BLOCKSIZE - (remaining % BLOCKSIZE));
-			} else {
-				offset = remaining;
+			int64_t offset = ((int64_t)remaining + BLOCKSIZE - 1) / BLOCKSIZE * BLOCKSIZE;
+			if (VFS_SEEK(in, offset, SEEK_CUR)) {
+				return -1;
 			}
-
-			VFS_SEEK(in, offset, SEEK_CUR);
 			getheader = HEADER_SHORTNAME;
 		}
 	}
@@ -213,16 +214,22 @@ static int VFSTAR_ReadBytes(vfsfile_t *file, void *buffer, int bytestoread, vfse
 		Sys_Error("VFSTAR_ReadBytes: bytestoread < 0");
 
 	if (vfst->parent->filepos != vfst->currentpos) {
-		VFS_SEEK(vfst->parent->raw, vfst->currentpos, SEEK_SET);
+		if (VFS_SEEK(vfst->parent->raw, vfst->currentpos, SEEK_SET)) {
+			vfst->parent->filepos = -1;
+			return -1;
+		}
 	}
 
 	read = VFS_READ(vfst->parent->raw, buffer, bytestoread, NULL);
+	if (err) {
+		*err = read <= 0 ? VFSERR_EOF : VFSERR_NONE;
+	}
+	if (read <= 0) {
+		vfst->parent->filepos = -1;
+		return read;
+	}
 	vfst->currentpos += read;
 	vfst->parent->filepos = vfst->currentpos;
-
-	// VFS-FIXME: Need to figure out errors
-	if (err) 
-		*err = bytestoread == 0 ? VFSERR_EOF : VFSERR_NONE;
 
 	return read;
 }
@@ -233,40 +240,26 @@ static int VFSTAR_WriteBytes(vfsfile_t *file, const void *buffer, int bytestowri
 	return 0;
 }
 
-static int VFSTAR_Seek(vfsfile_t *file, unsigned long offset, int whence) 
+static int VFSTAR_Seek(vfsfile_t *file, int64_t offset, int whence)
 {
 	vfstarfile_t *vfst = (vfstarfile_t *)file;
+	int64_t pos = VFS_SeekPosition(vfst->currentpos - vfst->startpos, vfst->length, offset, whence);
 
-	switch(whence) {
-	case SEEK_SET: 
-		vfst->currentpos = vfst->startpos + offset; 
-		break;
-	case SEEK_CUR: 
-		vfst->currentpos += offset; 
-		break;
-	case SEEK_END: 
-		vfst->currentpos = vfst->startpos + vfst->length + offset;
-		break;
-	default:
-		Sys_Error("VFSTAR_Seek: Unknown whence value(%d)\n", whence);
+	if (pos < 0) {
 		return -1;
 	}
-
-	if (vfst->currentpos > vfst->length) {
-		Com_Printf("VFSTAR_Seek: Warning seeking past the file's size\n");
-	}
-
+	vfst->currentpos = vfst->startpos + pos;
 	return 0;
 }
 
-static unsigned long VFSTAR_Tell(vfsfile_t *file) 
+static int64_t VFSTAR_Tell(vfsfile_t *file)
 {
 	vfstarfile_t *vfst = (vfstarfile_t *)file;
 
-	return vfst->currentpos - vfst->startpos;;
+	return vfst->currentpos - vfst->startpos;
 }
 
-static unsigned long VFSTAR_GetLen(vfsfile_t *file) 
+static int64_t VFSTAR_GetLen(vfsfile_t *file)
 {
 	vfstarfile_t *vfst = (vfstarfile_t *)file;
 	
@@ -398,7 +391,10 @@ static void FSTAR_ReadFile(void *handle, flocation_t *loc, char *buffer)
 	tarfile_t *tar = handle;
 	int err;
 
-	VFS_SEEK(tar->raw, tar->files[loc->index].filepos, SEEK_SET);
+	tar->filepos = -1;
+	if (VFS_SEEK(tar->raw, tar->files[loc->index].filepos, SEEK_SET)) {
+		return;
+	}
 
 	err = VFS_READ(tar->raw, buffer, tar->files[loc->index].filelen, NULL);
 
@@ -442,15 +438,23 @@ static void *FSTAR_LoadTarFile(vfsfile_t *tarhandle, const char *desc)
 	tar = Q_calloc(1, sizeof(*tar));
 	strlcpy (tar->filename, desc, sizeof (tar->filename));
 	tar->raw = tarhandle;
-	if (!tar->raw) goto fail;
+	if (!tar->raw) {
+		goto fail;
+	}
 
 	// Get the number of files inside the tar
 	tar->numfiles = tarOperationIndexFiles(tar->raw, NULL);
-	if (tar->numfiles < 0) goto fail;
+	if (tar->numfiles < 0) {
+		goto fail;
+	}
 
 	// Create a list of the number of files
 	tar->files = (packfile_t *)Q_malloc(tar->numfiles * sizeof(packfile_t));
-	tarOperationIndexFiles(tar->raw, tar->files);
+	if (tarOperationIndexFiles(tar->raw, tar->files) != tar->numfiles) {
+		goto fail;
+	}
+
+	tar->filepos = -1;
 
 	tar->references = 1;
 
