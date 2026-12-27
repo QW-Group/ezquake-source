@@ -526,11 +526,11 @@ static void Mod_AllocVisBuffers(model_t *model)
 	size_t rowbytes = (((size_t)model->numleafs + 31) >> 5) * 4;
 
 	if (rowbytes > INT_MAX)
-		Host_Error("Mod_AllocVisBuffers: visibility row exceeds allocator limit");
+		Host_Error("Mod_AllocVisBuffers: visibility row exceeds INT_MAX");
 	model->vis_rowbytes = (int)rowbytes;
-	model->vis_novis = (byte *)Hunk_AllocName((int)rowbytes, "r_novis");
-	model->vis_decompressed = (byte *)Hunk_AllocName((int)rowbytes, "r_visdec");
-	model->vis_merged = (byte *)Hunk_AllocName((int)rowbytes, "r_vismerge");
+	model->vis_novis = (byte *)Hunk_AllocName(rowbytes, "r_novis");
+	model->vis_decompressed = (byte *)Hunk_AllocName(rowbytes, "r_visdec");
+	model->vis_merged = (byte *)Hunk_AllocName(rowbytes, "r_vismerge");
 	memset(model->vis_novis, 0xff, rowbytes);
 }
 

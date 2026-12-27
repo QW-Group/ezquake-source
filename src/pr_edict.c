@@ -1628,7 +1628,11 @@ void PR1_LoadProgs (void)
 void PR1_InitProg(void)
 {
 	sv.max_edicts = SV_MapEdictCapacity(false);
-	sv.game_edicts = (entvars_t*) Hunk_AllocName (sv.max_edicts * pr_edict_size, "edicts");
+	// QuakeC entity references are signed byte offsets into this allocation.
+	if (pr_edict_size <= 0 || sv.max_edicts > INT_MAX / pr_edict_size) {
+		SV_Error("PR1_InitProg: edict storage exceeds QuakeC offset range");
+	}
+	sv.game_edicts = (entvars_t*) Hunk_AllocName ((size_t)sv.max_edicts * pr_edict_size, "edicts");
 }
 
 /*

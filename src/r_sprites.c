@@ -174,9 +174,11 @@ void Mod_LoadSpriteModel (model_t *mod, void *buffer)
 
 	numframes = LittleLong (pin->numframes);
 
-	size = sizeof (msprite_t) +	(numframes - 1) * sizeof (psprite->frames);
+	if (numframes < 1 || numframes > MAX_SPRITE_FRAMES)
+		Host_Error ("Mod_LoadSpriteModel: Invalid # of frames: %d\n", numframes);
 
-	psprite = (msprite_t *) Hunk_AllocName (size, loadname);
+	psprite = (msprite_t *) Hunk_AllocName (sizeof(*psprite) +
+		(numframes - 1) * sizeof(psprite->frames), loadname);
 
 	psprite->type = LittleLong (pin->type);
 	psprite->maxwidth = LittleLong (pin->width);
@@ -191,9 +193,6 @@ void Mod_LoadSpriteModel (model_t *mod, void *buffer)
 	mod->maxs[2] = psprite->maxheight/2;
 
 	// load the frames
-	if (numframes < 1 || numframes > MAX_SPRITE_FRAMES)
-		Host_Error ("Mod_LoadSpriteModel: Invalid # of frames: %d\n", numframes);
-
 	mod->numframes = numframes;
 
 	pframetype = (dspriteframetype_t *)(pin + 1);
