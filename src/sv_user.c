@@ -4428,18 +4428,21 @@ static void SV_ExecuteClientMove(client_t* cl, usercmd_t oldest, usercmd_t oldcm
 {
 	int net_drop;
 	int playernum = cl - svs.clients;
+	usercmd_t lostcmd = cl->lastcmd;
 
 	if (sv.paused) {
 		return;
 	}
+
+	lostcmd.impulse = 0; // the impulse belongs to the command that already ran
 
 	SV_PreRunCmd();
 
 	net_drop = cl->netchan.dropped;
 	if (net_drop < 20) {
 		while (net_drop > 2) {
-			SV_DebugClientCommand(playernum, &cl->lastcmd, net_drop);
-			SV_RunCmd(&cl->lastcmd, false, false);
+			SV_DebugClientCommand(playernum, &lostcmd, net_drop);
+			SV_RunCmd(&lostcmd, false, false);
 			net_drop--;
 		}
 	}
