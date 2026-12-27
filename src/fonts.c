@@ -412,7 +412,7 @@ static void OnChange_font_facepath(cvar_t* cvar, char* newvalue, qbool* cancel)
 		*cancel = false;
 	}
 	else {
-		*cancel = !FontCreate(0, Cmd_Argv(1));
+		*cancel = !FontCreate(0, newvalue);
 	}
 }
 
