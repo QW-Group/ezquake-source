@@ -3831,7 +3831,7 @@ AddLinksToPmove
 
 ====================
 */
-static void AddLinksToPmove ( areanode_t *node )
+static void AddLinksToPmove ( edict_t *ent, areanode_t *node )
 {
 	/* Report an exhausted movement reserve at most once per map. */
 	static int warned_spawncount = -1;
@@ -3848,7 +3848,7 @@ static void AddLinksToPmove ( areanode_t *node )
 		pmove_maxs[i] = pmove.origin[i] + 256;
 	}
 
-	pl = EDICT_TO_PROG(sv_player);
+	pl = EDICT_TO_PROG(ent);
 
 	// touch linked edicts
 	for (l = node->solid_edicts.next ; l != &node->solid_edicts ; l = next)
@@ -3862,7 +3862,7 @@ static void AddLinksToPmove ( areanode_t *node )
 				|| check->v->solid == SOLID_BBOX
 				|| check->v->solid == SOLID_SLIDEBOX)
 		{
-			if (check == sv_player)
+			if (check == ent)
 				continue;
 
 			for (i=0 ; i<3 ; i++)
@@ -3904,32 +3904,37 @@ static void AddLinksToPmove ( areanode_t *node )
 		return;
 
 	if ( pmove_maxs[node->axis] > node->dist )
-		AddLinksToPmove ( node->children[0] );
+		AddLinksToPmove ( ent, node->children[0] );
 	if ( pmove_mins[node->axis] < node->dist )
-		AddLinksToPmove ( node->children[1] );
+		AddLinksToPmove ( ent, node->children[1] );
 }
 
-int SV_PMTypeForClient (client_t *cl)
+static int SV_PMTypeForEntity (edict_t *ent, client_t *cl)
 {
-	if (cl->edict->v->movetype == MOVETYPE_NOCLIP) {
+	if (ent->v->movetype == MOVETYPE_NOCLIP) {
 		if (cl->extensions & Z_EXT_PM_TYPE_NEW)
 			return PM_SPECTATOR;
 		return PM_OLD_SPECTATOR;
 	}
 
-	if (cl->edict->v->movetype == MOVETYPE_FLY)
+	if (ent->v->movetype == MOVETYPE_FLY)
 		return PM_FLY;
 
-	if (cl->edict->v->movetype == MOVETYPE_NONE)
+	if (ent->v->movetype == MOVETYPE_NONE)
 		return PM_NONE;
 
-	if (cl->edict->v->movetype == MOVETYPE_LOCK)
+	if (ent->v->movetype == MOVETYPE_LOCK)
 		return PM_LOCK;
 
-	if (cl->edict->v->health <= 0)
+	if (ent->v->health <= 0)
 		return PM_DEAD;
 
 	return PM_NORMAL;
+}
+
+int SV_PMTypeForClient (client_t *cl)
+{
+	return SV_PMTypeForEntity (cl->edict, cl);
 }
 
 /*
@@ -4019,19 +4024,19 @@ static void SV_ApplySafestrafe(client_t *cl, usercmd_t *ucmd)
 
 // NetQuake game code puts a player in a liquid of its own by changing waterlevel and
 // watertype; the move takes a liquid's state that changed since the last move wrote it
-static void SV_SetGameWater (void)
+static void SV_SetGameWater (edict_t *ent, client_t *cl)
 {
 	pmove.gamewater = 0;
-	if (pr_nqprogs && sv_player->v->watertype <= CONTENTS_WATER)
+	if (pr_nqprogs && ent->v->watertype <= CONTENTS_WATER)
 	{
 		// a changed waterlevel brings the watertype along, so the server and pmove agree on it
-		if (sv_player->v->waterlevel != sv_client->pm_waterlevel)
+		if (ent->v->waterlevel != cl->pm_waterlevel)
 			pmove.gamewater = GAMEWATER_LEVEL | GAMEWATER_TYPE;
-		else if (sv_player->v->watertype != sv_client->pm_watertype)
+		else if (ent->v->watertype != cl->pm_watertype)
 			pmove.gamewater = GAMEWATER_TYPE;
 	}
-	pmove.gamewaterlevel = Q_ftoi(sv_player->v->waterlevel);
-	pmove.gamewatertype = Q_ftoi(sv_player->v->watertype);
+	pmove.gamewaterlevel = Q_ftoi(ent->v->waterlevel);
+	pmove.gamewatertype = Q_ftoi(ent->v->watertype);
 }
 
 // game code water of level 2 or more that is no liquid is a ladder; it is decided before
@@ -4089,6 +4094,180 @@ static void SV_AccelerateOnGameLadder (usercmd_t *ucmd)
 	VectorMA (velocity, accelspeed, wishvel, velocity);
 }
 
+static void SV_CommandToEntity (usercmd_t *ucmd, qbool second_attempt)
+{
+	// copy humans' intentions to progs
+	sv_player->v->button0 = ucmd->buttons & 1;
+	sv_player->v->button2 = (ucmd->buttons & 2) >> 1;
+	sv_player->v->button1 = (ucmd->buttons & 4) >> 2;
+	if (ucmd->impulse)
+		sv_player->v->impulse = ucmd->impulse;
+	if (fofs_movement) {
+		EdictFieldVector(sv_player, fofs_movement)[0] = ucmd->forwardmove;
+		EdictFieldVector(sv_player, fofs_movement)[1] = ucmd->sidemove;
+		EdictFieldVector(sv_player, fofs_movement)[2] = ucmd->upmove;
+	}
+	// bliP: cuff
+	if (sv_client->cuff_time > curtime)
+		sv_player->v->button0 = sv_player->v->impulse = 0;
+	//<-
+
+	// clamp view angles
+	ucmd->angles[PITCH] = bound(sv_minpitch.value, ucmd->angles[PITCH], sv_maxpitch.value);
+	if (!sv_player->v->fixangle && ! second_attempt)
+		VectorCopy (ucmd->angles, sv_player->v->v_angle);
+
+	// model angles
+	// show 1/3 the pitch angle and all the roll angle
+	if (sv_player->v->health > 0)
+	{
+		if (!sv_player->v->fixangle)
+		{
+			sv_player->v->angles[PITCH] = -sv_player->v->v_angle[PITCH]/3;
+			sv_player->v->angles[YAW] = sv_player->v->v_angle[YAW];
+		}
+		sv_player->v->angles[ROLL] = 0;
+	}
+}
+
+// returns whether the player is on a game ladder, which the move has to know
+static qbool SV_PreThinkAndThink (usercmd_t *ucmd)
+{
+	vec3_t	originalvel, oldvelocity;
+	float	old_teleport_time;
+	qbool	onground, ladder;
+
+	VectorCopy (sv_player->v->velocity, originalvel);
+	onground = (int) sv_player->v->flags & FL_ONGROUND;
+
+	VectorCopy (sv_player->v->velocity, oldvelocity);
+	old_teleport_time = sv_player->v->teleport_time;
+
+	ladder = SV_OnGameLadder ();
+	if (ladder)
+		SV_AccelerateOnGameLadder (ucmd);
+
+	PR_GLOBAL(frametime) = sv_frametime;
+	pr_global_struct->time = sv.time;
+	pr_global_struct->self = EDICT_TO_PROG(sv_player);
+	PR_GameClientPreThink(0);
+
+	if (pr_nqprogs)
+	{
+		sv_player->v->teleport_time = old_teleport_time;
+		// on a ladder PreThink's velocity is the climb, which the move keeps
+		if (!ladder)
+			VectorCopy (oldvelocity, sv_player->v->velocity);
+	}
+
+	if ( onground && originalvel[2] < 0 && sv_player->v->velocity[2] == 0 &&
+	     originalvel[0] == sv_player->v->velocity[0] &&
+	     originalvel[1] == sv_player->v->velocity[1] )
+	{
+		// don't let KTeams mess with physics
+		sv_player->v->velocity[2] = originalvel[2];
+	}
+
+	SV_RunThink (sv_player);
+
+	return ladder;
+}
+
+// offset is what SV_PmoveToEntity needs to undo the shift to the player-size box
+static void SV_EntityToPmove (edict_t *ent, client_t *cl, usercmd_t *ucmd, qbool ladder, vec3_t offset)
+{
+	// copy player state to pmove
+	VectorSubtract (ent->v->mins, player_mins, offset);
+	VectorAdd (ent->v->origin, offset, pmove.origin);
+	VectorCopy (ent->v->velocity, pmove.velocity);
+	VectorCopy (ent->v->v_angle, pmove.angles);
+	pmove.waterjumptime = ent->v->teleport_time;
+	pmove.cmd = *ucmd;
+	pmove.pm_type = SV_PMTypeForEntity (ent, cl);
+	pmove.onground = ((int)ent->v->flags & FL_ONGROUND) != 0;
+	pmove.jump_held = cl->jump_held;
+	pmove.jump_msec = 0;
+
+	// let KTeams "broken ankle" code work
+	if (
+#if 0
+FIXME
+	PR_GetEdictFieldValue(ent, "brokenankle")
+	&&
+#endif
+	(pmove.velocity[2] == -270) && (pmove.cmd.buttons & BUTTON_JUMP))
+		pmove.jump_held = true;
+
+	SV_SetGameWater (ent, cl);
+	if (ladder)
+		pmove.gamewater |= GAMEWATER_LADDER;
+
+	// build physent list
+	pmove.numphysent = 1;
+	pmove.physents[0].model = sv.worldmodel;
+	AddLinksToPmove ( ent, sv_areanodes );
+
+	// fill in movevars
+	movevars.entgravity = cl->entgravity;
+	movevars.maxspeed = cl->maxspeed;
+	movevars.bunnyspeedcap = pm_bunnyspeedcap.value;
+	movevars.ktjump = pm_ktjump.value;
+	movevars.slidefix = ((int)pm_slidefix.value != 0);
+	movevars.airstep = ((int)pm_airstep.value != 0);
+	movevars.pground = ((int)pm_pground.value != 0);
+	movevars.rampjump = ((int)pm_rampjump.value != 0);
+}
+
+static void SV_PmoveToEntity (edict_t *ent, client_t *cl, vec3_t offset)
+{
+	// get player state back out of pmove
+	cl->jump_held = pmove.jump_held;
+	ent->v->teleport_time = pmove.waterjumptime;
+	if (pr_nqprogs)
+		ent->v->flags = ((int)ent->v->flags & ~FL_WATERJUMP) | (pmove.waterjumptime ? FL_WATERJUMP : 0);
+	ent->v->waterlevel = pmove.waterlevel;
+	ent->v->watertype = pmove.watertype;
+	cl->pm_waterlevel = pmove.waterlevel;
+	cl->pm_watertype = pmove.watertype;
+	if (pmove.onground)
+	{
+		ent->v->flags = (int) ent->v->flags | FL_ONGROUND;
+		ent->v->groundentity = EDICT_TO_PROG(EDICT_NUM(pmove.physents[pmove.groundent].info));
+	} else {
+		ent->v->flags = (int) ent->v->flags & ~FL_ONGROUND;
+	}
+
+	VectorSubtract (pmove.origin, offset, ent->v->origin);
+	VectorCopy (pmove.velocity, ent->v->velocity);
+
+	VectorCopy (pmove.angles, ent->v->v_angle);
+}
+
+static void SV_LinkAndTouch (edict_t *ent)
+{
+	int i, n;
+
+	if (ent->v->solid != SOLID_NOT)
+	{
+		// link into place and touch triggers
+		SV_LinkEdict (ent, true);
+
+		// touch other objects
+		for (i=0 ; i<pmove.numtouch ; i++)
+		{
+			edict_t *touched;
+			n = pmove.physents[pmove.touchindex[i]].info;
+			touched = EDICT_NUM(n);
+			if (!touched->v->touch || (playertouch[n/8]&(1<<(n%8))))
+				continue;
+			pr_global_struct->self = EDICT_TO_PROG(touched);
+			pr_global_struct->other = EDICT_TO_PROG(ent);
+			PR_EdictTouch (touched->v->touch);
+			playertouch[n/8] |= 1 << (n%8);
+		}
+	}
+}
+
 /*
 ===========
 SV_RunCmd
@@ -4096,9 +4275,7 @@ SV_RunCmd
 */
 void SV_RunCmd (usercmd_t *ucmd, qbool inside, qbool second_attempt) //bliP: 24/9
 {
-	int i, n;
-	vec3_t originalvel, offset;
-	qbool onground;
+	vec3_t offset;
 	qbool ladder = false;
 	//bliP: 24/9 anti speed ->
 	int tmp_time;
@@ -4164,38 +4341,7 @@ void SV_RunCmd (usercmd_t *ucmd, qbool inside, qbool second_attempt) //bliP: 24/
 		return;
 	}
 
-	// copy humans' intentions to progs
-	sv_player->v->button0 = ucmd->buttons & 1;
-	sv_player->v->button2 = (ucmd->buttons & 2) >> 1;
-	sv_player->v->button1 = (ucmd->buttons & 4) >> 2;
-	if (ucmd->impulse)
-		sv_player->v->impulse = ucmd->impulse;
-	if (fofs_movement) {
-		EdictFieldVector(sv_player, fofs_movement)[0] = ucmd->forwardmove;
-		EdictFieldVector(sv_player, fofs_movement)[1] = ucmd->sidemove;
-		EdictFieldVector(sv_player, fofs_movement)[2] = ucmd->upmove;
-	}
-	// bliP: cuff
-	if (sv_client->cuff_time > curtime)
-		sv_player->v->button0 = sv_player->v->impulse = 0;
-	//<-
-
-	// clamp view angles
-	ucmd->angles[PITCH] = bound(sv_minpitch.value, ucmd->angles[PITCH], sv_maxpitch.value);
-	if (!sv_player->v->fixangle && ! second_attempt)
-		VectorCopy (ucmd->angles, sv_player->v->v_angle);
-
-	// model angles
-	// show 1/3 the pitch angle and all the roll angle
-	if (sv_player->v->health > 0)
-	{
-		if (!sv_player->v->fixangle)
-		{
-			sv_player->v->angles[PITCH] = -sv_player->v->v_angle[PITCH]/3;
-			sv_player->v->angles[YAW] = sv_player->v->v_angle[YAW];
-		}
-		sv_player->v->angles[ROLL] = 0;
-	}
+	SV_CommandToEntity (ucmd, second_attempt);
 
 	sv_frametime = ucmd->msec * 0.001;
 	if (sv_frametime > 0.1)
@@ -4203,84 +4349,9 @@ void SV_RunCmd (usercmd_t *ucmd, qbool inside, qbool second_attempt) //bliP: 24/
 
 	// Don't run think function twice...
 	if (!sv_client->spectator && !second_attempt)
-	{
-		vec3_t	oldvelocity;
-		float	old_teleport_time;
+		ladder = SV_PreThinkAndThink (ucmd);
 
-		VectorCopy (sv_player->v->velocity, originalvel);
-		onground = (int) sv_player->v->flags & FL_ONGROUND;
-
-		VectorCopy (sv_player->v->velocity, oldvelocity);
-		old_teleport_time = sv_player->v->teleport_time;
-
-		ladder = SV_OnGameLadder ();
-		if (ladder)
-			SV_AccelerateOnGameLadder (ucmd);
-
-		PR_GLOBAL(frametime) = sv_frametime;
-		pr_global_struct->time = sv.time;
-		pr_global_struct->self = EDICT_TO_PROG(sv_player);
-		PR_GameClientPreThink(0);
-
-		if (pr_nqprogs)
-		{
-			sv_player->v->teleport_time = old_teleport_time;
-			// on a ladder PreThink's velocity is the climb, which the move keeps
-			if (!ladder)
-				VectorCopy (oldvelocity, sv_player->v->velocity);
-		}
-
-		if ( onground && originalvel[2] < 0 && sv_player->v->velocity[2] == 0 &&
-		     originalvel[0] == sv_player->v->velocity[0] &&
-		     originalvel[1] == sv_player->v->velocity[1] )
-		{
-			// don't let KTeams mess with physics
-			sv_player->v->velocity[2] = originalvel[2];
-		}
-
-		SV_RunThink (sv_player);
-	}
-
-	// copy player state to pmove
-	VectorSubtract (sv_player->v->mins, player_mins, offset);
-	VectorAdd (sv_player->v->origin, offset, pmove.origin);
-	VectorCopy (sv_player->v->velocity, pmove.velocity);
-	VectorCopy (sv_player->v->v_angle, pmove.angles);
-	pmove.waterjumptime = sv_player->v->teleport_time;
-	pmove.cmd = *ucmd;
-	pmove.pm_type = SV_PMTypeForClient (sv_client);
-	pmove.onground = ((int)sv_player->v->flags & FL_ONGROUND) != 0;
-	pmove.jump_held = sv_client->jump_held;
-	pmove.jump_msec = 0;
-	
-	// let KTeams "broken ankle" code work
-	if (
-#if 0
-FIXME
-	PR_GetEdictFieldValue(sv_player, "brokenankle")
-	&&
-#endif
-	(pmove.velocity[2] == -270) && (pmove.cmd.buttons & BUTTON_JUMP))
-		pmove.jump_held = true;
-
-	SV_SetGameWater ();
-	if (ladder)
-		pmove.gamewater |= GAMEWATER_LADDER;
-
-	// build physent list
-	pmove.numphysent = 1;
-	pmove.physents[0].model = sv.worldmodel;
-	AddLinksToPmove ( sv_areanodes );
-
-	// fill in movevars
-	movevars.entgravity = sv_client->entgravity;
-	movevars.maxspeed = sv_client->maxspeed;
-	movevars.bunnyspeedcap = pm_bunnyspeedcap.value;
-	movevars.ktjump = pm_ktjump.value;
-	movevars.slidefix = ((int)pm_slidefix.value != 0);
-	movevars.airstep = ((int)pm_airstep.value != 0);
-	movevars.pground = ((int)pm_pground.value != 0);
-	movevars.rampjump = ((int)pm_rampjump.value != 0);
+	SV_EntityToPmove (sv_player, sv_client, ucmd, ladder, offset);
 
 	// do the move
 	blocked = PM_PlayerMove ();
@@ -4312,47 +4383,8 @@ FIXME
 	}
 #endif
 
-	// get player state back out of pmove
-	sv_client->jump_held = pmove.jump_held;
-	sv_player->v->teleport_time = pmove.waterjumptime;
-	if (pr_nqprogs)
-		sv_player->v->flags = ((int)sv_player->v->flags & ~FL_WATERJUMP) | (pmove.waterjumptime ? FL_WATERJUMP : 0);
-	sv_player->v->waterlevel = pmove.waterlevel;
-	sv_player->v->watertype = pmove.watertype;
-	sv_client->pm_waterlevel = pmove.waterlevel;
-	sv_client->pm_watertype = pmove.watertype;
-	if (pmove.onground)
-	{
-		sv_player->v->flags = (int) sv_player->v->flags | FL_ONGROUND;
-		sv_player->v->groundentity = EDICT_TO_PROG(EDICT_NUM(pmove.physents[pmove.groundent].info));
-	} else {
-		sv_player->v->flags = (int) sv_player->v->flags & ~FL_ONGROUND;
-	}
-
-	VectorSubtract (pmove.origin, offset, sv_player->v->origin);
-	VectorCopy (pmove.velocity, sv_player->v->velocity);
-
-	VectorCopy (pmove.angles, sv_player->v->v_angle);
-
-	if (sv_player->v->solid != SOLID_NOT)
-	{
-		// link into place and touch triggers
-		SV_LinkEdict (sv_player, true);
-
-		// touch other objects
-		for (i=0 ; i<pmove.numtouch ; i++)
-		{
-			edict_t *ent;
-			n = pmove.physents[pmove.touchindex[i]].info;
-			ent = EDICT_NUM(n);
-			if (!ent->v->touch || (playertouch[n/8]&(1<<(n%8))))
-				continue;
-			pr_global_struct->self = EDICT_TO_PROG(ent);
-			pr_global_struct->other = EDICT_TO_PROG(sv_player);
-			PR_EdictTouch (ent->v->touch);
-			playertouch[n/8] |= 1 << (n%8);
-		}
-	}
+	SV_PmoveToEntity (sv_player, sv_client, offset);
+	SV_LinkAndTouch (sv_player);
 }
 
 /*
