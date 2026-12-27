@@ -36,6 +36,9 @@ float V_ViewWeaponBob(void);
 void V_CalcViewWeaponOrigin(float bob, vec3_t origin);
 qbool V_CalcRefdefAt(vec3_t origin, vec3_t velocity, qbool onground);
 void V_RestorePlayer(void);
+// With map its camera takes the place of the player's, until V_RestoreMapView.
+qbool V_PreRenderView(const struct mapview_s *map);
+void V_RestoreMapView(void);
 
 void V_StartPitchDrift (void);
 void V_StopPitchDrift (void);

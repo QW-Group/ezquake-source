@@ -5911,6 +5911,9 @@ void CSQCVM_LinkStatics(void)
 	extern cvar_t r_drawflame;
 	int i;
 
+	if (r_refdef2.map_only) {
+		return;
+	}
 	for (i = 0; i < csqc_num_statics; i++) {
 		entity_t *ent = &csqc_statics[i];
 

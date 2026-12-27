@@ -660,7 +660,11 @@ qbool MenuQC_TakeKeyPress(void)
 
 qbool MenuQC_DrawBlocked(void)
 {
-	return PR1VM_Active() == &s_menu.vm && !s_menu.drawing;
+	if (PR1VM_Active() == &s_menu.vm) {
+		return !s_menu.drawing;
+	}
+	// a menu's view of the map, drawn without the HUD
+	return r_refdef2.map_no_hud;
 }
 
 static void MenuQC_CallToggle(float mode)

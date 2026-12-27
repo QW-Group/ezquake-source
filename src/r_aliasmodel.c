@@ -759,6 +759,9 @@ void R_DrawViewModel(void)
 {
 	extern cvar_t cl_drawgun;
 
+	if (r_refdef2.map_only) {
+		return;
+	}
 	R_DrawEngineViewModel();
 	if (cameratype == C_NORMAL && r_drawentities.value && cl_drawgun.value > 0) {
 		CSQC_Client_DrawViewModels();

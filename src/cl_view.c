@@ -1126,11 +1126,36 @@ void DropPunchAngle (void) {
 //the entity origin, so any view position inside that will be valid
 extern vrect_t scr_vrect;
 
-qbool V_PreRenderView(void)
+static refdef_t v_player_refdef;
+
+static void V_SetMapView(const mapview_t *map)
+{
+	v_player_refdef = r_refdef;
+	VectorCopy(map->origin, r_refdef.vieworg);
+	VectorCopy(map->angles, r_refdef.viewangles);
+	r_refdef.vrect.x = r_refdef.vrect.y = 0;
+	r_refdef.vrect.width = vid.width;
+	r_refdef.vrect.height = vid.height;
+	// the projection has the vertical one and the aspect, so the culling gets the same
+	r_refdef.fov_y = boundf(1, map->fov_y, 140);
+	r_refdef.fov_x = atan(tan(r_refdef.fov_y * M_PI / 360) * vid.width / vid.height) * 360 / M_PI;
+}
+
+// The player's camera again, which the sounds of this frame are heard from.
+void V_RestoreMapView(void)
+{
+	r_refdef = v_player_refdef;
+	VectorCopy(r_refdef.vieworg, r_origin);
+	AngleVectors(r_refdef.viewangles, vpn, vright, vup);
+}
+
+qbool V_PreRenderView(const mapview_t *map)
 {
 	char *p;
 
 	cl.simangles[ROLL] = 0;	// FIXME @@@ 
+	r_refdef2.map_only = false;
+	r_refdef2.map_no_hud = false;
 
 	if (cls.state != ca_active) {
 		V_CalcBlend();
@@ -1151,6 +1176,12 @@ qbool V_PreRenderView(void)
 		}
 
 		MVD_PowerupCam_Frame();
+
+		if (map) {
+			V_SetMapView(map);
+			r_refdef2.map_only = true;
+			r_refdef2.map_no_hud = !map->hud;
+		}
 
 		R_PushDlights();
 

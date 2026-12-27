@@ -755,6 +755,79 @@ void CL_AddEntity(entity_t *ent)
 	CL_AddEntityModel(ent);
 }
 
+static void CL_AddMapEntity(int modelindex, const float *origin, const float *angles, int frame, int skinnum)
+{
+	entity_t ent;
+	model_t *model;
+
+	if (modelindex <= 1 || modelindex >= MAX_MODELS) {
+		return;
+	}
+	model = cl.model_precache[modelindex];
+	if (!model || model->type != mod_brush || model->name[0] != '*') {
+		return;
+	}
+	memset(&ent, 0, sizeof(ent));
+	ent.model = model;
+	ent.colormap = vid.colormap;
+	ent.skinnum = skinnum;
+	ent.frame = frame;
+	VectorCopy(origin, ent.origin);
+	VectorCopy(angles, ent.angles);
+	CL_AddEntity(&ent);
+}
+
+// The scene of a menu's view of the map has a list of its own: the HUD and the statistics
+// use the player's after it.
+static visentlist_t cl_map_visents;
+
+static void CL_SwapMapScene(void)
+{
+	visentlist_t scene = cl_visents;
+
+	cl_visents = cl_map_visents;
+	cl_map_visents = scene;
+}
+
+// The map's doors, lifts and the like where they were when it was entered, which tells
+// nothing about where they are now.
+void CL_BeginMapScene(void)
+{
+	int i;
+
+	CL_SwapMapScene();
+	if (cl_visents.count > 0) {
+		memset(cl_visents.list, 0, sizeof(cl_visents.list[0]) * cl_visents.count);
+	}
+	memset(cl_visents.typecount, 0, sizeof(cl_visents.typecount));
+	cl_visents.count = 0;
+
+	for (i = 1; i < CL_MAX_EDICTS; i++) {
+		const rd_client_entity_t *rd = CL_RD_Baseline(i);
+		const entity_state_t *s = &cl_entities[i].baseline;
+
+		if (rd) {
+			CL_AddMapEntity(rd->state.modelindex, rd->state.origin, rd->state.angles, rd->state.frame, rd->state.skinnum);
+		}
+		else {
+			CL_AddMapEntity(s->modelindex, s->origin, s->angles, s->frame, s->skinnum);
+		}
+	}
+}
+
+void CL_EndMapScene(void)
+{
+	CL_SwapMapScene();
+}
+
+void CL_FreeScenes(void)
+{
+	Q_free(cl_visents.list);
+	cl_visents.capacity = 0;
+	Q_free(cl_map_visents.list);
+	memset(&cl_map_visents, 0, sizeof(cl_map_visents));
+}
+
 // NUM_DLIGHTTYPES - this constant not used here, but help u find dynamic light related code if u change something
 static dlighttype_t dl_colors[] = {lt_red, lt_blue, lt_redblue, lt_green, lt_redgreen, lt_bluegreen, lt_white};
 static int dl_colors_cnt = sizeof(dl_colors) / sizeof(dl_colors[0]);
