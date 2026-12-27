@@ -69,6 +69,7 @@ cvar_t cam_zoomaccel = { "cam_zoomaccel", "2000" };
 extern cvar_t cl_independentPhysics;
 extern qbool physframe;
 extern double physframetime;
+extern double extraphysframetime;
 
 #define CL_INPUT_WEAPONHIDE() ((cl_weaponhide.integer == 1) \
 	|| ((cl_weaponhide.integer == 2) && (cl.deathmatch == 1)))
@@ -663,8 +664,9 @@ Returns 0.25 if a key was pressed and released during the frame,
 0.5 if it was pressed and held
 0 if held then released, and
 1.0 if held for the entire time
+Leaves the impulse bits set.
 */
-float CL_KeyState(kbutton_t* key, qbool lookbutton)
+static float CL_PeekKeyState(kbutton_t *key, qbool lookbutton)
 {
 	float val;
 	qbool impulsedown, impulseup, down;
@@ -698,6 +700,14 @@ float CL_KeyState(kbutton_t* key, qbool lookbutton)
 		else
 			val = 0.25;	// pressed and released this frame
 	}
+
+	return val;
+}
+
+// As CL_PeekKeyState, and clears the impulse bits.
+float CL_KeyState(kbutton_t* key, qbool lookbutton)
+{
+	float val = CL_PeekKeyState(key, lookbutton);
 
 	key->state &= 1;	// clear impulses
 
@@ -773,8 +783,8 @@ void CL_AdjustAngles(void)
 	cl.viewangles[ROLL] = bound(-50, cl.viewangles[ROLL], 50);
 }
 
-// Send the intended movement message to the server.
-void CL_BaseMove(usercmd_t* cmd)
+// Adds the key movement to cmd. keystate is CL_KeyState or CL_PeekKeyState.
+static void CL_KeyMove(usercmd_t *cmd, float (*keystate)(kbutton_t *key, qbool lookbutton))
 {
 	float sidespeed = (float)fabs(cl_sidespeed.value);
 	float upspeed = (float)fabs(cl_upspeed.value);
@@ -782,18 +792,12 @@ void CL_BaseMove(usercmd_t* cmd)
 	float backspeed = (float)fabs(cl_backspeed.value);
 	float speedmodifier = (float)fabs(cl_movespeedkey.value);
 
-	CL_AdjustAngles();
-
-	memset(cmd, 0, sizeof(*cmd));
-
-	VectorCopy(cl.viewangles, cmd->angles);
-
 	if (cl_iDrive.integer) {
 		float s1, s2;
 
 		if (in_strafe.state & 1) {
-			s1 = CL_KeyState(&in_right, false);
-			s2 = CL_KeyState(&in_left, false);
+			s1 = keystate(&in_right, false);
+			s2 = keystate(&in_left, false);
 
 			if (s1 && s2) {
 				if (in_right.downtime > in_left.downtime)
@@ -806,8 +810,8 @@ void CL_BaseMove(usercmd_t* cmd)
 			cmd->sidemove -= sidespeed * s2;
 		}
 
-		s1 = CL_KeyState(&in_moveright, false);
-		s2 = CL_KeyState(&in_moveleft, false);
+		s1 = keystate(&in_moveright, false);
+		s2 = keystate(&in_moveleft, false);
 
 		if (s1 && s2) {
 			if (in_moveright.downtime > in_moveleft.downtime)
@@ -819,8 +823,8 @@ void CL_BaseMove(usercmd_t* cmd)
 		cmd->sidemove += sidespeed * s1;
 		cmd->sidemove -= sidespeed * s2;
 
-		s1 = CL_KeyState(&in_up, false);
-		s2 = CL_KeyState(&in_down, false);
+		s1 = keystate(&in_up, false);
+		s2 = keystate(&in_down, false);
 
 		if (s1 && s2) {
 			if (in_up.downtime > in_down.downtime)
@@ -833,8 +837,8 @@ void CL_BaseMove(usercmd_t* cmd)
 		cmd->upmove -= upspeed * s2;
 
 		if (!(in_klook.state & 1)) {
-			s1 = CL_KeyState(&in_forward, false);
-			s2 = CL_KeyState(&in_back, false);
+			s1 = keystate(&in_forward, false);
+			s2 = keystate(&in_back, false);
 
 			if (s1 && s2) 			{
 				if (in_forward.downtime > in_back.downtime)
@@ -849,19 +853,19 @@ void CL_BaseMove(usercmd_t* cmd)
 	}
 	else {
 		if (in_strafe.state & 1) {
-			cmd->sidemove += sidespeed * CL_KeyState(&in_right, false);
-			cmd->sidemove -= sidespeed * CL_KeyState(&in_left, false);
+			cmd->sidemove += sidespeed * keystate(&in_right, false);
+			cmd->sidemove -= sidespeed * keystate(&in_left, false);
 		}
 
-		cmd->sidemove += sidespeed * CL_KeyState(&in_moveright, false);
-		cmd->sidemove -= sidespeed * CL_KeyState(&in_moveleft, false);
+		cmd->sidemove += sidespeed * keystate(&in_moveright, false);
+		cmd->sidemove -= sidespeed * keystate(&in_moveleft, false);
 
-		cmd->upmove += upspeed * CL_KeyState(&in_up, false);
-		cmd->upmove -= upspeed * CL_KeyState(&in_down, false);
+		cmd->upmove += upspeed * keystate(&in_up, false);
+		cmd->upmove -= upspeed * keystate(&in_down, false);
 
 		if (!(in_klook.state & 1)) {
-			cmd->forwardmove += forwardspeed * CL_KeyState(&in_forward, false);
-			cmd->forwardmove -= backspeed * CL_KeyState(&in_back, false);
+			cmd->forwardmove += forwardspeed * keystate(&in_forward, false);
+			cmd->forwardmove -= backspeed * keystate(&in_back, false);
 		}
 	}
 
@@ -871,6 +875,18 @@ void CL_BaseMove(usercmd_t* cmd)
 		cmd->sidemove *= speedmodifier;
 		cmd->upmove *= speedmodifier;
 	}
+}
+
+// Send the intended movement message to the server.
+void CL_BaseMove(usercmd_t* cmd)
+{
+	CL_AdjustAngles();
+
+	memset(cmd, 0, sizeof(*cmd));
+
+	VectorCopy(cl.viewangles, cmd->angles);
+
+	CL_KeyMove(cmd, CL_KeyState);
 
 #ifdef JSS_CAM
 	{
@@ -919,46 +935,23 @@ int MakeChar(int i)
 	return i;
 }
 
-void CL_FinishMove(usercmd_t* cmd)
+// Sets the buttons, impulse and angles of cmd and rounds it to what is sent. Consumes no input.
+static void CL_FillMove(usercmd_t *cmd)
 {
-	int i, ms;
-	float frametime;
-	static double extramsec = 0;
-	extern cvar_t allow_scripts;
-
-	frametime = cls.trueframetime;
-	if (Movie_IsCapturing()) {
-		frametime = Movie_InputFrametime();
-	}
+	int i;
 
 	// figure button bits
 	if (in_attack.state & 3)
 		cmd->buttons |= 1;
-	in_attack.state &= ~2;
 
 	if (in_jump.state & 3)
 		cmd->buttons |= 2;
-	in_jump.state &= ~2;
 
 	if (in_use.state & 3)
 		cmd->buttons |= 4;
-	in_use.state &= ~2;
 
 	if (in_attack2.state & 3)
 		cmd->buttons |= 8;
-	in_attack2.state &= ~2;
-
-	// send milliseconds of time to apply the move
-	//#fps	extramsec += cls.frametime * 1000;
-	extramsec += (cl_independentPhysics.value == 0 ? frametime : physframetime) * 1000;	//#fps
-	ms = extramsec;
-	extramsec -= ms;
-
-	if (ms > 250) {
-		ms = 100;		// time was unreasonable
-	}
-
-	cmd->msec = ms;
 
 	VectorCopy(cl.viewangles, cmd->angles);
 
@@ -976,7 +969,6 @@ void CL_FinishMove(usercmd_t* cmd)
 		cmd->impulse = in_impulse;
 	}
 	// } shaman RFE 1030281
-	in_impulse = 0;
 
 	// chop down so no extra bits are kept that the server wouldn't get
 	cmd->forwardmove = MakeChar(cmd->forwardmove);
@@ -986,6 +978,51 @@ void CL_FinishMove(usercmd_t* cmd)
 	for (i = 0; i < 3; i++) {
 		cmd->angles[i] = (Q_rint(cmd->angles[i] * 65536.0 / 360.0) & 65535) * (360.0 / 65536.0);
 	}
+}
+
+// Fraction of a millisecond that is not in the msec of a built command yet.
+static double extramsec = 0;
+
+// cls.framecount when CL_FinishMove last ran.
+static int finishmove_framecount = -1;
+
+// Seconds of frame time for the command built in this frame.
+static double CL_MoveFrameTime(void)
+{
+	float frametime;
+
+	frametime = cls.trueframetime;
+	if (Movie_IsCapturing()) {
+		frametime = Movie_InputFrametime();
+	}
+
+	return (cl_independentPhysics.value == 0 ? frametime : physframetime); //#fps
+}
+
+void CL_FinishMove(usercmd_t* cmd)
+{
+	int ms;
+
+	CL_FillMove(cmd);
+
+	in_attack.state &= ~2;
+	in_jump.state &= ~2;
+	in_use.state &= ~2;
+	in_attack2.state &= ~2;
+	in_impulse = 0;
+
+	// send milliseconds of time to apply the move
+	//#fps	extramsec += cls.frametime * 1000;
+	extramsec += CL_MoveFrameTime() * 1000;
+	finishmove_framecount = cls.framecount;
+	ms = extramsec;
+	extramsec -= ms;
+
+	if (ms > 250) {
+		ms = 100;		// time was unreasonable
+	}
+
+	cmd->msec = ms;
 }
 
 void CL_SendClientCommand(qbool reliable, char* format, ...)
@@ -1116,12 +1153,13 @@ void CL_ApplySafestrafe(usercmd_t *cmd)
 	cl.safestrafe.last_sidemove = cmd->sidemove;
 }
 
-// A server drops every button except jump from the commands of a player whose userinfo says they are
-// in the console or away. Send what it will act on, so that prediction replays the same commands,
-// and keep doing so until the setinfo that clears the flag is on its way.
-static void CL_DropChatButtons(usercmd_t *cmd)
+// Set while CL_DropChatButtons drops buttons.
+static qbool chat_buttons_pending;
+
+// As CL_DropChatButtons, but returns chat_buttons_pending instead of setting it.
+static qbool CL_MaskChatButtons(usercmd_t *cmd)
 {
-	static qbool pending;
+	qbool pending = chat_buttons_pending;
 
 	if (Info_ValueForKey(cls.userinfo, "chat")[0]) {
 		pending = true;
@@ -1133,6 +1171,76 @@ static void CL_DropChatButtons(usercmd_t *cmd)
 	if (pending) {
 		cmd->buttons &= 2;
 	}
+
+	return pending;
+}
+
+// A server drops every button except jump from the commands of a player whose userinfo says they are
+// in the console or away. Send what it will act on, so that prediction replays the same commands,
+// and keep doing so until the setinfo that clears the flag is on its way.
+static void CL_DropChatButtons(usercmd_t *cmd)
+{
+	chat_buttons_pending = CL_MaskChatButtons(cmd);
+}
+
+// What IN_Move (mouse, joystick) added to the moves of the last built command.
+static int device_move[3];
+
+static short CL_AddMove(short move, int add)
+{
+	return (short)bound(-32768, move + add, 32767);
+}
+
+// Fills cmd with what CL_SendCmd would build now, before CSQC_Input_Frame, without consuming input,
+// and returns its length in seconds: the time that no built command covers yet.
+// Mouse and joystick movement is that of the last built command. Turns by held look keys and by
+// Cam_Track are left out.
+float CL_PendingCmd(usercmd_t *cmd)
+{
+	double length;
+
+	memset(cmd, 0, sizeof(*cmd));
+
+	CL_KeyMove(cmd, CL_PeekKeyState);
+
+	cmd->forwardmove = CL_AddMove(cmd->forwardmove, device_move[0]);
+	cmd->sidemove = CL_AddMove(cmd->sidemove, device_move[1]);
+	cmd->upmove = CL_AddMove(cmd->upmove, device_move[2]);
+
+	// as Cam_Track for a tracking spectator
+	if (cl.spectator && cl.autocam && cl.spec_locked) {
+		cmd->forwardmove = cmd->sidemove = cmd->upmove = 0;
+	}
+
+	if ((movevars.safestrafe > 0 || cl_safestrafe.value > 0) && !cl.spectator) {
+		int pending_frames = cl.safestrafe.pending_frames;
+		float pending_direction = cl.safestrafe.pending_direction;
+		int stop_frames = cl.safestrafe.stop_frames;
+		float last_sidemove = cl.safestrafe.last_sidemove;
+
+		CL_ApplySafestrafe(cmd);
+
+		cl.safestrafe.pending_frames = pending_frames;
+		cl.safestrafe.pending_direction = pending_direction;
+		cl.safestrafe.stop_frames = stop_frames;
+		cl.safestrafe.last_sidemove = last_sidemove;
+	}
+
+	CL_FillMove(cmd);
+	CL_MaskChatButtons(cmd);
+
+	length = extraphysframetime + extramsec / 1000;
+	if (physframe && finishmove_framecount != cls.framecount) {
+		// this physics frame's time, until its command is built
+		length += CL_MoveFrameTime();
+	}
+	length = max(0, length);
+	if ((int)(length * 1000) > 250) {
+		length = 0.1; // as CL_FinishMove
+	}
+	cmd->msec = (byte)(length * 1000);
+
+	return (float)length;
 }
 
 void CL_SendCmd(void)
@@ -1176,7 +1284,15 @@ void CL_SendCmd(void)
 		(physframe && cl_independentPhysics.value != 0));
 
 	if (physics_frame) {
+		usercmd_t keymove = *cmd;
+
 		IN_Move(cmd);
+		device_move[0] = cmd->forwardmove - keymove.forwardmove;
+		device_move[1] = cmd->sidemove - keymove.sidemove;
+		device_move[2] = cmd->upmove - keymove.upmove;
+	}
+	else {
+		device_move[0] = device_move[1] = device_move[2] = 0;
 	}
 
 	// if we are spectator, try autocam

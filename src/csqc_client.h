@@ -224,7 +224,7 @@ float CSQC_Client_CallPredraw(int slot, int fidx, qbool *removed);
 // from cmd, runs the module and writes the changes back to cmd.
 void CSQC_Client_InputFrame(struct usercmd_s *cmd);
 
-// #345: history of sent usercmd frames. seq mirrors cls.netchan.outgoing_sequence
+// #345: history of built usercmd frames. seq mirrors cls.netchan.outgoing_sequence
 // (the client message number at record time); servercommandframe = cl.parsecount
 // (incoming_acknowledged) -- the prediction window is (servercommandframe,
 // clientcommandframe] in one numbering (QW echoes the ack on netchan/frame).

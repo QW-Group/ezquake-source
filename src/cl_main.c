@@ -321,6 +321,7 @@ byte		*host_colormap = NULL;
 
 qbool physframe;
 double physframetime;
+double extraphysframetime; // frame time that no physics frame has covered yet
 
 // emodel and pmodel are encrypted to prevent llamas from easily hacking them
 char emodel_name[] = { 'e'^0xe5, 'm'^0xe5, 'o'^0xe5, 'd'^0xe5, 'e'^0xe5, 'l'^0xe5, 0 };
@@ -2775,7 +2776,6 @@ void CL_Frame(double time)
 {
 	static double extratime = 0.001;
 	double minframetime;
-	static double	extraphysframetime;	//#fps
 	qbool need_server_frame = false;
 
 

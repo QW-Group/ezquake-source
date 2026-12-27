@@ -43,6 +43,7 @@ extern kbutton_t in_speed;
 void CL_InitInput (void);
 void CL_SendClientCommand(qbool reliable, char *format, ...);
 void CL_SendCmd (void);
+float CL_PendingCmd(usercmd_t *cmd); // what CL_SendCmd would build now; returns its length in seconds
 void CL_BaseMove (usercmd_t *cmd);
 float CL_KeyState (kbutton_t *key, qbool lookbutton);
 void IN_JumpKey(int key, qbool down);

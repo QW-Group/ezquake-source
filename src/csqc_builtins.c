@@ -2194,12 +2194,12 @@ static void CSQC_Setsensitivityscaler(void)
 
 /*
  float(float inputsequencenum) getinputstate = #345
- Fills the input_* globals from the sent usercmd history. seq is in the
- cls.netchan.outgoing_sequence domain; the meaningful range is
- (servercommandframe, clientcommandframe], which is not enforced. Returns 0 if seq
- is outside the 64-entry history ring or the game is paused. clientcommandframe is
- the last sent seq, so #345(clientcommandframe) returns the live pending frame
- outside CSQC_Input_Frame.
+ Fills the input_* globals with the usercmd of a client frame and returns 1:
+ - below clientcommandframe: the usercmd as built, from a history of 64;
+ - clientcommandframe: the usercmd not built yet. Inside CSQC_Input_Frame the one
+   passed to the module, as passed; else what the current input would build.
+ Returns 0 above clientcommandframe, outside the history, from servercommandframe
+ up while the server is paused, and in demo/MVD playback or while not ca_active.
 */
 static void CSQC_Getinputstate(void)
 {

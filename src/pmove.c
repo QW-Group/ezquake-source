@@ -889,7 +889,8 @@ static void PM_SpectatorMove(void)
 
 //Returns with origin, angles, and velocity modified in place.
 //Numtouch and touchindex[] will be set if any of the physents were contacted during the move.
-int PM_PlayerMove(void)
+//Runs msec milliseconds; pmove.cmd.msec is used for jump_msec only.
+int PM_PlayerMoveMsec(float msec)
 {
 	int blocked = 0;
 
@@ -899,7 +900,7 @@ int PM_PlayerMove(void)
 #endif
 #endif
 
-	pm_frametime = pmove.cmd.msec * 0.001;
+	pm_frametime = msec * 0.001;
 	pmove.numtouch = 0;
 
 	if (pmove.pm_type == PM_NONE || pmove.pm_type == PM_LOCK) {
@@ -973,4 +974,10 @@ int PM_PlayerMove(void)
 	}
 
 	return blocked;
+}
+
+// Runs the length of pmove.cmd.
+int PM_PlayerMove(void)
+{
+	return PM_PlayerMoveMsec(pmove.cmd.msec);
 }

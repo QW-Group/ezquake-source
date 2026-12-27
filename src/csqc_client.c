@@ -339,7 +339,7 @@ void CSQC_Client_FreeStringPool(void)
 	CSQC_Client_FreeTempStrings(&s_csqc.strpool);
 }
 
-// #345: ring buffer of sent usercmds (written from CL_SendCmd).
+// #345: ring buffer of built usercmds (written from CL_SendCmd).
 // seq = mirror of cls.netchan.outgoing_sequence (the client message number at
 // write time; Netchan_Transmit increments AFTER writing the header, so during
 // CL_SendCmd outgoing_sequence still equals the current cmd's number).
@@ -351,11 +351,8 @@ typedef struct {
 } csqc_inrec_t;
 static csqc_inrec_t s_inhist[CSQC_INHIST];
 static unsigned int s_last_seq; // seq of the last write (0 = none yet)
-// The live clientcommandframe = seq of the last built cmd, not the next
-// outgoing_sequence: Netchan_Transmit increments after sending, so in the render
-// phase outgoing_sequence is already N+1 while clientcommandframe stays N.
-// Updated in CSQC_Client_InputFrame.
-static unsigned int s_ccframe; // 0 = no cmd built yet
+// The cmd CSQC_Input_Frame is running on, else NULL.
+static usercmd_t *s_input_cmd;
 
 // One string buffer. str[i] == NULL is a hole (bufstr_free); num is the length
 // including holes (buf_getsize), cap is the allocated length.
@@ -6155,7 +6152,7 @@ static qbool CSQC_Client_Load(const char *path)
 	CSQC_Client_OffsetCacheReset();
 	memset(s_inhist, 0, sizeof(s_inhist));
 	s_last_seq = 0;
-	s_ccframe = 0;
+	s_input_cmd = NULL;
 	s_console_executing = false;
 
 	vm = &s_csqc.vm;
@@ -6643,17 +6640,15 @@ void CSQC_Client_ConnectCheck(void)
 EXT_CSQC_1 prediction window - the module globals clientcommandframe /
 servercommandframe.
 
-- clientcommandframe = the live (last built) client frame = s_ccframe. Set in
-  CSQC_Client_InputFrame at cmd build and not recomputed after sending:
-  Netchan_Transmit increments outgoing_sequence, but clientcommandframe stays the
-  built cmd's number. This is what #345(clientcommandframe) asks for - the live
-  pending frame; the next one does not exist yet.
+- clientcommandframe = cls.netchan.outgoing_sequence = the client frame whose cmd
+  is not built yet; inside CSQC_Input_Frame, the cmd passed in. The frames below
+  it are built and final, apart from CL_RotateMoves.
 - servercommandframe = the client frame that the server had run when it sent the
   last entity update the client could use (cl.parsecount at that update).
 - Prediction unavailable (0): demo/MVD, not ca_active, before the first such
   update.
 - The window (servercommandframe, clientcommandframe] is the module's contract (the
-  engine does not check it; see ext_csqc_1 spec) - see CSQC_Client_ApplyInput.
+  engine checks only its upper end; see ext_csqc_1 spec) - see CSQC_Client_ApplyInput.
 =================
 */
 static float CSQC_Client_ClientCmdFrame(void)
@@ -6664,8 +6659,7 @@ static float CSQC_Client_ClientCmdFrame(void)
 	if (cls.state != ca_active || cls.demoplayback || cls.mvdplayback) {
 		return 0;
 	}
-	// The last built frame, not the next outgoing_sequence (see s_ccframe).
-	return (float)s_ccframe;
+	return (float)cls.netchan.outgoing_sequence;
 }
 
 static float CSQC_Client_ServerCmdFrame(void)
@@ -6680,8 +6674,7 @@ static float CSQC_Client_ServerCmdFrame(void)
 	return (float)s_ackframe;
 }
 
-// Publish the prediction window; called before CSQC_UpdateView and before
-// CSQC_Input_Frame.
+// Publish the prediction window; called wherever a module call could see a stale one.
 static void CSQC_Client_PatchFrames(void)
 {
 	if (!s_csqc.loaded || !s_csqc.inited || s_csqc.errored) {
@@ -7497,6 +7490,8 @@ void CSQC_Client_RendererRestarted(const char *desc)
 		return;
 	}
 
+	// A vid_reload can run between the send and CSQC_Client_Frame.
+	CSQC_Client_PatchFrames();
 	PR1VM_ClientSetString(vm, (string_t *)&vm->globals[OFS_PARM0], (char *)(desc ? desc : ""));
 	CSQC_Client_Exec(s_csqc.func_rr);
 }
@@ -8076,9 +8071,9 @@ CSQC_Input_Frame: called before each usercmd is sent (CL_SendCmd). The engine fi
 the module-declared input_* globals (input_sequence/timelength/angles/movevalues/
 buttons/impulse) from cmd, runs CSQC_Input_Frame, then writes them back into cmd.
 
-- usercmd.angles is float degrees (MSG_WriteDeltaUsercmd quantizes), so angles are
-  copied directly;
-- input_timelength is scaled by gamespeed (1, or 0 on server pause);
+- usercmd.angles is float degrees; the angles written back are rounded to the 16
+  bits that are sent;
+- input_timelength is msec/1000, and is written back only if the module changed it;
 - the lightlevel/weapon/servertime/clienttime/cursor/VR input globals are not
   supported.
 =================
@@ -8086,10 +8081,9 @@ buttons/impulse) from cmd, runs CSQC_Input_Frame, then writes them back into cmd
 void CSQC_Client_InputFrame(usercmd_t *cmd)
 {
 	pr1vm_t *vm = &s_csqc.vm;
-
-	// Live clientcommandframe = seq of the cmd being built (see s_ccframe). Set
-	// before the guard, so it is tracked even without a module.
-	s_ccframe = (unsigned int)cls.netchan.outgoing_sequence;
+	float timelength = cmd->msec / 1000.0f;
+	qbool ok;
+	int i;
 
 	if (!s_csqc.loaded || !s_csqc.inited || s_csqc.errored || s_csqc.func_input <= 0) {
 		return;
@@ -8099,15 +8093,13 @@ void CSQC_Client_InputFrame(usercmd_t *cmd)
 
 	CSQC_Client_SetTime();
 
-	// input_sequence = seq of the current cmd; same numbering as
-	// clientcommandframe.
+	// input_sequence = seq of the cmd being built = clientcommandframe.
 	if (s_csqc.in_sequence >= 0) {
 		vm->globals[s_csqc.in_sequence] = CSQC_Client_ClientCmdFrame();
 	}
 
-	// input_timelength = msec/1000 * gamespeed (1, or 0 on server pause).
 	if (s_csqc.in_timelength >= 0) {
-		vm->globals[s_csqc.in_timelength] = cmd->msec / 1000.0f * ((cl.paused & PAUSED_SERVER) ? 0.0f : 1.0f);
+		vm->globals[s_csqc.in_timelength] = timelength;
 	}
 	if (s_csqc.in_angles >= 0) {
 		vm->globals[s_csqc.in_angles + 0] = cmd->angles[0];
@@ -8126,18 +8118,21 @@ void CSQC_Client_InputFrame(usercmd_t *cmd)
 		vm->globals[s_csqc.in_impulse] = cmd->impulse;
 	}
 
-	if (!CSQC_Client_Exec(s_csqc.func_input)) {
+	s_input_cmd = cmd;
+	ok = CSQC_Client_Exec(s_csqc.func_input);
+	s_input_cmd = NULL;
+	if (!ok) {
 		return;  // errored - frames disabled, cmd untouched
 	}
 
-	// input_* globals -> cmd (every declared field is written back).
-	if (s_csqc.in_timelength >= 0) {
-		cmd->msec = (byte)boundf(1, vm->globals[s_csqc.in_timelength] * 1000.0f, 255);
+	// input_* globals -> cmd; msec only if the module changed input_timelength.
+	if (s_csqc.in_timelength >= 0 && vm->globals[s_csqc.in_timelength] != timelength) {
+		cmd->msec = (byte)boundf(0, vm->globals[s_csqc.in_timelength] * 1000.0f, 255);
 	}
 	if (s_csqc.in_angles >= 0) {
-		cmd->angles[0] = vm->globals[s_csqc.in_angles + 0];
-		cmd->angles[1] = vm->globals[s_csqc.in_angles + 1];
-		cmd->angles[2] = vm->globals[s_csqc.in_angles + 2];
+		for (i = 0; i < 3; i++) {
+			cmd->angles[i] = (Q_rint(vm->globals[s_csqc.in_angles + i] * 65536.0 / 360.0) & 65535) * (360.0 / 65536.0);
+		}
 	}
 	if (s_csqc.in_movevalues >= 0) {
 		cmd->forwardmove = (short)boundf(-32768, vm->globals[s_csqc.in_movevalues + 0], 32767);
@@ -8156,7 +8151,7 @@ void CSQC_Client_InputFrame(usercmd_t *cmd)
 =================
 CSQC_Client_RecordInput / CSQC_Client_ApplyInput
 
-#345: history of sent usercmds. CL_SendCmd records each sent cmd
+#345: history of built usercmds. CL_SendCmd records each built cmd
 (CSQC_Client_RecordInput); builtin #345(seq) asks for it and fills the input_*
 globals (CSQC_Client_ApplyInput).
 
@@ -8165,8 +8160,9 @@ time; Netchan_Transmit increments after writing the header). This is the number 
 server acknowledges (servercommandframe = incoming_acknowledged, see above) -
 the window (servercommandframe, clientcommandframe] is consistent in one numbering.
 The history is a ring of CSQC_INHIST and records only the live CL_SendCmd path
-(demos/MVD are not recorded). clientcommandframe = s_ccframe = the last recorded
-seq, so #345(clientcommandframe) hits the ring, also outside CSQC_Input_Frame.
+(demos/MVD are not recorded). clientcommandframe is not built yet and not in the
+ring: #345 returns the cmd passed to the module inside CSQC_Input_Frame, and
+CL_PendingCmd's elsewhere.
 =================
 */
 void CSQC_Client_RecordInput(usercmd_t *cmd)
@@ -8177,23 +8173,18 @@ void CSQC_Client_RecordInput(usercmd_t *cmd)
 	s_last_seq = seq;
 	s_inhist[seq % CSQC_INHIST].seq = seq;
 	s_inhist[seq % CSQC_INHIST].cmd = *cmd;
-	if (s_csqc.loaded && !s_csqc.errored) {
-		if (s_csqc.in_sequence >= 0) {
-			s_csqc.vm.globals[s_csqc.in_sequence] = seq;
-		}
-		if (s_csqc.g_ccframe >= 0) {
-			s_csqc.vm.globals[s_csqc.g_ccframe] = seq;
-		}
-	}
 }
 
-static void CSQC_Client_FillInputFromCmd(usercmd_t *cmd)
+// timelength: length of cmd in seconds; the pending cmd's is not whole ms.
+static void CSQC_Client_FillInputFromCmd(unsigned int seq, usercmd_t *cmd, float timelength)
 {
 	pr1vm_t *vm = &s_csqc.vm;
 
-	// x gamespeed as in CSQC_Client_InputFrame.
+	if (s_csqc.in_sequence >= 0) {
+		vm->globals[s_csqc.in_sequence] = seq;
+	}
 	if (s_csqc.in_timelength >= 0) {
-		vm->globals[s_csqc.in_timelength] = cmd->msec / 1000.0f * ((cl.paused & PAUSED_SERVER) ? 0.0f : 1.0f);
+		vm->globals[s_csqc.in_timelength] = timelength;
 	}
 	if (s_csqc.in_angles >= 0) {
 		vm->globals[s_csqc.in_angles + 0] = cmd->angles[0];
@@ -8215,28 +8206,38 @@ static void CSQC_Client_FillInputFromCmd(usercmd_t *cmd)
 
 int CSQC_Client_ApplyInput(unsigned int seq)
 {
-	unsigned int i;
+	unsigned int i, ccframe;
 	csqc_inrec_t *r;
 
 	if (!s_csqc.loaded || s_csqc.errored) {
 		return 0;
 	}
-	if (!seq) {
+	// 0 in demo/MVD playback and while not ca_active
+	ccframe = (unsigned int)CSQC_Client_ClientCmdFrame();
+	if (!seq || !ccframe || seq > ccframe) {
 		return 0;
 	}
-	// On server pause the window frames are not applied. The range
-	// (servercommandframe, clientcommandframe] is the module's contract (see the
-	// EXT_CSQC_1 spec) and not checked here, only ring liveness.
+	// On server pause the window frames are not applied. The lower end of the window
+	// is not checked here, only ring liveness.
 	if ((cl.paused & PAUSED_SERVER) && seq >= (unsigned)CSQC_Client_ServerCmdFrame()) {
 		return 0;
+	}
+	if (seq == ccframe) {
+		if (s_input_cmd) {
+			CSQC_Client_FillInputFromCmd(seq, s_input_cmd, s_input_cmd->msec / 1000.0f);
+		}
+		else {
+			usercmd_t cmd;
+			float timelength = CL_PendingCmd(&cmd);
+
+			CSQC_Client_FillInputFromCmd(seq, &cmd, timelength);
+		}
+		return 1;
 	}
 	for (i = 0; i < CSQC_INHIST; i++) {
 		r = &s_inhist[i];
 		if (r->seq == seq) {
-			CSQC_Client_FillInputFromCmd(&r->cmd);
-			if (s_csqc.in_sequence >= 0) {
-				s_csqc.vm.globals[s_csqc.in_sequence] = seq;
-			}
+			CSQC_Client_FillInputFromCmd(seq, &r->cmd, r->cmd.msec / 1000.0f);
 			return 1;
 		}
 	}
@@ -8487,6 +8488,8 @@ int CSQC_Client_InputEvent(int evtype, float a, float b, float c)
 		}
 		a = CSQC_Client_KeynumToQC(key);
 	}
+	// Key events can arrive between the send and CSQC_Client_Frame.
+	CSQC_Client_PatchFrames();
 	vm->globals[OFS_PARM0] = evtype;
 	vm->globals[OFS_PARM1] = a;
 	vm->globals[OFS_PARM2] = b;
@@ -8611,7 +8614,8 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	vec3_t saved_mins, saved_maxs;
 	playermove_t *saved_pmove;
 	movevars_t saved_movevars;
-	int msecs, mt, i, skipnum;
+	float msecs;
+	int mt, i, skipnum;
 
 	if (!s_csqc.loaded || !s_csqc.inited || s_csqc.errored) {
 		return;
@@ -8634,10 +8638,8 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 		// msecs = input_timelength*1000; a zero/negative duration means no
 		// physics step.
 		if (s_csqc.in_timelength >= 0) {
-			// Clamp so the float->int cast is well-defined (huge/NaN is UB) and
-			// the substep loop cannot spin for an unbounded time; a real frame is
-			// << 1 s.
-			msecs = (int)boundf(0, vm->globals[s_csqc.in_timelength] * 1000.0f, CSQC_PHYSICS_MAX_MSECS);
+			// NaN is 0; the cap bounds the number of steps.
+			msecs = boundf(0, vm->globals[s_csqc.in_timelength] * 1000.0f, CSQC_PHYSICS_MAX_MSECS);
 		}
 		else {
 			msecs = 1;
@@ -8737,9 +8739,9 @@ void CSQC_Client_RunPlayerPhysics(int entnum)
 	CSQC_Client_AddSolidBrushes(vm, entnum);
 
 	while (msecs > 0) {
-		int step = (msecs > 50) ? 50 : msecs;
-		pmove.cmd.msec = step;
-		PM_PlayerMove();
+		float step = (msecs > 50) ? 50 : msecs;
+		pmove.cmd.msec = (byte)step;
+		PM_PlayerMoveMsec(step);
 		msecs -= step;
 	}
 
@@ -9121,6 +9123,9 @@ void CSQC_Client_Disconnect(void)
 	// Leaving the map/server: a held `begin` belongs to the old connection.
 	s_prebegin.done = s_prebegin.held = false;
 
+	// An engine error inside CSQC_Input_Frame skips the reset in CSQC_Client_InputFrame.
+	s_input_cmd = NULL;
+
 	// The client VM can be executing when this runs: a builtin may raise an engine
 	// Host_Error (e.g. precache_model on a found non-model file -> Mod_ForName ->
 	// Host_Error -> CL_Disconnect -> here). Running func_shutdown / PR1VM_UnLoad now
@@ -9141,6 +9146,7 @@ void CSQC_Client_Disconnect(void)
 
 	if (s_csqc.loaded) {
 		if (s_csqc.inited && !s_csqc.errored) {
+			CSQC_Client_PatchFrames();
 			s_in_shutdown = true;
 			CSQC_Client_Exec(s_csqc.func_shutdown);
 			s_in_shutdown = false;
@@ -9231,6 +9237,5 @@ void CSQC_Client_Disconnect(void)
 	// outgoing_sequence restarts on reconnect; old records would alias new seqs
 	memset(s_inhist, 0, sizeof(s_inhist));
 	s_last_seq = 0;
-	s_ccframe = 0;
 	s_console_executing = false; // a longjmp'd console call must not wedge the guard
 }

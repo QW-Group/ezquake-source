@@ -109,6 +109,7 @@ extern movevars_t movevars;
 extern playermove_t pmove;
 
 int PM_PlayerMove (void);
+int PM_PlayerMoveMsec(float msec);
 
 int PM_PointContents (vec3_t point);
 int PM_PointContents_AllBSPs (vec3_t p);
