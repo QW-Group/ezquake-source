@@ -607,7 +607,7 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	mod_ParseClientCommand = ED_FindFunctionOffset ("SV_ParseClientCommand");
 	GE_PausedTic = ED_FindFunctionOffset ("GE_PausedTic");
 	GE_ShouldPause = ED_FindFunctionOffset ("GE_ShouldPause");
-	mod_RunClientCommand = pr_nqprogs ? 0 : ED_FindFunctionOffset ("SV_RunClientCommand");
+	mod_RunClientCommand = ED_FindFunctionOffset ("SV_RunClientCommand");
 	PR1_FindNamedGlobals ();
 
 	// fill sv.mapname and sv.modelname with new map name

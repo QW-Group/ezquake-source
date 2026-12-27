@@ -4023,6 +4023,13 @@ static void SV_ApplySafestrafe(client_t *cl, usercmd_t *ucmd)
 	cl->safestrafe.last_sidemove = ucmd->sidemove;
 }
 
+// NetQuake game code expects its own move around PreThink and PostThink, which the engine
+// makes up for unless the mod moves the player itself
+static qbool SV_EmulatesNQMove(void)
+{
+	return pr_nqprogs && !PR_HasClientRunCommand();
+}
+
 // NetQuake game code puts a player in a liquid of its own by changing waterlevel and
 // watertype; the move takes a liquid's state that changed since the last move wrote it
 static void SV_SetGameWater (edict_t *ent, client_t *cl)
@@ -4044,7 +4051,7 @@ static void SV_SetGameWater (edict_t *ent, client_t *cl)
 // PreThink, from what the game code changed since the last move
 static qbool SV_OnGameLadder (void)
 {
-	return pr_nqprogs && SV_PMTypeForClient (sv_client) == PM_NORMAL
+	return SV_EmulatesNQMove () && SV_PMTypeForClient (sv_client) == PM_NORMAL
 		&& sv_player->v->waterlevel != sv_client->pm_waterlevel
 		&& sv_player->v->waterlevel >= 2 && sv_player->v->watertype > CONTENTS_WATER;
 }
@@ -4153,7 +4160,7 @@ static qbool SV_PreThinkAndThink (usercmd_t *ucmd)
 	pr_global_struct->self = EDICT_TO_PROG(sv_player);
 	PR_GameClientPreThink(0);
 
-	if (pr_nqprogs)
+	if (SV_EmulatesNQMove ())
 	{
 		sv_player->v->teleport_time = old_teleport_time;
 		// on a ladder PreThink's velocity is the climb, which the move keeps
@@ -4243,8 +4250,6 @@ static void SV_PmoveToEntity (edict_t *ent, client_t *cl, vec3_t offset)
 	if (cl)
 		cl->jump_held = pmove.jump_held;
 	ent->v->teleport_time = pmove.waterjumptime;
-	if (pr_nqprogs)
-		ent->v->flags = ((int)ent->v->flags & ~FL_WATERJUMP) | (pmove.waterjumptime ? FL_WATERJUMP : 0);
 	ent->v->waterlevel = pmove.waterlevel;
 	ent->v->watertype = pmove.watertype;
 	if (cl)
@@ -4345,6 +4350,13 @@ static int SV_MoveStep(edict_t *ent, client_t *cl, usercmd_t *ucmd, vec3_t offse
 
 	SV_EntityToPmove(ent, cl, ucmd, offset);
 	pmove.gamewater = 0;
+	if (pr_nqprogs) {
+		// NetQuake keeps the time a water jump ends; less than 1 ms left is float rounding
+		pmove.waterjumptime = ent->v->teleport_time - sv.time;
+		if (pmove.waterjumptime < 0.001) {
+			pmove.waterjumptime = 0;
+		}
+	}
 	blocked = PM_PlayerMove();
 
 	VectorCopy(old_mins, player_mins);
@@ -4415,6 +4427,9 @@ void SV_RunPlayerPhysics(edict_t *ent, usercmd_t *ucmd, int msec)
 #endif
 
 		SV_PmoveToEntity(ent, cl, offset);
+		if (pr_nqprogs) {
+			ent->v->teleport_time = sv.time + pmove.waterjumptime;
+		}
 		if (fofs_pmove_flags) {
 			EdictFieldFloat(ent, fofs_pmove_flags) = (Q_ftoi(EdictFieldFloat(ent, fofs_pmove_flags)) & ~PMF_JUMP_HELD) | (pmove.jump_held ? PMF_JUMP_HELD : 0);
 		}
@@ -4575,6 +4590,8 @@ void SV_RunCmd (usercmd_t *ucmd, int sequence, qbool inside, qbool second_attemp
 #endif
 
 	SV_PmoveToEntity (sv_player, sv_client, offset);
+	if (pr_nqprogs)
+		sv_player->v->flags = ((int)sv_player->v->flags & ~FL_WATERJUMP) | (pmove.waterjumptime ? FL_WATERJUMP : 0);
 	SV_LinkAndTouch (sv_player);
 }
 
@@ -4604,7 +4621,7 @@ void SV_PostRunCmd(void)
 			sv_player->v->velocity[2] = originalvel[2];
 		}
 
-		if (pr_nqprogs)
+		if (SV_EmulatesNQMove ())
 			VectorCopy (originalvel, sv_player->v->velocity);
 
 		if (pr_nqprogs)
