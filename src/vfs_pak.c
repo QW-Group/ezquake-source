@@ -98,11 +98,6 @@ static int VFSPAK_ReadBytes (struct vfsfile_s *vfs, void *buffer, int bytestorea
 
 	return read;
 }
-static int VFSPAK_WriteBytes (struct vfsfile_s *vfs, const void *buffer, int bytestoread)
-{	//not supported.
-	Sys_Error("VFSPAK_WriteBytes: Cannot write to pak files");
-	return 0;
-}
 
 static int VFSPAK_Seek (struct vfsfile_s *vfs, int64_t offset, int whence)
 {
@@ -154,8 +149,7 @@ static vfsfile_t *FSPAK_OpenVFS(void *handle, flocation_t *loc, char *mode)
 	vfsp->length     = loc->len;
 	vfsp->currentpos = vfsp->startpos;
 
-	vfsp->funcs.ReadBytes     = strcmp(mode, "rb") ? NULL : VFSPAK_ReadBytes;
-	vfsp->funcs.WriteBytes    = strcmp(mode, "wb") ? NULL : VFSPAK_WriteBytes;
+	vfsp->funcs.ReadBytes     = VFSPAK_ReadBytes;
 	vfsp->funcs.Seek		  = VFSPAK_Seek;
 	vfsp->funcs.Tell		  = VFSPAK_Tell;
 	vfsp->funcs.GetLen	      = VFSPAK_GetLen;

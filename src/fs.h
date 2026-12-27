@@ -155,7 +155,6 @@ void* FS_ZipUnpackOneFileToMemory(
 	unzFile zip_file,
 	const char* filename_inzip,
 	qbool case_sensitive,
-	qbool keep_path,
 	const char* password,
 	size_t* unpacked_length
 );
