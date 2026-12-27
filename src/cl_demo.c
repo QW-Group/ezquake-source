@@ -3298,12 +3298,14 @@ void CL_CheckQizmoCompletion(void)
 	}
 	else if (qwz_packing) {
 		FILE* tempfile;
+		int64_t length;
 		char newname[255];
 
 		CL_Demo_GetCompressedName(newname);
 		qwz_packing = false;
 
-		if ((tempfile = fopen(newname, "rb")) && (FS_FileLength(tempfile) > 0) && fclose(tempfile) != EOF) {
+		length = FS_FileOpenRead(newname, &tempfile);
+		if (tempfile && fclose(tempfile) != EOF && length > 0) {
 			Com_Printf("Demo saved to %s\n", newname + strlen(com_basedir));
 			CL_Demo_RemoveQWD();
 		}

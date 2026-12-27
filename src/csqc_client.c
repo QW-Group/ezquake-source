@@ -10,6 +10,7 @@ PR1VM_UnLoad and removal of the commands.
 */
 
 #include "quakedef.h"
+#include <limits.h>
 #include "keys.h"
 #include "pr1vm.h"
 #include "csqc_client.h"
@@ -2672,7 +2673,7 @@ static qbool CSQC_Client_ValidateFile(const char *path, int size, unsigned crc)
 static qbool CSQC_Client_ValidateTmp(const char *path, int size, unsigned crc)
 {
 	FILE *f;
-	long len;
+	int64_t len;
 	byte *data;
 	qbool ok;
 
@@ -2683,7 +2684,8 @@ static qbool CSQC_Client_ValidateTmp(const char *path, int size, unsigned crc)
 	if (!f) {
 		return false;
 	}
-	if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) != 0) {
+	len = FS_FileLength(f);
+	if (len < 0 || len > INT_MAX || len >= PTRDIFF_MAX) {
 		fclose(f);
 		return false;
 	}

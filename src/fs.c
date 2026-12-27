@@ -137,7 +137,6 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
                                    qbool use_cache, const char **search_path, fs_location_t *location);
 static const char *FS_SearchPathName(const searchpath_t *path);
 void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm);
-int FS_FileOpenRead (char *path, FILE **hndl);
 void FS_ReloadPackFiles_f(void);
 void FS_ListFiles_f(void);
 void FS_FlushFSHash(void);
@@ -157,41 +156,56 @@ static void FS_DiffFile_f(void);
 
 //============================================================================
 
-
-
-/*
-================
-FS_FileLength
-================
-*/
-long FS_FileLength (FILE *f)
+int FS_FileSeek(FILE *f, int64_t offset, int whence)
 {
-	long pos, end;
-
-	pos = ftell (f);
-	fseek (f, 0, SEEK_END);
-	end = ftell (f);
-	fseek (f, pos, SEEK_SET);
-
-	return end;
+#ifdef _WIN32
+	return _fseeki64(f, offset, whence) == 0 ? 0 : -1;
+#else
+	return fseeko(f, offset, whence) == 0 ? 0 : -1;
+#endif
 }
 
-/*
-================
-FS_FileOpenRead
-================
-*/
-int FS_FileOpenRead (char *path, FILE **hndl)
+int64_t FS_FileTell(FILE *f)
 {
-	FILE *f;
+#ifdef _WIN32
+	return _ftelli64(f);
+#else
+	return ftello(f);
+#endif
+}
 
-	if (!(f = fopen(path, "rb"))) {
-		*hndl = NULL;
+int64_t FS_FileLength(FILE *f)
+{
+	int64_t pos = FS_FileTell(f);
+	int64_t end = -1;
+
+	if (pos < 0) {
 		return -1;
 	}
-	*hndl = f;
+	if (FS_FileSeek(f, 0, SEEK_END) == 0) {
+		end = FS_FileTell(f);
+	}
+	return FS_FileSeek(f, pos, SEEK_SET) == 0 ? end : -1;
+}
 
-	return (int)FS_FileLength(f);
+int64_t FS_FileOpenRead(const char *path, FILE **hndl)
+{
+	FILE *f = fopen(path, "rb");
+	int64_t length;
+
+	*hndl = NULL;
+	if (!f) {
+		return -1;
+	}
+
+	length = FS_FileLength(f);
+	if (length < 0) {
+		fclose(f);
+		return -1;
+	}
+
+	*hndl = f;
+	return length;
 }
 
 /*
@@ -322,23 +336,16 @@ void FS_CreatePath(char *path)
 	}
 }
 
-int FS_FOpenPathFile (const char *filename, FILE **file) {
+int64_t FS_FOpenPathFile(const char *filename, FILE **file)
+{
+	int64_t length;
 
-	*file = NULL;
 	fs_filepos = 0;
-
-	if ((*file = fopen (filename, "rb"))) {
-
-		if (developer.value)
-			Sys_Printf ("FindFile: %s\n", filename);
-
-		return (int)FS_FileLength(*file);
+	length = FS_FileOpenRead(filename, file);
+	if (developer.value) {
+		Sys_Printf(length < 0 ? "FindFile: can't find %s\n" : "FindFile: %s\n", filename);
 	}
-
-	if (developer.value)
-		Sys_Printf ("FindFile: can't find %s\n", filename);
-
-	return -1;
+	return length;
 }
 
 static void FS_NormalizeSlashes(char *path)

@@ -1614,8 +1614,8 @@ static void SV_NextUpload (void)
 
 	if (sv_client->upload)
 	{
-		int pos = ftell(sv_client->upload);
-		if (pos == -1 || (sv_client->remote_snap && (pos + size) > (int)sv_maxuploadsize.value))
+		int64_t pos = FS_FileTell(sv_client->upload);
+		if (pos < 0 || (sv_client->remote_snap && pos > (int64_t)sv_maxuploadsize.value - size))
 		{
 			msg_readcount += size;
 			SV_CancelUpload();

@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
     $Id: config_manager.c,v 1.49 2007-10-11 05:55:47 dkure Exp $
 */
 
+#include <limits.h>
 #include "quakedef.h"
 #include "input.h"
 #include "utils.h"
@@ -586,24 +587,18 @@ static void DeleteUserVariables(void)
 
 }
 
-static void ResetPlusCommands(void)
-{
-	Cbuf_AddText("-moveup;-movedown\n");
-	Cbuf_AddText("-left;-right\n");
-	Cbuf_AddText("-forward;-back\n");
-	Cbuf_AddText("-lookup;-lookdown\n");
-	Cbuf_AddText("-strafe\n");
-	Cbuf_AddText("-moveleft;-moveright\n");
-	Cbuf_AddText("-speed\n");
-	Cbuf_AddText("-attack\n");
-	Cbuf_AddText("-use\n");
-	Cbuf_AddText("-jump\n");
-	Cbuf_AddText("-klook\n");
-	Cbuf_AddText("-mlook\n");
-
-	Cbuf_AddText("-showscores\n");
-	Cbuf_AddText("-showteamscores\n");
-}
+// A wait can leave all of these commands queued when loading a config.
+static const char reset_commands[] =
+	"-moveup;-movedown\n-left;-right\n-forward;-back\n-lookup;-lookdown\n"
+	"-strafe\n-moveleft;-moveright\n-speed\n-attack\n-use\n-jump\n"
+	"-klook\n-mlook\n-showscores\n-showteamscores\n"
+	"enemycolor off\nteamcolor\toff\nfilter clear\n"
+	"tp_took default\ntp_pickup default\ntp_point default\n"
+	"mapgroup clear\nskygroup clear\n";
+static const char reset_default[] = "exec default.cfg\n";
+static const char reset_autoexec[] = "exec autoexec.cfg\n";
+static const char warnings_off[] = "cl_warncmd 0\n";
+static const char warnings_on[] = "cl_warncmd 1\n";
 
 void ResetBinds(void)
 {
@@ -663,19 +658,11 @@ void ResetBinds(void)
 	Key_SetBinding(K_F12,    "screenshot");
 }
 
-static void ResetTeamplayCommands(void)
-{
-	allskins[0]	= 0;
-	Cbuf_AddText("enemycolor off\nteamcolor	off\n");
-	Cbuf_AddText("filter clear\n");
-	TP_ResetAllTriggers();
-	Cbuf_AddText("tp_took default\ntp_pickup default\ntp_point default\n");
-}
-
 static void ResetMiscCommands(void)
 {
-	Cbuf_AddText("mapgroup clear\n");
-	Cbuf_AddText("skygroup clear\n");
+	Cbuf_AddText(reset_commands);
+	allskins[0] = 0;
+	TP_ResetAllTriggers();
 
 	Info_RemoveKey(cls.userinfo, "ec");
 	Info_RemoveKey(cls.userinfo, "exec_class");
@@ -751,20 +738,35 @@ static void Config_PrintPreamble(FILE *f)
 
 /************************************ MAIN FUCTIONS	************************************/
 
-// Executes default.cfg as long as it isn't the one from pak0.pak or nQuake's default (which is executed from autoexec.cfg ...)
-void Cfg_ExecuteDefaultConfig(void)
+// Skip the original default.cfg and nQuake's copy (run from autoexec.cfg).
+static int64_t Cfg_LegacyConfigSize(const char *name)
 {
 	const char *search_path;
-	vfsfile_t *file = FS_OpenGameConfig("default.cfg", &search_path);
+	vfsfile_t *file = FS_OpenGameConfig(name, &search_path);
+	int64_t length;
 
 	if (!file) {
-		return;
+		return -1;
 	}
-	if (strcasecmp(search_path, va("%s/id1/pak0.pak", com_basedir)) &&
-	    strcasecmp(search_path, va("%s/qw/nquake.pk3", com_basedir))) {
-		Cbuf_AddText("exec default.cfg\n");
+	if (!strcmp(name, "default.cfg")) {
+		qbool original = !strcasecmp(search_path, va("%s/id1/pak0.pak", com_basedir));
+		qbool nquake = !strcasecmp(search_path, va("%s/qw/nquake.pk3", com_basedir));
+
+		if (original || nquake) {
+			VFS_CLOSE(file);
+			return -1;
+		}
 	}
+	length = VFS_GETLEN(file);
 	VFS_CLOSE(file);
+	return length;
+}
+
+void Cfg_ExecuteDefaultConfig(void)
+{
+	if (Cfg_LegacyConfigSize("default.cfg") >= 0) {
+		Cbuf_AddText(reset_default);
+	}
 }
 
 // Runs the quake.rc of the game directory without its default.cfg and config.cfg, and without an exec
@@ -824,27 +826,23 @@ qbool Cfg_ExecuteModRC(void)
 
 static void ResetConfigs(qbool explicit_reset, qbool read_legacy_configs)
 {
-	vfsfile_t *v;
-
 	ResetVariables(CVAR_SERVERINFO, !explicit_reset);
 	DeleteUserAliases();
 	DeleteUserVariables();
 	ResetBinds();
-	ResetPlusCommands();
-	ResetTeamplayCommands();
 	ResetMiscCommands();
-	if (explicit_reset)
+	if (explicit_reset) {
 		SB_BackendResetSourceSelection();
+	}
 
 	if (read_legacy_configs) {
-		Cbuf_AddText("cl_warncmd 0\n");
+		Cbuf_AddText(warnings_off);
 		Cfg_ExecuteDefaultConfig();
 		Cbuf_Execute();
-		if ((v = FS_OpenGameConfig("autoexec.cfg", NULL))) {
-			Cbuf_AddText("exec autoexec.cfg\n");
-			VFS_CLOSE(v);
+		if (Cfg_LegacyConfigSize("autoexec.cfg") >= 0) {
+			Cbuf_AddText(reset_autoexec);
 		}
-		Cbuf_AddText("cl_warncmd 1\n");
+		Cbuf_AddText(warnings_on);
 	}
 }
 
@@ -1046,33 +1044,55 @@ void ResetConfigs_f(void)
 	ResetConfigs(true, read_legacy_configs);
 }
 
-// well exec /home/qqshka/ezquake/config.cfg does't work, security or something, so adding this
-// so this is some replacement for exec
-qbool LoadCfg(FILE *f)
+static char *Cfg_StageConfig(FILE *f, const char *filename, size_t overhead)
 {
-	char *fileBuffer;
-	char reset_bindphysical[128];
-    int size;
+	size_t queued = cbuf_main.text_end - cbuf_main.text_start;
+	size_t available = cbuf_main.maxsize - queued;
+	uint64_t reset_size = strlen(reset_commands) + strlen(warnings_off) + strlen(warnings_on);
+	int64_t defaults, autoexec;
+	int64_t length = FS_FileLength(f);
+	size_t size;
+	char *text;
 
-	if (!f) {
-		return false;
+	if (length < 0) {
+		Com_Printf("Couldn't get the size of %s\n", filename);
+		return NULL;
 	}
 
-	size = FS_FileLength(f);
-	fileBuffer = Q_malloc(size + 1); // +1 for null terminator
-	if (fread(fileBuffer, 1, size, f) != size) {
-		Com_Printf("Error reading config file\n");
-		Q_free(fileBuffer);
-		return false;
+	// Each exec inserts its script before the next queued command. Leave room
+	// for the larger script, including its binding commands and separator.
+	defaults = Cfg_LegacyConfigSize("default.cfg");
+	autoexec = Cfg_LegacyConfigSize("autoexec.cfg");
+	if (defaults >= 0) {
+		reset_size += strlen(reset_default);
 	}
-	fileBuffer[size] = 0;
+	if (autoexec >= 0) {
+		reset_size += strlen(reset_autoexec);
+	}
+	if (defaults >= 0 || autoexec >= 0) {
+		reset_size += (uint64_t)max(defaults, autoexec) + overhead;
+	}
+	if (reset_size > available || (uint64_t)length + overhead > available - reset_size) {
+		Com_Printf("Config %s is too large for the command buffer\n", filename);
+		return NULL;
+	}
 
-	snprintf(reset_bindphysical, sizeof(reset_bindphysical), "\ncon_bindphysical %d\n", con_bindphysical.integer);
-	Cbuf_AddText("con_bindphysical 1\n");
-	Cbuf_AddText(fileBuffer);
-	Cbuf_AddText(reset_bindphysical);
-	Q_free(fileBuffer);
-	return true;
+	// Stage the file at the end of the buffer. ResetConfigs can execute commands
+	// that add more text or stop at wait, so reserve the whole batch until it returns.
+	size = (size_t)length;
+	if (cbuf_main.text_end > cbuf_main.maxsize - size - overhead) {
+		memmove(cbuf_main.text_buf, cbuf_main.text_buf + cbuf_main.text_start, queued);
+		cbuf_main.text_start = 0;
+		cbuf_main.text_end = queued;
+	}
+	text = cbuf_main.text_buf + cbuf_main.maxsize - size - 1;
+	if (fread(text, 1, size, f) != size || memchr(text, '\0', size)) {
+		Com_Printf("Error reading config file %s\n", filename);
+		return NULL;
+	}
+	text[size] = '\0';
+	cbuf_main.maxsize -= size + overhead;
+	return text;
 }
 
 // The config file the last load used, and whether it came from the home directory.
@@ -1089,8 +1109,14 @@ static qbool cfg_loaded_from_home;
 	quakedir/ezquake/configs/testcfg.cfg
 	built-in ezquake config
 */
-static qbool Cfg_LoadConfig(const char *name, qbool use_home)
+static void Cfg_LoadConfig(const char *name, qbool use_home, qbool game_change)
 {
+	static const char prefix[] = "cl_warncmd 0\ncon_bindphysical 1\n";
+	static const char suffix_format[] = "\ncon_bindphysical %d\nf_cfgload\ncl_warncmd 1\n";
+	char suffix[128];
+	char *text = NULL;
+	qbool suppressed = con_suppress;
+	size_t capacity = cbuf_main.maxsize;
 	FILE	*f = NULL;
 	char	filename[MAX_PATH] = {0},
 			fullname[MAX_PATH] = {0},
@@ -1120,7 +1146,7 @@ static qbool Cfg_LoadConfig(const char *name, qbool use_home)
 	snprintf(fullname, sizeof(fullname), "%s/%s/configs/%s", com_basedir, (strcmp(com_gamedirfile, "qw") == 0) ? "ezquake" : com_gamedirfile, filename);
 	snprintf(fullname_moddefault, sizeof(fullname_moddefault), "%s/ezquake/configs/%s", com_basedir, filename);
 
-	if(!use_home) {
+	if (!use_home) {
 		if (cfg_use_gamedir.integer) {
 			f = fopen(fullname, "rb");
 		}
@@ -1131,41 +1157,50 @@ static qbool Cfg_LoadConfig(const char *name, qbool use_home)
 
 	if (f == NULL) {
 		Com_Printf("Couldn't load %s %s\n", filename, (cfg_use_gamedir.integer) ? "(using gamedir search)" : "(not using gamedir search)");
-		return false;
 	}
-	strlcpy(cfg_loaded_name, filename, sizeof(cfg_loaded_name));
-	cfg_loaded_from_home = use_home;
+	else {
+		// Reserve room for any value of con_bindphysical after the reset.
+		size_t overhead = sizeof(prefix) - 1 + snprintf(suffix, sizeof(suffix), suffix_format, INT_MIN);
 
+		text = Cfg_StageConfig(f, filename, overhead);
+		fclose(f);
+	}
+
+	// A game directory change needs fresh defaults even without a saved config.
+	if (!text && !game_change) {
+		return;
+	}
 	con_suppress = true;
 	ResetConfigs(false, true);
-	con_suppress = false;
+	con_suppress = suppressed;
+	if (!text) {
+		return;
+	}
 
-	if(use_home)
-		Com_Printf("Loading %s%s (Using Home Directory) ...\n", (strcmp(com_gamedirfile, "qw") == 0) ? "" : va("%s/",com_gamedirfile), filename);
-	else
-		Com_Printf("Loading %s/configs/%s ...\n", (strcmp(com_gamedirfile, "qw") == 0) ? "ezquake" : com_gamedirfile, filename);
-	
-	Cbuf_AddText ("cl_warncmd 0\n");
+	// ResetConfigs can change both the queued commands and con_bindphysical.
+	// Queue f_cfgload after the config so its alias is defined when it runs.
+	snprintf(suffix, sizeof(suffix), suffix_format, con_bindphysical.integer);
 
-	LoadCfg(f);
-	fclose(f);
+	strlcpy(cfg_loaded_name, filename, sizeof(cfg_loaded_name));
+	cfg_loaded_from_home = use_home;
+	if (use_home) {
+		Com_Printf("Loading %s%s (Using Home Directory) ...\n",
+			strcmp(com_gamedirfile, "qw") == 0 ? "" : va("%s/", com_gamedirfile), filename);
+	}
+	else {
+		Com_Printf("Loading %s/configs/%s ...\n",
+			strcmp(com_gamedirfile, "qw") == 0 ? "ezquake" : com_gamedirfile, filename);
+	}
 
-	/* johnnycz:
-	  This should be called with TP_ExecTrigger("f_cfgload"); but definition
-	  of f_cfgload alias is stored in config which is waiting to be executed
-	  in command queue so nothing would happen. We have to add f_cfgload as
-	  a standard command to the queue. Since warnings are off this is OK but
-	  regarding to other f_triggers non-standard.
-	*/
-	Cbuf_AddText ("f_cfgload\n");
-
-	Cbuf_AddText ("cl_warncmd 1\n");
-	return true;
+	cbuf_main.maxsize = capacity;
+	Cbuf_AddText(prefix);
+	Cbuf_AddText(text);
+	Cbuf_AddText(suffix);
 }
 
 void LoadConfig_f(void)
 {
-	Cfg_LoadConfig(COM_SkipPathWritable(Cmd_Argv(1)), cfg_use_home.integer || !host_everything_loaded);
+	Cfg_LoadConfig(COM_SkipPathWritable(Cmd_Argv(1)), cfg_use_home.integer || !host_everything_loaded, false);
 }
 
 // Loads the config again and runs the game directory's quake.rc before the commands that were
@@ -1174,12 +1209,7 @@ void Cfg_ReloadForGameDir(void)
 {
 	char *pending = Cbuf_TakeText();
 
-	if (!Cfg_LoadConfig(cfg_loaded_name, cfg_use_home.integer || cfg_loaded_from_home)) {
-		// without a saved config, the defaults replace what the old game directory set up
-		con_suppress = true;
-		ResetConfigs(false, true);
-		con_suppress = false;
-	}
+	Cfg_LoadConfig(cfg_loaded_name, cfg_use_home.integer || cfg_loaded_from_home, true);
 	Cbuf_Execute();
 	Cfg_ExecuteModRC();
 	if (pending) {

@@ -20,6 +20,7 @@ $Id: cl_parse.c,v 1.135 2007-10-28 19:56:44 qqshka Exp $
 */
 
 #include "quakedef.h"
+#include <limits.h>
 #include <errno.h>
 #include "gl_model.h"
 #include "cdaudio.h"
@@ -1376,6 +1377,7 @@ void CL_StartFileUpload (void)
 {
 	char *name;
 	int i;
+	int64_t length;
 	extern cvar_t cl_allow_uploads;
 
 	if (!cl_allow_uploads.integer)
@@ -1432,7 +1434,13 @@ void CL_StartFileUpload (void)
 		return;
 	}
 
-	cls.upload_size = FS_FileLength(cls.upload);
+	length = FS_FileLength(cls.upload);
+	if (length < 0 || length > INT_MAX) {
+		Com_Printf("Invalid upload size for %s\n", cls.uploadname);
+		CL_StopUpload();
+		return;
+	}
+	cls.upload_size = (int)length;
 	cls.upload_pos = 0;
 
 	Com_Printf ("Upload starting: %s (%d bytes)...\n", cls.uploadname, cls.upload_size);

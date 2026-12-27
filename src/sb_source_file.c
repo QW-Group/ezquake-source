@@ -491,17 +491,18 @@ int SB_CatalogLine(const sb_source_definition_t *definition, char line[SB_CATALO
 static qbool SB_ReadLocalCatalog(const char *path, sb_catalog_t *catalog)
 {
 	FILE *file = Sys_FOpenRegular(path);
-	long length;
+	int64_t length;
 	qbool ok = false;
 
 	if (!file)
 		return errno == ENOENT;
-	if (!fseek(file, 0, SEEK_END) && (length = ftell(file)) >= 0 && !fseek(file, 0, SEEK_SET)) {
+	length = FS_FileLength(file);
+	if (length >= 0 && length < PTRDIFF_MAX) {
 		// A non-NULL buffer distinguishes an empty file from an absent one.
-		catalog->length = length;
+		catalog->length = (size_t)length;
 		catalog->data = malloc((size_t)length + 1);
-		ok = catalog->data && fread(catalog->data, 1, length, file) == (size_t)length &&
-		     fgetc(file) == EOF && !ferror(file);
+		ok = catalog->data && fread(catalog->data, 1, (size_t)length, file) == (size_t)length &&
+			fgetc(file) == EOF && !ferror(file);
 	}
 	if (fclose(file) != 0)
 		ok = false;
