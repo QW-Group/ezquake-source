@@ -1979,7 +1979,7 @@ static int PF2_FS_ReadFile(void *dest, int quantity, fileHandle_t fnum)
 	return VFS_READ(file->handle, dest, quantity, NULL);
 }
 
-void PR2_FS_Restart(void)
+void PR2_FS_CloseAll(void)
 {
 	int i;
 
