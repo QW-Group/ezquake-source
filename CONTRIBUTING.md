@@ -40,6 +40,8 @@ constructively.
 * Prefix commit subject with category, check history for examples.
 * No free LLM advertisement via *Co-Authored-By* in commits or PR descriptions.
 * Make use of your LLM subscription or gamer GPU for a `/code-review` before opening a PR.
+* When fixing a bug, search history for when it got introduced and refer to it in the
+  PR description to help the reviewer with context.
 
 ## Coding conventions
 
