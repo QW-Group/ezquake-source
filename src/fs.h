@@ -124,14 +124,9 @@ extern qbool filesystemchanged;
 // GZIP & ZIP De/compression
 
 #if defined(WITH_ZLIB) && !defined(SERVERONLY)
-int FS_GZipPack (char *source_path,
-				  char *destination_path,
-				  qbool overwrite);
-
-int FS_GZipUnpack (char *source_path,		// The path to the compressed source file.
-					char *destination_path, // The destination file path.
-					qbool overwrite);		// Overwrite the destination file if it exists?
-
+// Both operations refuse to overwrite an existing destination.
+int FS_GZipPack(char *source_path, char *destination_path);
+int FS_GZipUnpack(char *source_path, char *destination_path);
 void* FS_GZipUnpackToMemory(char* source_path, size_t* unpacked_length);
 #endif // WITH_ZLIB
 
@@ -149,13 +144,7 @@ unzFile FS_ZipUnpackOpenFile (const char *zip_path);
 
 int FS_ZipUnpackCloseFile (unzFile zip_file);
 
-void* FS_ZipUnpackOneFileToMemory(
-	unzFile zip_file,
-	const char* filename_inzip,
-	qbool case_sensitive,
-	const char* password,
-	size_t* unpacked_length
-);
+void *FS_ZipUnpackOneFileToMemory(unzFile zip_file, const char *filename_inzip, size_t *unpacked_length);
 
 int FS_ZipGetFirst (unzFile zip_file, sys_dirent *ent);
 

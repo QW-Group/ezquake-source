@@ -1492,26 +1492,17 @@ vfsfile_t *FS_OpenVFSLocated(const char *filename, relativeto_t relativeto, fs_l
 
 #if defined(WITH_ZLIB) && !defined(SERVERONLY)
 
-int FS_GZipPack (char *source_path,
-				  char *destination_path,
-				  qbool overwrite)
+int FS_GZipPack(char *source_path, char *destination_path)
 {
-	FILE *source			= NULL;
-	gzFile gzip_destination = NULL;
+	FILE *source;
+	gzFile gzip_destination;
 
-	// Open source file.
-	source = fopen (source_path, "rb");
-
-	// Failed to open source.
-	if (!source_path)
-	{
+	if (COM_FileExists(destination_path)) {
 		return 0;
 	}
 
-	// Check if the destination file exists and
-	// if we're allowed to overwrite it.
-	if (COM_FileExists (destination_path) && !overwrite)
-	{
+	source = fopen(source_path, "rb");
+	if (!source) {
 		return 0;
 	}
 
@@ -1521,9 +1512,8 @@ int FS_GZipPack (char *source_path,
 	// Open destination file.
 	gzip_destination = gzopen (destination_path, "wb");
 
-	// Failed to open destination.
-	if (!gzip_destination)
-	{
+	if (!gzip_destination) {
+		fclose(source);
 		return 0;
 	}
 
@@ -1547,16 +1537,12 @@ int FS_GZipPack (char *source_path,
 //
 // Unpack a .gz file.
 //
-int FS_GZipUnpack (char *source_path,		// The path to the compressed source file.
-					char *destination_path, // The destination file path.
-					qbool overwrite)		// Overwrite the destination file if it exists?
+int FS_GZipUnpack(char *source_path, char *destination_path)
 {
 	FILE *dest		= NULL;
 	int retval		= 0;
 
-	// Check if the destination file exists and
-	// if we're allowed to overwrite it.
-	if (COM_FileExists(destination_path) && !overwrite) {
+	if (COM_FileExists(destination_path)) {
 		return 0;
 	}
 
@@ -1647,15 +1633,8 @@ void* FS_GZipUnpackToMemory(char* source_path, size_t* unpacked_length)
 
 #if defined(WITH_ZIP) && !defined(SERVERONLY)
 
-void* FS_ZipUnpackOneFileToMemory(
-	unzFile zip_file,
-	const char *filename_inzip,
-	qbool case_sensitive,
-	const char *password,
-	size_t* unpacked_length
-)
+void *FS_ZipUnpackOneFileToMemory(unzFile zip_file, const char *filename_inzip, size_t *unpacked_length)
 {
-	char			filename[MAX_PATH_LENGTH];
 	unz_file_info	file_info;
 	byte*           extracted_file = NULL;
 	unsigned int    position = 0;
@@ -1665,12 +1644,12 @@ void* FS_ZipUnpackOneFileToMemory(
 	}
 
 	// Locate the file.
-	if (unzLocateFile(zip_file, filename_inzip, case_sensitive) != UNZ_OK) {
+	if (unzLocateFile(zip_file, filename_inzip, 0) != UNZ_OK) {
 		return NULL;
 	}
 
 	// unzLocateFile has set the current file
-	if (unzGetCurrentFileInfo(zip_file, &file_info, filename, sizeof(filename), NULL, 0, NULL, 0) != UNZ_OK) {
+	if (unzGetCurrentFileInfo(zip_file, &file_info, NULL, 0, NULL, 0, NULL, 0) != UNZ_OK) {
 		return NULL;
 	}
 
@@ -1686,16 +1665,11 @@ void* FS_ZipUnpackOneFileToMemory(
 	{
 		int	bytes_read = 0;
 
-		//
-		// Open the zip file.
-		//
-		if (unzOpenCurrentFilePassword(zip_file, password) != UNZ_OK) {
+		if (unzOpenCurrentFile(zip_file) != UNZ_OK) {
+			Q_free(extracted_file);
 			return NULL;
 		}
 
-		//
-		// Write the decompressed file to the destination.
-		//
 		do
 		{
 			if (position >= file_info.uncompressed_size) {

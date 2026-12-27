@@ -3465,7 +3465,7 @@ static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpa
 		unzFile zip_file = FS_ZipUnpackOpenFile(archive_path);
 
 		// Try extracting the zip file.
-		unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip_file, inzip_path, false, NULL, &unpacked_length);
+		unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip_file, inzip_path, &unpacked_length);
 
 		// Close the zip file.
 		FS_ZipUnpackCloseFile(zip_file);
