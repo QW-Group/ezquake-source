@@ -1796,6 +1796,7 @@ void PF2_disable_updates(int entnum, float time1)
 typedef struct {
 	vfsfile_t *handle;
 	fsMode_t accessmode;
+	qbool append_after_seek;
 } pr2_file_t;
 
 static pr2_file_t pr2_files[MAX_PR2_FILES];
@@ -1810,18 +1811,34 @@ static pr2_file_t *PR2_File(fileHandle_t fnum)
 
 static int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 {
-	static char *const modes[] = { "rb", "r", "wb", "w", "ab", "a" };
+	char *mode;
 	int i;
 	int64_t result;
 	vfsfile_t *file;
-	qbool reading = fmode == FS_READ_BIN || fmode == FS_READ_TXT;
 
 	*handle = 0;
 	if (FS_UnsafeFilename(name)) {
 		return -1;
 	}
-	if (!reading && fmode != FS_WRITE_BIN && fmode != FS_WRITE_TXT &&
-		fmode != FS_APPEND_BIN && fmode != FS_APPEND_TXT) {
+
+	// Both sets of modes use byte offsets, including on Windows.
+	switch (fmode) {
+	case FS_READ_BIN:
+	case FS_READ_TXT:
+		fmode = FS_READ_BIN;
+		mode = "rb";
+		break;
+	case FS_WRITE_BIN:
+	case FS_WRITE_TXT:
+		fmode = FS_WRITE_BIN;
+		mode = "wb";
+		break;
+	case FS_APPEND_BIN:
+	case FS_APPEND_TXT:
+		fmode = FS_APPEND_BIN;
+		mode = "ab";
+		break;
+	default:
 		return -1;
 	}
 
@@ -1834,7 +1851,7 @@ static int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 		return -1;
 	}
 
-	file = FS_OpenVFS(name, modes[fmode], reading ? FS_GAME : FS_GAME_OS);
+	file = FS_OpenVFS(name, mode, fmode == FS_READ_BIN ? FS_GAME : FS_GAME_OS);
 	if (!file) {
 		return -1;
 	}
@@ -1844,7 +1861,7 @@ static int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 		VFS_CLOSE(file);
 		return -1;
 	}
-	result = reading ? VFS_GETLEN(file) : VFS_TELL(file);
+	result = fmode == FS_READ_BIN ? VFS_GETLEN(file) : VFS_TELL(file);
 	if (result < 0 || result > INT_MAX) {
 		VFS_CLOSE(file);
 		return -1;
@@ -1853,6 +1870,7 @@ static int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 	Con_DPrintf("PF2_FS_OpenFile %s\n", name);
 	pr2_files[i].accessmode = fmode;
 	pr2_files[i].handle = file;
+	pr2_files[i].append_after_seek = false;
 	*handle = i + 1;
 	return (int)result;
 }
@@ -1875,7 +1893,11 @@ static int PF2_FS_SeekFile(fileHandle_t fnum, intptr_t offset, fsOrigin_t type)
 	if (!file || (unsigned)type >= ARRAY_LEN(origins)) {
 		return -1;
 	}
-	return VFS_SEEK(file->handle, offset, origins[type]);
+	if (VFS_SEEK(file->handle, offset, origins[type])) {
+		return -1;
+	}
+	file->append_after_seek = file->accessmode == FS_APPEND_BIN;
+	return 0;
 }
 
 static intptr_t PF2_FS_TellFile(fileHandle_t fnum)
@@ -1889,8 +1911,16 @@ static int PF2_FS_WriteFile(const void *src, intptr_t quantity, fileHandle_t fnu
 {
 	pr2_file_t *file = PR2_File(fnum);
 
-	if (!file || file->accessmode == FS_READ_BIN || file->accessmode == FS_READ_TXT) {
+	if (!file || file->accessmode == FS_READ_BIN) {
 		return 0;
+	}
+	// A buffered append can otherwise report the seek position plus the
+	// bytes written until the buffer is flushed. Only resync after a seek.
+	if (file->append_after_seek) {
+		if (VFS_SEEK(file->handle, 0, SEEK_END)) {
+			return 0;
+		}
+		file->append_after_seek = false;
 	}
 	return VFS_WRITE(file->handle, src, quantity);
 }
@@ -1899,7 +1929,7 @@ static int PF2_FS_ReadFile(void *dest, intptr_t quantity, fileHandle_t fnum)
 {
 	pr2_file_t *file = PR2_File(fnum);
 
-	if (!file || (file->accessmode != FS_READ_BIN && file->accessmode != FS_READ_TXT)) {
+	if (!file || file->accessmode != FS_READ_BIN) {
 		return 0;
 	}
 	return VFS_READ(file->handle, dest, quantity, NULL);
