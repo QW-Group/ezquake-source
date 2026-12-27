@@ -404,7 +404,7 @@ static float Draw_StringBase(float x, float y, const char *text, clrinfo_t *colo
 			break;
 		}
 
-		x += char_width;
+		x += char_width + char_gap;
 	}
 	Draw_ResetCharGLState();
 	return ceil(x - original_x);
