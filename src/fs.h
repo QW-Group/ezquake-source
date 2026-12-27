@@ -107,7 +107,6 @@ vfsfile_t *FS_OpenInstalledGameFile(const char *path, const char **search_path, 
 vfsfile_t *FS_OpenTCP(char *name);
 
 typedef enum {
-	FS_LOAD_NONE     = 1,
 	FS_LOAD_FILE_PAK = 2,
 	FS_LOAD_FILE_PK3 = 4,
 	FS_LOAD_FILE_PK4 = 8,

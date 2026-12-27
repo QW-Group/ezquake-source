@@ -46,8 +46,6 @@ typedef struct {
 	void	(*BuildHash)(void *handle);
 	// Returns true if found. hashedresult may be NULL.
 	qbool	(*FindFile)(void *handle, flocation_t *loc, const char *name, void *hashedresult);
-	// Reads the entire file.
-	void	(*ReadFile)(void *handle, flocation_t *loc, char *buffer);
 	int		(*EnumerateFiles)(void *handle, char *match, int (*func)(char *, int, void *), void *parm);
 
 	// Returns a handle to a new pak or path.
@@ -60,7 +58,6 @@ typedef struct searchpath_s
 {
 	searchpathfuncs_t *funcs;
 	qbool copyprotected;	// don't allow downloads from here.
-	qbool istemporary;
 	unsigned int mount;		// differs for every directory or archive mounted
 	void *handle;
 	struct searchpath_s *next;

@@ -414,28 +414,6 @@ static qbool FSZIP_FLocate(void *handle, flocation_t *loc, const char *filename,
 	return false;
 }
 
-
-static void FSZIP_ReadFile(void *handle, flocation_t *loc, char *buffer)
-{
-	zipfile_t *zip = handle;
-	int err;
-
-	if (unzSetOffset(zip->handle, zip->files[loc->index].filepos) != UNZ_OK ||
-		unzOpenCurrentFile(zip->handle) != UNZ_OK) {
-		return;
-	}
-	err = unzReadCurrentFile (zip->handle, buffer, zip->files[loc->index].filelen);
-	unzCloseCurrentFile (zip->handle);
-
-	if (err!=zip->files[loc->index].filelen)
-	{
-		Com_Printf ("Can't extract file \"%s:%s\" (corrupt)\n", zip->filename, zip->files[loc->index].name);
-		return;
-	}
-	return;
-}
-
-
 static int FSZIP_EnumerateFiles (void *handle, char *match, int (*func)(char *, int, void *), void *parm)
 {
 	zipfile_t *zip = handle;
@@ -573,7 +551,6 @@ searchpathfuncs_t zipfilefuncs = {
 	FSZIP_ClosePath,
 	FSZIP_BuildHash,
 	FSZIP_FLocate,
-	FSZIP_ReadFile,
 	FSZIP_EnumerateFiles,
 	FSZIP_LoadZipFile,
 	FSZIP_OpenVFS

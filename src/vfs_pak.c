@@ -362,14 +362,11 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	return pack;
 }
 
-extern void FSOS_ReadFile(void *handle, flocation_t *loc, char *buffer);
-
 searchpathfuncs_t packfilefuncs = {
 	FSPAK_PrintPath,
 	FSPAK_ClosePath,
 	FSPAK_BuildHash,
 	FSPAK_FLocate,
-	FSOS_ReadFile,
 	FSPAK_EnumerateFiles,
 	FSPAK_LoadPackFile,
 	FSPAK_OpenVFS

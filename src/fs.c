@@ -144,7 +144,7 @@ void FS_FlushFSHash(void);
 
 static void FS_AddDataFiles(char *pathto, searchpath_t *search, char *extension, searchpathfuncs_t *funcs);
 static void FS_AddGameSearchPath(const char *dir, FS_Load_File_Types loadstuff);
-static searchpath_t *FS_AddPathHandle(char *probablepath, searchpathfuncs_t *funcs, void *handle, qbool copyprotect, qbool istemporary, FS_Load_File_Types loadstuff);
+static void FS_AddPathHandle(char *probablepath, searchpathfuncs_t *funcs, void *handle, qbool copyprotect, FS_Load_File_Types loadstuff);
 
 void FS_Dir_f (void);
 void FS_Locate_f (void);
@@ -675,7 +675,7 @@ static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpa
 		return -1;
 	}
 	snprintf (pakfile, sizeof(pakfile), "%s%s/", pathto, pakname);
-	FS_AddPathHandle(pakfile, funcs, handle, true, false, FS_LOAD_FILE_ALL);
+	FS_AddPathHandle(pakfile, funcs, handle, true, FS_LOAD_FILE_ALL);
 
 	return 0;
 }
@@ -699,7 +699,7 @@ static qbool FS_RemovePak (const char *pakfile) {
 // Reads the pak.lst from the give directory
 // and adds the given paks
 
-static void FS_AddUserPaks(char *dir, searchpath_t *parent, FS_Load_File_Types loadstuff)
+static void FS_AddUserPaks(char *dir, searchpath_t *parent)
 {
 	FILE	*f;
 	char	pakfile[MAX_OSPATH];
@@ -748,7 +748,7 @@ static void FS_MountDirectory(const char *dir, FS_Load_File_Types loadstuff)
 	char prefix[MAX_OSPATH];
 
 	if (*dir && FS_FormatOSPath(prefix, sizeof(prefix), "%s/", dir)) {
-		FS_AddPathHandle(prefix, &osfilefuncs, Q_strdup(dir), false, false, loadstuff);
+		FS_AddPathHandle(prefix, &osfilefuncs, Q_strdup(dir), false, loadstuff);
 	}
 }
 
@@ -2482,14 +2482,13 @@ void FS_InitModuleFS (void)
  *
  *****************************************************************************/
 
-static searchpath_t *FS_AddPathHandle(char *probablepath, searchpathfuncs_t *funcs, void *handle, qbool copyprotect, qbool istemporary, FS_Load_File_Types loadstuff)
+static void FS_AddPathHandle(char *probablepath, searchpathfuncs_t *funcs, void *handle, qbool copyprotect, FS_Load_File_Types loadstuff)
 {
 	searchpath_t *search;
 
 	search = (searchpath_t*)Q_malloc (sizeof(searchpath_t));
 	search->mount = ++fs_mounts;
 	search->copyprotected = copyprotect;
-	search->istemporary = istemporary;
 	search->handle = handle;
 	search->funcs = funcs;
 
@@ -2511,9 +2510,7 @@ static searchpath_t *FS_AddPathHandle(char *probablepath, searchpathfuncs_t *fun
 #endif
 
 	if (loadstuff & FS_LOAD_FROM_PAKLST)
-		FS_AddUserPaks(probablepath, search, loadstuff);
-
-	return search;
+		FS_AddUserPaks(probablepath, search);
 }
 
 /*
@@ -3044,7 +3041,6 @@ static void FS_MapPackage_Open(const char *bspname)
 	search->funcs = &zipfilefuncs;
 	search->handle = handle;
 	search->copyprotected = true;
-	search->istemporary = true;
 	search->mount = ++fs_mounts;
 
 	map_package = search;
@@ -3163,7 +3159,7 @@ static int FS_AddWildDataFiles (char *descriptor, int size, void *vparam)
 	}
 
 	snprintf (pakfile, sizeof (pakfile), "%s%s/", param->parentdesc, descriptor);
-	FS_AddPathHandle(pakfile, funcs, pak, true, false, FS_LOAD_FILE_ALL);
+	FS_AddPathHandle(pakfile, funcs, pak, true, FS_LOAD_FILE_ALL);
 
 	return true;
 }
@@ -3240,14 +3236,7 @@ static void FS_AddGameSearchPath(const char *dir, FS_Load_File_Types loadstuff)
 	FS_MountDirectory(dir, loadstuff);
 }
 
-/*
-================
-FS_ReloadPackFiles
-================
-
-Called when the client has downloaded a new pak/pk3 file
-*/
-void FS_ReloadPackFilesFlags(FS_Load_File_Types reloadflags)
+static void FS_ReloadPackFilesFlags(FS_Load_File_Types reloadflags)
 {
 	searchpath_t	*oldpaths;
 	searchpath_t	*oldbase;
@@ -3323,16 +3312,6 @@ void FS_ReloadPackFilesFlags(FS_Load_File_Types reloadflags)
 		FS_MapPackage_Link();
 	}
 #endif
-}
-
-void FS_UnloadPackFiles(void)
-{
-	FS_ReloadPackFilesFlags(FS_LOAD_NONE);
-}
-
-void FS_ReloadPackFiles(void)
-{
-	FS_ReloadPackFilesFlags(FS_LOAD_FILE_ALL);
 }
 
 void FS_ReloadPackFiles_f(void)
