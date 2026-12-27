@@ -653,10 +653,6 @@ static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpa
 		else if (strcasecmp(ext, "pk4") == 0)
 			funcs = &zipfilefuncs;
 #endif	// WITH_ZIP
-#ifdef DOOMWADS
-		else if (strcasecmp(ext, "wad") == 0)
-			funcs = &doomwadfilefuncs;
-#endif
 		else
 		{
 			Com_Printf("Unknown pak file type");
@@ -2514,10 +2510,6 @@ static searchpath_t *FS_AddPathHandle(char *probablepath, searchpathfuncs_t *fun
 	//we could easily add zip, but it's friendlier not to
 #endif
 
-#ifdef DOOMWADS
-	if (loadstuff & FS_LOAD_FILE_DOOMWAD)
-		FS_AddDataFiles(probablepath, search, "wad", &doomwadfilefuncs);	//q4
-#endif
 	if (loadstuff & FS_LOAD_FROM_PAKLST)
 		FS_AddUserPaks(probablepath, search, loadstuff);
 
@@ -3090,185 +3082,6 @@ qbool FS_MapPackage_Unmount(void)
 	return unreported;
 }
 #endif // !SERVERONLY
-
-#ifdef WITH_ZIP
-typedef struct {
-	unsigned char ident1;
-	unsigned char ident2;
-	unsigned char cm;
-	unsigned char flags;
-	unsigned int mtime;
-	unsigned char xflags;
-	unsigned char os;
-} gzheader_t;
-#define sizeofgzheader_t 10
-
-#define	GZ_FTEXT	1
-#define	GZ_FHCRC	2
-#define GZ_FEXTRA	4
-#define GZ_FNAME	8
-#define GZ_FCOMMENT	16
-#define GZ_RESERVED (32|64|128)
-
-#include <zlib.h>
-
-vfsfile_t *FS_DecompressGZip(vfsfile_t *infile, gzheader_t *header)
-{
-	char inchar;
-	unsigned short inshort;
-	vfsfile_t *temp;
-	vfserrno_t err;
-
-	if (header->flags & GZ_RESERVED)
-	{	//reserved bits should be 0
-		//this is probably static, so it's not a gz. doh.
-		VFS_SEEK(infile, 0, SEEK_SET);
-		return infile;
-	}
-
-	if (header->flags & GZ_FEXTRA)
-	{
-		VFS_READ(infile, &inshort, sizeof(inshort), &err);
-		inshort = LittleShort(inshort);
-		VFS_SEEK(infile, inshort, SEEK_CUR);
-	}
-
-	if (header->flags & GZ_FNAME)
-	{
-		Com_Printf("gzipped file name: ");
-		do {
-			if (VFS_READ(infile, &inchar, sizeof(inchar), &err) != 1)
-				break;
-			Com_Printf("%c", inchar);
-		} while(inchar);
-		Com_Printf("\n");
-	}
-
-	if (header->flags & GZ_FCOMMENT)
-	{
-		Com_Printf("gzipped file comment: ");
-		do {
-			if (VFS_READ(infile, &inchar, sizeof(inchar), &err) != 1)
-				break;
-			Com_Printf("%c", inchar);
-		} while(inchar);
-		Com_Printf("\n");
-	}
-
-	if (header->flags & GZ_FHCRC)
-	{
-		VFS_READ(infile, &inshort, sizeof(inshort), &err);
-	}
-
-
-
-	temp = FS_OpenTemp();
-	if (!temp)
-	{
-		VFS_SEEK(infile, 0, SEEK_SET);	//doh
-		return infile;
-	}
-
-
-	{
-		Bytef inbuffer[16384];
-		Bytef outbuffer[16384];
-		int ret;
-
-		z_stream strm = {
-			inbuffer,
-			0,
-			0,
-
-			outbuffer,
-			sizeof(outbuffer),
-			0,
-
-			NULL,
-			NULL,
-
-			NULL,
-			NULL,
-			NULL,
-
-			Z_UNKNOWN,
-			0,
-			0
-		};
-
-		strm.avail_in = VFS_READ(infile, inbuffer, sizeof(inbuffer), &err);
-		strm.next_in = inbuffer;
-
-		inflateInit2(&strm, -MAX_WBITS);
-
-		while ((ret=inflate(&strm, Z_SYNC_FLUSH)) != Z_STREAM_END)
-		{
-			if (strm.avail_in == 0 || strm.avail_out == 0)
-			{
-				if (strm.avail_in == 0)
-				{
-					strm.avail_in = VFS_READ(infile, inbuffer, sizeof(inbuffer), &err);
-					strm.next_in = inbuffer;
-				}
-
-				if (strm.avail_out == 0)
-				{
-					strm.next_out = outbuffer;
-					VFS_WRITE(temp, outbuffer, strm.total_out);
-					strm.total_out = 0;
-					strm.avail_out = sizeof(outbuffer);
-				}
-				continue;
-			}
-
-			//doh, it terminated for no reason
-			inflateEnd(&strm);
-			if (ret != Z_STREAM_END)
-			{
-				Com_Printf("Couldn't decompress gz file\n");
-				VFS_CLOSE(temp);
-				VFS_CLOSE(infile);
-				return NULL;
-			}
-		}
-		//we got to the end
-		VFS_WRITE(temp, outbuffer, strm.total_out);
-
-		inflateEnd(&strm);
-
-		VFS_SEEK(temp, 0, SEEK_SET);
-	}
-	VFS_CLOSE(infile);
-
-	return temp;
-}
-#endif
-
-vfsfile_t *VFS_Filter(const char *filename, vfsfile_t *handle)
-{
-#ifdef WITH_ZIP
-	vfserrno_t err;
-	char *ext;
-
-	if (!handle || handle->WriteBytes || handle->seekingisabadplan)	//only on readonly files
-		return handle;
-
-	ext = COM_FileExtension(filename);
-	if (!strcasecmp(ext, "gz"))
-	{
-		gzheader_t gzh;
-		if (VFS_READ(handle, &gzh, sizeofgzheader_t, &err) == sizeofgzheader_t)
-		{
-			if (gzh.ident1 == 0x1f && gzh.ident2 == 0x8b && gzh.cm == 8)
-			{	//it'll do
-				return FS_DecompressGZip(handle, &gzh);
-			}
-		}
-		VFS_SEEK(handle, 0, SEEK_SET);
-	}
-#endif
-	return handle;
-}
 
 static void FS_CreatePathRelative(const char *pname, int relativeto)
 {

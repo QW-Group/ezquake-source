@@ -91,7 +91,6 @@ char		   *VFS_GETS   (struct vfsfile_s *vf, char *buffer, int buflen);
 
 void			VFS_TICK   (void);  // fill in/out our internall buffers
 									// (do read/write on socket)
-vfsfile_t      *VFS_Filter(const char *filename, vfsfile_t *handle);
 qbool			VFS_COPYPROTECTED(struct vfsfile_s *vf);
 
 // some general function to open VFS file, except TCP
@@ -112,10 +111,9 @@ typedef enum {
 	FS_LOAD_FILE_PAK = 2,
 	FS_LOAD_FILE_PK3 = 4,
 	FS_LOAD_FILE_PK4 = 8,
-	FS_LOAD_FILE_DOOMWAD = 16,
 	FS_LOAD_FROM_PAKLST = 32,
 	FS_LOAD_FILE_ALL = FS_LOAD_FILE_PAK | FS_LOAD_FILE_PK3
-		| FS_LOAD_FILE_PK4 | FS_LOAD_FILE_DOOMWAD | FS_LOAD_FROM_PAKLST,
+		| FS_LOAD_FILE_PK4 | FS_LOAD_FROM_PAKLST,
 } FS_Load_File_Types;
 
 void FS_AddGameDirectory (char *dir, FS_Load_File_Types loadstuff);

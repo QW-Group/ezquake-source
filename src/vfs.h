@@ -127,29 +127,10 @@ void VFSTCP_Tick(void);
 vfsfile_t *FS_OpenTCP(char *name);
 
 //=====================
-// GZIP (*.gz) Support
-//=====================
-#ifdef WITH_ZLIB
-extern searchpathfuncs_t gzipfilefuncs;
-#endif // WITH_ZLIB
-
-//=====================
-// TAR (*.tar) Support
-//=====================
-extern searchpathfuncs_t tarfilefuncs;
-
-//=====================
 // Memory Mapped files
 //=====================
 vfsfile_t *FSMMAP_OpenVFS(void *buf, size_t buf_len);
 qbool FSMMAP_IsMemoryMapped(vfsfile_t* file);
-
-//=====================
-// Doomwad Support
-//=====================
-#ifdef DOOMWADS
-extern searchpathfuncs_t doomwadfilefuncs;
-#endif //DOOMWADS
 
 void FS_FlushFSHash(void);
 qbool FS_FLocateFile(const char *filename, flocation_t *loc);
