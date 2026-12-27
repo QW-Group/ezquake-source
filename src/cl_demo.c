@@ -1798,28 +1798,15 @@ int CL_Demo_Read(void *buf, int size, qbool peek)
 	return need;
 }
 
-//
-// Reads a chunk of data from the playback file and returns the number of bytes read.
-//
+// pb_ensure handles memory-mapped demos before reading the stream.
 static int pb_raw_read(void *buf, int size)
 {
-	if (playbackfile && FSMMAP_IsMemoryMapped(playbackfile)) {
-		int64_t pos = VFS_TELL(playbackfile);
-		int64_t length = VFS_GETLEN(playbackfile);
-		if (pos < 0 || pos >= length) {
-			return 0;
-		}
-		return (int)min(length - pos, INT_MAX);
-	}
-	else {
-		vfserrno_t err;
-		int r = VFS_READ(playbackfile, buf, size, &err);
+	vfserrno_t err;
+	int r = VFS_READ(playbackfile, buf, size, &err);
 
-		// Size > 0 mean detect EOF only if we actually trying read some data.
-		stream_buffer_eof |= (size > 0 && !r && err == VFSERR_EOF);
-
-		return r;
-	}
+	// A zero-length read polls the socket without consuming data.
+	stream_buffer_eof |= (size > 0 && !r && err == VFSERR_EOF);
+	return r;
 }
 
 //
