@@ -243,8 +243,6 @@ char *va(const char *format, ...); // does a varargs printf into a temp buffer
 // Quake File System
 // for more File System control, include fs.h in your sources
 
-extern int fs_filepos;
-extern char *com_filesearchpath;
 struct cache_user_s;
 
 extern char	com_gamedir[MAX_OSPATH];
@@ -257,8 +255,6 @@ extern char com_homedir[MAX_PATH];
 void FS_InitFilesystem (void);
 void FS_Shutdown(void);
 qbool FS_SetGamedir (char *dir, qbool force);
-int FS_FOpenFile (const char *filename, FILE **file);
-int64_t FS_FOpenPathFile (const char *filename, FILE **file);
 byte *FS_LoadGameHeapFile(const char *path, int *len);
 byte *FS_LoadGameConfig(const char *path, const char **search_path);
 // A game file the user installed: refused is set when only a map package has it.
@@ -270,7 +266,6 @@ byte *FS_LoadOSPathTempFile(char *path, int *len);
 qbool FS_WriteFile(const char *filename, const void *data, int len); // Write a loose file through FS_GAME_OS.
 qbool FS_WriteFile_2(const char *filename, const void *data, int len); //The filename used as is
 void FS_CreatePath (char *path);
-int FS_FCreateFile (char *filename, FILE **file, char *path, char *mode);
 char *FS_LegacyDir (char *media_dir);
 
 int FS_FileSeek(FILE *f, int64_t offset, int whence);

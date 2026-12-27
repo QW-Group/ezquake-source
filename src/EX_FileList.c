@@ -1022,7 +1022,7 @@ void FL_CompressFile (filelist_t *fl)
 	int ce = fl->current_entry;	 
 
 	// Compress the file
-	int ret = FS_GZipPack(file_path, va("%s.gz", file_path), false); 
+	int ret = FS_GZipPack(file_path, va("%s.gz", file_path));
 
 	if (ret)
 	{
@@ -1049,7 +1049,7 @@ void FL_DecompressFile (filelist_t *fl)
 
 	COM_StripExtension(gzip_path, file_path, sizeof(file_path));
 
-	ret = FS_GZipUnpack(gzip_path, file_path, false); 
+	ret = FS_GZipUnpack(gzip_path, file_path);
 
 	if (ret)
 	{

@@ -46,8 +46,6 @@ typedef struct {
 	void	(*BuildHash)(void *handle);
 	// Returns true if found. hashedresult may be NULL.
 	qbool	(*FindFile)(void *handle, flocation_t *loc, const char *name, void *hashedresult);
-	// Reads the entire file.
-	void	(*ReadFile)(void *handle, flocation_t *loc, char *buffer);
 	int		(*EnumerateFiles)(void *handle, char *match, int (*func)(char *, int, void *), void *parm);
 
 	// Returns a handle to a new pak or path.
@@ -60,7 +58,6 @@ typedef struct searchpath_s
 {
 	searchpathfuncs_t *funcs;
 	qbool copyprotected;	// don't allow downloads from here.
-	qbool istemporary;
 	unsigned int mount;		// differs for every directory or archive mounted
 	void *handle;
 	struct searchpath_s *next;
@@ -114,42 +111,11 @@ extern searchpathfuncs_t zipfilefuncs;
 void *FSZIP_LoadFromVFS(vfsfile_t *file, const char *desc, qbool (*accept)(const char *name, unsigned long size));
 #endif // WITH_ZIP
 
-//=============================
-// TCP Support - VFS Functions
-//=============================
-int VFSTCP_ReadBytes (struct vfsfile_s *file, void *buffer, int bytestoread, vfserrno_t *err);
-int VFSTCP_WriteBytes (struct vfsfile_s *file, const void *buffer, int bytestowrite);
-int VFSTCP_Seek (struct vfsfile_s *file, int64_t pos, int whence);
-int64_t VFSTCP_Tell (struct vfsfile_s *file);
-int64_t VFSTCP_GetLen (struct vfsfile_s *file);
-void VFSTCP_Close (struct vfsfile_s *file);
-void VFSTCP_Tick(void);
-vfsfile_t *FS_OpenTCP(char *name);
-
-//=====================
-// GZIP (*.gz) Support
-//=====================
-#ifdef WITH_ZLIB
-extern searchpathfuncs_t gzipfilefuncs;
-#endif // WITH_ZLIB
-
-//=====================
-// TAR (*.tar) Support
-//=====================
-extern searchpathfuncs_t tarfilefuncs;
-
 //=====================
 // Memory Mapped files
 //=====================
 vfsfile_t *FSMMAP_OpenVFS(void *buf, size_t buf_len);
 qbool FSMMAP_IsMemoryMapped(vfsfile_t* file);
-
-//=====================
-// Doomwad Support
-//=====================
-#ifdef DOOMWADS
-extern searchpathfuncs_t doomwadfilefuncs;
-#endif //DOOMWADS
 
 void FS_FlushFSHash(void);
 qbool FS_FLocateFile(const char *filename, flocation_t *loc);

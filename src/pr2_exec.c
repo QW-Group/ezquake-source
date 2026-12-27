@@ -54,7 +54,7 @@ void PR2_Init(void)
 	Cvar_Register(&sv_forcenqprogs);
 #endif
 
-	p = SV_CommandLineProgTypeArgument();
+	p = COM_CheckParm(cmdline_param_server_progtype);
 
 	if (p && p < COM_Argc())
 	{

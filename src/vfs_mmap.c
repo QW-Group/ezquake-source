@@ -18,12 +18,9 @@
  *             
  */
 
-//#ifdef WITH_VFS_MMAP
-
 #include "quakedef.h"
 #include "hash.h"
 #include "common.h"
-#include "hash.h"
 #include "fs.h"
 #include "vfs.h"
 
@@ -129,14 +126,6 @@ static void VFSMMAP_Close(vfsfile_t *file)
 	Q_free(intfile);
 }
 
-static void VFSMMAP_Flush(vfsfile_t *file) 
-{
-	vfsmmapfile_t *intfile = (vfsmmapfile_t *)file;
-
-	(void)intfile;
-	Sys_Error("VFSMMAP_Flush: Invalid operation\n");
-}
-
 vfsfile_t *FSMMAP_OpenVFS(void *buf, size_t buf_len) 
 {
 	vfsmmapfile_t *mmapfile;
@@ -154,7 +143,6 @@ vfsfile_t *FSMMAP_OpenVFS(void *buf, size_t buf_len)
 	mmapfile->funcs.Tell       = VFSMMAP_Tell;
 	mmapfile->funcs.GetLen     = VFSMMAP_GetLen;
 	mmapfile->funcs.Close      = VFSMMAP_Close;
-	mmapfile->funcs.Flush      = VFSMMAP_Flush;
 
 	return (vfsfile_t *)mmapfile;
 }
@@ -163,5 +151,3 @@ qbool FSMMAP_IsMemoryMapped(vfsfile_t* file)
 {
 	return file && file->ReadBytes == VFSMMAP_ReadBytes;
 }
-
-//#endif // WITH_VFS_MMAP

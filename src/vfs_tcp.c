@@ -45,10 +45,9 @@ typedef struct tcpfile_s {
 } tcpfile_t;
 
 
-tcpfile_t *vfs_tcp_list = NULL;
+static tcpfile_t *vfs_tcp_list;
 
-
-void VFSTCP_Error(tcpfile_t *f)
+static void VFSTCP_Error(tcpfile_t *f)
 {
 	if (f->sock != INVALID_SOCKET)
 	{
@@ -57,7 +56,7 @@ void VFSTCP_Error(tcpfile_t *f)
 	}
 }
 
-int VFSTCP_ReadBytes (struct vfsfile_s *file, void *buffer, int bytestoread, vfserrno_t *err)
+static int VFSTCP_ReadBytes (struct vfsfile_s *file, void *buffer, int bytestoread, vfserrno_t *err)
 {
 	tcpfile_t *tf = (tcpfile_t*)file;
 
@@ -130,7 +129,7 @@ int VFSTCP_ReadBytes (struct vfsfile_s *file, void *buffer, int bytestoread, vfs
 	}
 }
 
-int VFSTCP_WriteBytes (struct vfsfile_s *file, const void *buffer, int bytestowrite)
+static int VFSTCP_WriteBytes (struct vfsfile_s *file, const void *buffer, int bytestowrite)
 {
 	tcpfile_t *tf = (tcpfile_t*)file;
 	int len;
@@ -178,27 +177,27 @@ int VFSTCP_WriteBytes (struct vfsfile_s *file, const void *buffer, int bytestowr
 	return bytestowrite; // well at least we put something in buffer, sure if bytestowrite not zero
 }
 
-int VFSTCP_Seek (struct vfsfile_s *file, int64_t pos, int whence)
+static int VFSTCP_Seek (struct vfsfile_s *file, int64_t pos, int whence)
 {
 	Com_Printf("VFSTCP: seek is illegal, closing link\n");
 	VFSTCP_Error((tcpfile_t*)file);
 	return -1;
 }
 
-int64_t VFSTCP_Tell (struct vfsfile_s *file)
+static int64_t VFSTCP_Tell (struct vfsfile_s *file)
 {
 	Com_Printf("VFSTCP: tell is illegal, closing link\n");
 	VFSTCP_Error((tcpfile_t*)file);
 	return 0;
 }
 
-int64_t VFSTCP_GetLen (struct vfsfile_s *file)
+static int64_t VFSTCP_GetLen (struct vfsfile_s *file)
 {
 	Com_Printf("VFSTCP: GetLen non functional\n");
 	return 0;
 }
 
-void VFSTCP_Close (struct vfsfile_s *file)
+static void VFSTCP_Close (struct vfsfile_s *file)
 {
 	tcpfile_t *tmp, *prev;
 
@@ -226,7 +225,7 @@ void VFSTCP_Close (struct vfsfile_s *file)
 	Q_free(file);
 }
 
-void VFSTCP_Tick(void)
+void VFS_TICK(void)
 {
 	tcpfile_t *tmp;
 	vfserrno_t err;
@@ -235,8 +234,6 @@ void VFSTCP_Tick(void)
 	{
 		VFSTCP_ReadBytes  ((vfsfile_t*)tmp, NULL, 0, &err); // perform read in our internal buffer
 		VFSTCP_WriteBytes ((vfsfile_t*)tmp, NULL, 0);		// perform write from our internall buffer
-
-//		Com_Printf("r %d, w %d\n", tmp->readbuffered, tmp->writebuffered);
 	}
 }
 
@@ -244,7 +241,6 @@ vfsfile_t *FS_OpenTCP(char *name)
 {
 	tcpfile_t *newf;
 	socket_t sock;
-//	int _true = true;
 	netadr_t adr = {0};
 
 	if (NET_StringToAdr(name, &adr))
@@ -253,14 +249,9 @@ vfsfile_t *FS_OpenTCP(char *name)
 		if (sock == INVALID_SOCKET)
 			return NULL;
 
-//		if (setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (char *)&_true, sizeof(_true)) == -1)
-//			Com_Printf ("FS_OpenTCP: setsockopt: (%i): %s\n", qerrno, strerror(qerrno));
-
 		newf = Q_calloc(1, sizeof(tcpfile_t));
-		memset(newf, 0, sizeof(tcpfile_t));
 		newf->sock				= sock;
 		newf->funcs.Close		= VFSTCP_Close;
-		newf->funcs.Flush		= NULL;
 		newf->funcs.GetLen		= VFSTCP_GetLen;
 		newf->funcs.ReadBytes	= VFSTCP_ReadBytes;
 		newf->funcs.Seek		= VFSTCP_Seek;
@@ -276,9 +267,4 @@ vfsfile_t *FS_OpenTCP(char *name)
 	}
 	else
 		return NULL;
-}
-
-void VFS_TICK(void)
-{
-	VFSTCP_Tick(); // fill in/out our internall buffers (do read/write on socket)
 }

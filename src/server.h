@@ -1336,17 +1336,4 @@ double SV_ClientConnectedTime(client_t* client);    // real-world time passed
 double SV_ClientGameTime(client_t* client);         // affected by pause
 void SV_SetClientConnectionTime(client_t* client);
 
-#ifndef EZQUAKE_CMDLINE_PARAMS_H
-// MVDSV looks up command-line parameters by name.
-#define SV_CommandLineEnableCheats() (COM_CheckParm("-cheats"))
-#define SV_CommandLineEnableLocalCommand() (COM_CheckParm("-enablelocalcommand"))
-#define SV_CommandLineDemoCacheArgument() (COM_CheckParm("-democache"))
-#define SV_CommandLineProgTypeArgument() (COM_CheckParm("-progtype"))
-#else
-#define SV_CommandLineEnableCheats() (COM_CheckParm(cmdline_param_server_enablecheats))
-#define SV_CommandLineEnableLocalCommand() (COM_CheckParm(cmdline_param_server_enablelocalcommand))
-#define SV_CommandLineDemoCacheArgument() (COM_CheckParm(cmdline_param_server_democache_kb))
-#define SV_CommandLineProgTypeArgument() (COM_CheckParm(cmdline_param_server_progtype))
-#endif
-
 #endif /* !__SERVER_H__ */

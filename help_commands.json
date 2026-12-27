@@ -675,29 +675,20 @@
   "fraglogfile": {
     "description": "Enables logging of kills to a file.\nUseful for external frag polling programs.\nThe file name is frag_##.log"
   },
-  "fs_diff": {
-    "description": "Debug command: performs a byte-by-byte comparison of two files. Usage: `fs_diff <file1> <file2>`. Both files are opened with `FS_NONE_OS` -- that is, as direct OS paths (no VFS search path, no pak/zip extraction). Reports whether the files match or identifies the byte offset of the first difference."
-  },
   "fs_dir": {
     "description": "Lists files in the VFS under a given directory, with optional filtering and display options. Usage: `fs_dir <directory> [file_suffix] [hidedir] [hideext] [hidesize]`. `<directory>` is a path within the VFS search path; an optional `<file_suffix>` filters results to files with that extension. Display flags: hidedir removes the directory prefix from each filename; hideext strips the file extension; hidesize suppresses the file size column. Each matching entry is printed with its size in bytes unless hidesize is set. Legacy alias: `dir`."
   },
   "fs_flush": {
     "description": "Marks the game file index for rebuilding on the next cached lookup. Use this after adding or removing files in a mounted directory."
   },
-  "fs_loadpak": {
-    "description": "Attempts to load one or more .pak files into the virtual filesystem search path. Usage: `fs_loadpak <pakname> [<pakname> ...]`. Each `<pakname>` is tried first as a bare path, then under ezquake/, qw/, and id1/ with a .pak extension appended. Note: the add operation is currently stubbed out (VFS-FIXME in source) and will always report failure; only fs_removepak reliably changes the active pak set. Cannot be used while connected to a server. Legacy alias: `loadpak`."
-  },
   "fs_locate": {
-    "description": "Locates a file within the VFS search path and reports which search entry contains it. Usage: `fs_locate <filename>`. Prints the containing search path entry (directory or pak file). If the file is compressed inside an archive, prints \"File is compressed inside\" followed by the archive path. Prints \"Not found\" if the file does not exist in the search path. Legacy alias: `locate`."
+    "description": "Use `fs_locate <filename>` to find a file in the VFS search path. The first line starts with \"Inside\" and the next line identifies the directory or archive containing the file. If the file is missing, the command prints \"Not found\". The legacy alias is `locate`."
   },
   "fs_path": {
     "description": "Prints the current VFS search path to the console, showing all active directories and pak files in the order they are searched. Pure paths (server-enforced) are listed first, separated from regular paths by a dashed line. Takes no arguments."
   },
-  "fs_removepak": {
-    "description": "Removes one or more .pak files from the virtual filesystem search path. Usage: `fs_removepak <pakname> [<pakname> ...]`. Each `<pakname>` is tried under ezquake/, qw/, and id1/ with a .pak extension; bare paths are NOT accepted for removal (to prevent accidental removal of generic names like 'pak'). The first successful match is removed and the file cache is flushed. Cannot be used while connected to a server. Legacy alias: `removepak`."
-  },
   "fs_restart": {
-    "description": "Reloads all pack files in the current search path, rebuilding the VFS from scratch. Usage: `fs_restart [flags]`. With no argument (or 0), reloads all pack types (pak, pk3, pk4, doomwad, paklst). An optional numeric flags argument selects a subset of pack types to reload (bitmask: 2=pak, 4=pk3, 8=pk4, 16=doomwad, 32=paklst). If connected to a server, the client disconnects and reconnects automatically; in a local game, the game ends and its map is started again. Prints the resulting search path after reload (equivalent to fs_path)."
+    "description": "Reloads all pack files in the current search path, rebuilding the VFS from scratch. Usage: `fs_restart [flags]`. With no argument (or 0), reloads all pack types (pak, pk3, pk4, paklst). An optional numeric flags argument selects a subset of pack types to reload (bitmask: 2=pak, 4=pk3, 8=pk4, 32=paklst). If connected to a server, the client disconnects and reconnects automatically; in a local game, the game ends and its map is started again. Prints the resulting search path after reload (equivalent to fs_path)."
   },
   "fs_search": {
     "description": "Searches cached file paths for text anywhere in the name or path, ignoring case. Lists sources in lookup order and skips unreadable loose files. Each distinct path spelling appears once per match. [base] and [home] refer to the base and ezQuake home directories shown above the results. The selected source appears first, marked with a green asterisk. For images, skins, .link files and crosshairs/crosshair.txt the client first checks loose files in [home], the selected profile, [home]/<gamedir> and [base]/<gamedir>, in that order. Other files use the normal search order. For example, `fs_search stone` finds `textures/stonewall.tga`. Quote text containing spaces. Requires `fs_cache` to be enabled.",
@@ -1048,9 +1039,6 @@
   "loadloc": {
     "description": "Loads a loc file (must be located in id1/locs, qw/locs, or ezquake/locs.\nThe \".loc\" extension is optional, for example, \"loadloc dm6\"; if the file name has no extension, use its explicit name (\"loadloc dm6.\").",
     "syntax": "<filename>"
-  },
-  "loadpak": {
-    "description": "Legacy alias for `fs_loadpak`. Attempts to load one or more `.pak` files into the VFS search path. Prefer `fs_loadpak` in new configs."
   },
   "loadsky": {
     "description": "Loads your skybox (qw\\env).\n\nExample:\nloadsky snow",
@@ -1488,9 +1476,6 @@
   },
   "removeloc": {
     "description": "Remove the closest location (use teamsay to see which)."
-  },
-  "removepak": {
-    "description": "Legacy alias for `fs_removepak`. Removes one or more `.pak` files from the VFS search path. Prefer `fs_removepak` in new configs."
   },
   "reset": {
     "description": "`reset <element>` -- restores the named HUD element to its default screen-center position. Internally issues `place <element> screen`, `move <element> 0 0`, and `align <element> center center` as a single unit. Requires exactly one argument. Example: `reset clock`, `reset fps`."

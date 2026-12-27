@@ -195,7 +195,6 @@ set(common_headers
         ${SOURCE_DIR}/sizebuf.h
         ${SOURCE_DIR}/version.h
         ${SOURCE_DIR}/vfs.h
-        ${SOURCE_DIR}/vfs_tar.h
         ${SOURCE_DIR}/zone.h
 )
 set(common
@@ -219,12 +218,9 @@ set(common
         ${SOURCE_DIR}/sha3.c
         ${SOURCE_DIR}/sizebuf.c
         ${SOURCE_DIR}/version.c
-        ${SOURCE_DIR}/vfs_doomwad.c
-        ${SOURCE_DIR}/vfs_gzip.c
         ${SOURCE_DIR}/vfs_mmap.c
         ${SOURCE_DIR}/vfs_os.c
         ${SOURCE_DIR}/vfs_pak.c
-        ${SOURCE_DIR}/vfs_tar.c
         ${SOURCE_DIR}/vfs_tcp.c
         ${SOURCE_DIR}/vfs_zip.c
         ${SOURCE_DIR}/zone.c

@@ -63,8 +63,7 @@ qbool DemoExtension_LoadFile(const char *path, byte **data, int *len)
 		return false;
 	}
 
-	loaded = FS_ZipUnpackOneFileToMemory(
-		demo_extension_zip, path, false, false, NULL, &unpacked_len);
+	loaded = FS_ZipUnpackOneFileToMemory(demo_extension_zip, path, &unpacked_len);
 	if (!loaded || unpacked_len > INT_MAX) {
 		if (loaded) {
 			Q_free(loaded);

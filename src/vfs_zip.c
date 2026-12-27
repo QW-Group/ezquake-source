@@ -123,10 +123,6 @@ typedef struct zipfile_s
 	int		numfiles;
 	packfile_t	*files;
 
-#ifdef HASH_FILESYSTEM
-	hashtable_t hash;
-#endif
-
 	zlib_filefunc_def zlib_funcs;
 
 	vfsfile_t *raw;
@@ -145,11 +141,9 @@ typedef struct {
 	zipfile_t *parent;
 	int pos;
 	int length;	//try and optimise some things
-	int index;
 	int startpos;
 } vfszip_t;
 
-// VFS-FIXME Need to figure what this function is trying to do
 // Returns false if the entry can't be opened or ends before the position it is
 // resumed at, e.g. when it is corrupt.
 static qbool VFSZIP_MakeActive(vfszip_t *vfsz)
@@ -164,7 +158,6 @@ static qbool VFSZIP_MakeActive(vfszip_t *vfsz)
 		vfsz->parent->currentfile = NULL;
 	}
 
-	//unzLocateFileMy(vfsz->parent->handle, vfsz->index, vfsz->startpos);
 	if (unzSetOffset(vfsz->parent->handle, vfsz->startpos) != UNZ_OK || unzOpenCurrentFile(vfsz->parent->handle) != UNZ_OK) {
 		return false;
 	}
@@ -209,12 +202,6 @@ static int VFSZIP_ReadBytes (struct vfsfile_s *file, void *buffer, int bytestore
 
 	vfsz->pos += read;
 	return read;
-}
-
-static int VFSZIP_WriteBytes (struct vfsfile_s *file, const void *buffer, int bytestoread)
-{
-	Sys_Error("VFSZIP_WriteBytes: Not supported\n");
-	return 0;
 }
 
 static int VFSZIP_Seek (struct vfsfile_s *file, int64_t offset, int whence)
@@ -299,7 +286,6 @@ static void VFSZIP_Close (struct vfsfile_s *file)
 
 static vfsfile_t *FSZIP_OpenVFS(void *handle, flocation_t *loc, char *mode)
 {
-	//int rawofs;
 	zipfile_t *zip = handle;
 	vfszip_t *vfsz;
 
@@ -309,12 +295,10 @@ static vfsfile_t *FSZIP_OpenVFS(void *handle, flocation_t *loc, char *mode)
 	vfsz = Q_calloc(1, sizeof(vfszip_t));
 
 	vfsz->parent = zip;
-	vfsz->index = loc->index;
 	vfsz->startpos = zip->files[loc->index].filepos;
 	vfsz->length = zip->files[loc->index].filelen;
 
-	vfsz->funcs.ReadBytes  = strcmp(mode, "rb") ? NULL : VFSZIP_ReadBytes;
-	vfsz->funcs.WriteBytes = strcmp(mode, "wb") ? NULL : VFSZIP_WriteBytes;
+	vfsz->funcs.ReadBytes  = VFSZIP_ReadBytes;
 	vfsz->funcs.Seek       = VFSZIP_Seek;
 	vfsz->funcs.seekingisabadplan = true;
 	vfsz->funcs.Tell       = VFSZIP_Tell;
@@ -399,42 +383,11 @@ static qbool FSZIP_FLocate(void *handle, flocation_t *loc, const char *filename,
 			loc->offset = pf->filepos;
 			loc->len = pf->filelen;
 			loc->search = NULL;
-
-			// VFS-FIXME: What is the purpose of the stuff below....
-//			unzLocateFileMy (zip->handle, loc->index, zip->files[loc->index].filepos);
-//			loc->offset = unzGetCurrentFileUncompressedPos(zip->handle);
-//			if (loc->offset<0)
-//			{	//file not found, or is compressed.
-//				*loc->rawname = '\0';
-//				loc->offset=0;
-//			}
 		}
 		return true;
 	}
 	return false;
 }
-
-
-static void FSZIP_ReadFile(void *handle, flocation_t *loc, char *buffer)
-{
-	zipfile_t *zip = handle;
-	int err;
-
-	if (unzSetOffset(zip->handle, zip->files[loc->index].filepos) != UNZ_OK ||
-		unzOpenCurrentFile(zip->handle) != UNZ_OK) {
-		return;
-	}
-	err = unzReadCurrentFile (zip->handle, buffer, zip->files[loc->index].filelen);
-	unzCloseCurrentFile (zip->handle);
-
-	if (err!=zip->files[loc->index].filelen)
-	{
-		Com_Printf ("Can't extract file \"%s:%s\" (corrupt)\n", zip->filename, zip->files[loc->index].name);
-		return;
-	}
-	return;
-}
-
 
 static int FSZIP_EnumerateFiles (void *handle, char *match, int (*func)(char *, int, void *), void *parm)
 {
@@ -573,7 +526,6 @@ searchpathfuncs_t zipfilefuncs = {
 	FSZIP_ClosePath,
 	FSZIP_BuildHash,
 	FSZIP_FLocate,
-	FSZIP_ReadFile,
 	FSZIP_EnumerateFiles,
 	FSZIP_LoadZipFile,
 	FSZIP_OpenVFS

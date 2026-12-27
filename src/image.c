@@ -556,11 +556,6 @@ static void PNG_IO_user_write_data_apng_discard(png_structp png_ptr, png_bytep d
 	// do nothing
 }
 
-static void PNG_IO_user_flush_data_apng_discard(png_structp png_ptr)
-{
-	// do nothing
-}
-
 static void PNG_IO_user_write_data_apng(png_structp png_ptr, png_bytep data, png_size_t length)
 {
 	if ((png_get_io_state(png_ptr) & PNG_IO_MASK_LOC) == PNG_IO_CHUNK_DATA) {
@@ -588,8 +583,8 @@ static void PNG_IO_user_write_data_apng(png_structp png_ptr, png_bytep data, png
 
 static void PNG_IO_user_flush_data(png_structp png_ptr)
 {
-	vfsfile_t *v = (vfsfile_t *) png_get_io_ptr(png_ptr);
-	VFS_FLUSH(v);
+	// A NULL callback lets libpng treat the VFS handle as a FILE *.
+	(void)png_ptr;
 }
 
 #define PNG_HEADER_LENGTH	8
@@ -1042,7 +1037,7 @@ qbool Image_WriteAPNGFrame(byte* pixels, size_t width, size_t height, int fps)
 			fake_apng_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
 			fake_apng_info_ptr = png_create_info_struct(fake_apng_ptr);
 
-			png_set_write_fn(fake_apng_ptr, NULL, PNG_IO_user_write_data_apng_discard, PNG_IO_user_flush_data_apng_discard);
+			png_set_write_fn(fake_apng_ptr, NULL, PNG_IO_user_write_data_apng_discard, PNG_IO_user_flush_data);
 			png_set_compression_level(fake_apng_ptr, bound(Z_NO_COMPRESSION, apng_compression, Z_BEST_COMPRESSION));
 			png_set_IHDR(fake_apng_ptr, fake_apng_info_ptr, (png_uint_32)width, (png_uint_32)height, 8, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 			png_write_info(fake_apng_ptr, fake_apng_info_ptr);
@@ -1425,7 +1420,6 @@ static void JPEG_IO_term_destination (j_compress_ptr cinfo)
 			return;
 		}
 	}
-	VFS_FLUSH(dest->outfile);
 }
 
 static void JPEG_IO_set_dest (j_compress_ptr cinfo, vfsfile_t *outfile)

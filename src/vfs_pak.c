@@ -64,8 +64,6 @@ typedef struct {
 	int64_t currentpos;
 } vfspack_t;
 
-#define	MAX_FILES_IN_PACK	2048
-
 //=====================================
 //PACK files (*.pak) - VFS functions
 //=====================================
@@ -94,14 +92,7 @@ static int VFSPAK_ReadBytes (struct vfsfile_s *vfs, void *buffer, int bytestorea
 	vfsp->currentpos += read;
 	vfsp->parentpak->filepos = vfsp->currentpos;
 
-	// VFS-FIXME: Need to handle errors
-
 	return read;
-}
-static int VFSPAK_WriteBytes (struct vfsfile_s *vfs, const void *buffer, int bytestoread)
-{	//not supported.
-	Sys_Error("VFSPAK_WriteBytes: Cannot write to pak files");
-	return 0;
 }
 
 static int VFSPAK_Seek (struct vfsfile_s *vfs, int64_t offset, int whence)
@@ -154,13 +145,11 @@ static vfsfile_t *FSPAK_OpenVFS(void *handle, flocation_t *loc, char *mode)
 	vfsp->length     = loc->len;
 	vfsp->currentpos = vfsp->startpos;
 
-	vfsp->funcs.ReadBytes     = strcmp(mode, "rb") ? NULL : VFSPAK_ReadBytes;
-	vfsp->funcs.WriteBytes    = strcmp(mode, "wb") ? NULL : VFSPAK_WriteBytes;
+	vfsp->funcs.ReadBytes     = VFSPAK_ReadBytes;
 	vfsp->funcs.Seek		  = VFSPAK_Seek;
 	vfsp->funcs.Tell		  = VFSPAK_Tell;
 	vfsp->funcs.GetLen	      = VFSPAK_GetLen;
 	vfsp->funcs.Close	      = VFSPAK_Close;
-	vfsp->funcs.Flush         = NULL;
 	if (loc->search)
 		vfsp->funcs.copyprotected = loc->search->copyprotected;
 
@@ -305,20 +294,7 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	}
 
 	numpackfiles = header.dirlen / sizeof(dpackfile_t);
-
-//	if (numpackfiles != PAK0_COUNT)
-//		com_modified = true;	// not the original file
-
 	newfiles = (packfile_t*)Q_malloc (numpackfiles * sizeof(packfile_t));
-
-//	fread (&info, 1, header.dirlen, packhandle);
-
-// crc the directory to check for modifications
-//	crc = QCRC_Block((qbyte *)info, header.dirlen);
-
-
-//	QCRC_Init (&crc);
-
 	pack = (pack_t *)Q_calloc(1, sizeof (pack_t));
 
 // parse the directory
@@ -326,10 +302,6 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	{
 		if (VFS_READ(packhandle, &info, sizeof(info), &err) != (int)sizeof(info))
 			break;
-/*
-		for (j=0 ; j<sizeof(info) ; j++)
-			CRC_ProcessByte(&crc, ((qbyte *)&info)[j]);
-*/
 		// a name that fills its 56 bytes isn't NUL-terminated
 		memcpy(newfiles[i].name, info.name, sizeof(info.name));
 		newfiles[i].name[sizeof(info.name)] = 0;
@@ -347,10 +319,6 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 		Q_free(pack);
 		return NULL;
 	}
-/*
-	if (crc != PAK0_CRC)
-		com_modified = true;
-*/
 	strlcpy (pack->filename, desc, sizeof (pack->filename));
 	pack->handle = packhandle;
 	pack->numfiles = numpackfiles;
@@ -362,14 +330,11 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	return pack;
 }
 
-extern void FSOS_ReadFile(void *handle, flocation_t *loc, char *buffer);
-
 searchpathfuncs_t packfilefuncs = {
 	FSPAK_PrintPath,
 	FSPAK_ClosePath,
 	FSPAK_BuildHash,
 	FSPAK_FLocate,
-	FSOS_ReadFile,
 	FSPAK_EnumerateFiles,
 	FSPAK_LoadPackFile,
 	FSPAK_OpenVFS

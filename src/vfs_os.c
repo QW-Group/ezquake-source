@@ -28,7 +28,6 @@
 #include "common.h"
 #include "fs.h"
 #include "vfs.h"
-#include <limits.h>
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <io.h>
@@ -263,15 +262,6 @@ static qbool FSOS_FLocate(void *handle, flocation_t *loc, const char *filename, 
 	if (hashedresult && (void *)hashedresult != handle)
 		return false;
 
-/*
-	if (!static_registered)
-	{	// if not a registered version, don't ever go beyond base
-		if ( strchr (filename, '/') || strchr (filename,'\\'))
-			continue;
-	}
-*/
-
-// check a file in the directory tree
 	if (!FS_FormatOSPath(netpath, sizeof(netpath), "%s/%s", (char *)handle, filename))
 		return false;
 
@@ -291,25 +281,6 @@ static qbool FSOS_FLocate(void *handle, flocation_t *loc, const char *filename, 
 	return true;
 }
 
-void FSOS_ReadFile(void *handle, flocation_t *loc, char *buffer)
-{
-	FILE *f;
-	size_t count;
-
-	if (loc->len < 0 || loc->len > PTRDIFF_MAX) {
-		return;
-	}
-	f = fopen(loc->rawname, "rb");
-	if (!f) {
-		return;
-	}
-	count = FS_FileSeek(f, loc->offset, SEEK_SET) ? 0 : fread(buffer, 1, (size_t)loc->len, f);
-	if (count != (size_t)loc->len) {
-		Con_Printf("Can't read file \"%s\" (%zu bytes, expected %lld)\n", loc->rawname, count, (long long)loc->len);
-	}
-	fclose(f);
-}
-
 static int FSOS_EnumerateFiles (void *handle, char *match, int (*func)(char *, int, void *), void *parm)
 {
 	return Sys_EnumerateFiles(handle, match, func, parm) != 0;
@@ -320,7 +291,6 @@ searchpathfuncs_t osfilefuncs = {
 	FSOS_ClosePath,
 	FSOS_BuildHash,
 	FSOS_FLocate,
-	FSOS_ReadFile,
 	FSOS_EnumerateFiles,
 	NULL,
 	FSOS_OpenVFS
