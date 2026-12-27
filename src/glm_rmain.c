@@ -125,7 +125,7 @@ void GLM_RenderView(void)
 	GLM_PrepareAliasModelBatches();
 	renderer.Prepare3DSprites();
 
-	if (GL_FramebufferStartWorldNormals(framebuffer_std)) {
+	if (GLM_WorldSurfaceDataReadable() && GL_FramebufferStartWorldNormals(framebuffer_std)) {
 		GLM_DrawWorldModelBatch(opaque_world);
 		GL_FramebufferEndWorldNormals(framebuffer_std);
 		GLM_DrawWorldOutlines();

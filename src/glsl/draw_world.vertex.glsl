@@ -33,9 +33,13 @@ out vec3 Direction;
 out vec3 Normal;
 out vec4 UnClipped;
 
+#ifdef EZ_HAS_SSBO
 EZ_SSBO_LAYOUT(std140, EZQ_GL_BINDINGPOINT_WORLDMODEL_SURFACES) EZ_SSBO(surface_data) {
 	model_surface surfaces[EZ_SSBO_ARRAY_SIZE(8192)];
 };
+#else
+uniform samplerBuffer surfaceTex;
+#endif
 #endif
 
 #ifdef DRAW_FLATFLOORS
@@ -79,7 +83,11 @@ void main()
 
 	gl_Position = projectionMatrix * drawInfo[modelId].mvMatrix * vec4(position, 1.0);
 #ifdef DRAW_GEOMETRY
+#ifdef EZ_HAS_SSBO
 	Normal = surfaces[surfaceNumber].normal.xyz;
+#else
+	Normal = texelFetch(surfaceTex, surfaceNumber * WORLD_SURFACE_TEXELS).xyz;
+#endif
 	UnClipped = drawInfo[modelId].mvMatrix * vec4(position, 1.0);
 #endif
 
