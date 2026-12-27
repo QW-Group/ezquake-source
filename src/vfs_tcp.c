@@ -178,21 +178,21 @@ int VFSTCP_WriteBytes (struct vfsfile_s *file, const void *buffer, int bytestowr
 	return bytestowrite; // well at least we put something in buffer, sure if bytestowrite not zero
 }
 
-int VFSTCP_Seek (struct vfsfile_s *file, unsigned long pos, int whence)
+int VFSTCP_Seek (struct vfsfile_s *file, int64_t pos, int whence)
 {
 	Com_Printf("VFSTCP: seek is illegal, closing link\n");
 	VFSTCP_Error((tcpfile_t*)file);
 	return -1;
 }
 
-unsigned long VFSTCP_Tell (struct vfsfile_s *file)
+int64_t VFSTCP_Tell (struct vfsfile_s *file)
 {
 	Com_Printf("VFSTCP: tell is illegal, closing link\n");
 	VFSTCP_Error((tcpfile_t*)file);
 	return 0;
 }
 
-unsigned long VFSTCP_GetLen (struct vfsfile_s *file)
+int64_t VFSTCP_GetLen (struct vfsfile_s *file)
 {
 	Com_Printf("VFSTCP: GetLen non functional\n");
 	return 0;

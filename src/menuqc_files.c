@@ -382,11 +382,11 @@ static void MenuQC_FileClose(menuqc_file_t *f)
 // Reads all of vf, which it closes, within the memory limit.
 static qbool MenuQC_FileLoad(menuqc_file_t *f, vfsfile_t *vf)
 {
-	unsigned long size = VFS_GETLEN(vf);
+	int64_t size = VFS_GETLEN(vf);
 	vfserrno_t err;
 	int got = 0;
 
-	if (size >= MENUQC_FILE_MEMORY - menuqc_file_memory) {
+	if (size < 0 || (uint64_t)size >= MENUQC_FILE_MEMORY - menuqc_file_memory) {
 		VFS_CLOSE(vf);
 		MenuQC_LimitMessage("MenuQC: open files are limited to %d MB together, %s not opened\n", MENUQC_FILE_MEMORY >> 20, f->name);
 		return false;

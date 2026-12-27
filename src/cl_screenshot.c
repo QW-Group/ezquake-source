@@ -20,6 +20,7 @@ $Id: cl_screen.c,v 1.156 2007-10-29 00:56:47 qqshka Exp $
 */
 
 #include "quakedef.h"
+#include <limits.h>
 #include "gl_model.h"
 #include "image.h"
 #ifdef _WIN32
@@ -307,16 +308,17 @@ void SCR_RSShot_f(void)
 
 	if (success == SSHOT_SUCCESS) {
 		FILE	*f;
-		byte	*screen_shot;
-		int	size;
-		if ((size = FS_FileOpenRead(filename, &f)) != -1) {
-			screen_shot = (byte *)Q_malloc(size);
-			if (fread(screen_shot, 1, (size_t)size, f) == (size_t)size) {
-				CL_StartUpload(screen_shot, size);
-			}
+		int64_t size = FS_FileOpenRead(filename, &f);
 
+		if (f) {
+			if (size > 0 && size <= INT_MAX) {
+				byte *screen_shot = Q_malloc((size_t)size);
+				if (fread(screen_shot, 1, (size_t)size, f) == (size_t)size) {
+					CL_StartUpload(screen_shot, (int)size);
+				}
+				Q_free(screen_shot);
+			}
 			fclose(f);
-			Q_free(screen_shot);
 		}
 	}
 

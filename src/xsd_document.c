@@ -1108,52 +1108,44 @@ static void OnCharacterData(void *userData, const XML_Char *s, int len)
 }
 
 // read document content from file, return 0 if error
-xml_t * XSD_Document_LoadFromHandle(vfsfile_t *v, int filelen) {
-	vfserrno_t err;
-    xml_document_t *document;
-    XML_Parser parser = NULL;
-    int len;
-	int pos = 0;
-    char buf[XML_READ_BUFSIZE];
-    xml_parser_stack_t parser_stack;
+xml_t *XSD_Document_LoadFromHandle(vfsfile_t *v, int64_t remaining)
+{
+	xml_document_t *document;
+	XML_Parser parser = NULL;
+	xml_parser_stack_t parser_stack;
 
-    // create blank document
-    document = (xml_document_t *) Q_malloc(sizeof(xml_document_t));
-    XSD_Document_Init(document);
+	if (remaining <= 0) {
+		return NULL;
+	}
+	document = Q_malloc(sizeof(*document));
+	XSD_Document_Init(document);
 
-    // initialize XML parser
-    parser = XML_ParserCreate(NULL);
-    if (parser == NULL)
-        goto error;
-    XML_SetStartElementHandler(parser, OnStartElement);
-    XML_SetEndElementHandler(parser, OnEndElement);
-    XML_SetCharacterDataHandler(parser, OnCharacterData);
+	parser = XML_ParserCreate(NULL);
+	if (!parser) {
+		goto error;
+	}
+	XML_SetStartElementHandler(parser, OnStartElement);
+	XML_SetEndElementHandler(parser, OnEndElement);
+	XML_SetCharacterDataHandler(parser, OnCharacterData);
 
-    // prepare user data
-    XSD_InitStack(&parser_stack);
-    parser_stack.document = (xml_t *) document;
-    parser_stack.parser = parser;
-    XML_SetUserData(parser, &parser_stack);
+	XSD_InitStack(&parser_stack);
+	parser_stack.document = (xml_t *)document;
+	parser_stack.parser = parser;
+	XML_SetUserData(parser, &parser_stack);
 
-    while ((len = VFS_READ(v, buf, min(XML_READ_BUFSIZE, filelen-pos), &err)) > 0)
-    {
-        if (XML_Parse(parser, buf, len, 0) != XML_STATUS_OK)
-            goto error;
+	while (remaining > 0) {
+		if (!XSD_ReadChunk(v, parser, &remaining)) {
+			goto error;
+		}
+	}
 
-		pos += len;
-    }
-    if (XML_Parse(parser, NULL, 0, 1) != XML_STATUS_OK)
-        goto error;
-
-    XML_ParserFree(parser);
-
-    return (xml_t *) document;
+	XML_ParserFree(parser);
+	return (xml_t *)document;
 
 error:
-
-    if (parser)
-        XML_ParserFree(parser);
-    XSD_Document_Free((xml_t *)document);
-
-    return NULL;
+	if (parser) {
+		XML_ParserFree(parser);
+	}
+	XSD_Document_Free((xml_t *)document);
+	return NULL;
 }

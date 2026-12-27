@@ -19,6 +19,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef __FS_H__
 #define __FS_H__
 
+#include <stdint.h>
+
 #ifdef WITH_ZLIB
 #include "zlib.h"
 #endif
@@ -52,9 +54,9 @@ typedef enum {
 typedef struct vfsfile_s {
 	int (*ReadBytes) (struct vfsfile_s *file, void *buffer, int bytestoread, vfserrno_t *err);
 	int (*WriteBytes) (struct vfsfile_s *file, const void *buffer, int bytestowrite);
-	int (*Seek) (struct vfsfile_s *file, unsigned long pos, int whence);	// Returns 0 on sucess, -1 otherwise
-	unsigned long (*Tell) (struct vfsfile_s *file);
-	unsigned long (*GetLen) (struct vfsfile_s *file);	// Could give some lag
+	int (*Seek) (struct vfsfile_s *file, int64_t pos, int whence);	// Returns 0 on success, -1 otherwise
+	int64_t (*Tell) (struct vfsfile_s *file);
+	int64_t (*GetLen) (struct vfsfile_s *file);	// Could give some lag
 	void (*Close) (struct vfsfile_s *file);
 	void (*Flush) (struct vfsfile_s *file);
 	qbool seekingisabadplan;
@@ -77,9 +79,10 @@ typedef struct {
 
 // mostly analogs for stdio functions
 void 			VFS_CLOSE  (struct vfsfile_s *vf);
-unsigned long	VFS_TELL   (struct vfsfile_s *vf);
-unsigned long	VFS_GETLEN (struct vfsfile_s *vf);
-int				VFS_SEEK   (struct vfsfile_s *vf, unsigned long pos, int whence);
+int64_t			VFS_TELL   (struct vfsfile_s *vf);
+int64_t			VFS_GETLEN (struct vfsfile_s *vf);
+int				VFS_SingleReadSize(vfsfile_t *vf);
+int				VFS_SEEK   (struct vfsfile_s *vf, int64_t pos, int whence);
 int				VFS_READ   (struct vfsfile_s *vf, void *buffer, int bytestoread, vfserrno_t *err);
 int				VFS_WRITE  (struct vfsfile_s *vf, const void *buffer, int bytestowrite);
 void			VFS_FLUSH  (struct vfsfile_s *vf);

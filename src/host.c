@@ -462,6 +462,11 @@ void SYSINFO_Init(void)
 
 void Host_Abort (void)
 {
+	// A command run by cfg_load may abort before it releases the staged config.
+	if (cbuf_main.text_buf && cbuf_main.maxsize < CBUF_MAIN_SIZE) {
+		cbuf_main.maxsize = CBUF_MAIN_SIZE;
+		con_suppress = false;
+	}
 	longjmp (host_abort, 1);
 }
 

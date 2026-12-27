@@ -95,8 +95,15 @@ static void *DemoExtension_ZipOpenFile(void *file, const char *filename, int mod
 static unsigned long DemoExtension_ZipReadFile(void *file, void *stream, void *buf,
 	unsigned long size)
 {
+	int n;
+
 	(void)file;
-	return VFS_READ((vfsfile_t *)stream, buf, size, NULL);
+	if (size > INT_MAX) {
+		return 0;
+	}
+
+	n = VFS_READ((vfsfile_t *)stream, buf, (int)size, NULL);
+	return n > 0 ? (unsigned long)n : 0;
 }
 
 static unsigned long DemoExtension_ZipWriteFile(void *file, void *stream,
@@ -111,8 +118,11 @@ static unsigned long DemoExtension_ZipWriteFile(void *file, void *stream,
 
 static long DemoExtension_ZipTellFile(void *file, void *stream)
 {
+	int64_t pos;
+
 	(void)file;
-	return VFS_TELL((vfsfile_t *)stream);
+	pos = VFS_TELL((vfsfile_t *)stream);
+	return pos < 0 || pos > LONG_MAX ? -1 : (long)pos;
 }
 
 static long DemoExtension_ZipSeekFile(void *file, void *stream, unsigned long offset,
@@ -135,7 +145,7 @@ static long DemoExtension_ZipSeekFile(void *file, void *stream, unsigned long of
 		return -1;
 	}
 
-	return VFS_SEEK((vfsfile_t *)stream, offset, whence);
+	return offset > INT64_MAX ? -1 : VFS_SEEK((vfsfile_t *)stream, (int64_t)offset, whence);
 }
 
 static int DemoExtension_ZipCloseFile(void *file, void *stream)
@@ -221,7 +231,7 @@ static qbool DemoExtension_ExecConfig(vfsfile_t *file, const char *name,
 qbool DemoExtension_Load(vfsfile_t *file, const char *name)
 {
 	qbool loaded;
-	unsigned long pos;
+	int64_t pos;
 
 	if (!file) {
 		return false;
@@ -229,7 +239,9 @@ qbool DemoExtension_Load(vfsfile_t *file, const char *name)
 
 	DemoExtension_Unload();
 	pos = VFS_TELL(file);
+	if (pos < 0) {
+		return false;
+	}
 	loaded = DemoExtension_ExecConfig(file, name, DEMO_EXTENSION_AUTOEXEC);
-	VFS_SEEK(file, pos, SEEK_SET);
-	return loaded;
+	return VFS_SEEK(file, pos, SEEK_SET) == 0 && loaded;
 }

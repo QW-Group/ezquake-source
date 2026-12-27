@@ -1543,7 +1543,7 @@ void PF2_changelevel(char *s, char *entfile)
 	// this is work around for bellow check about two changelevels,
 	// which lock server in one map if we trying switch to map which does't exist
 	snprintf(expanded, MAX_QPATH, "maps/%s.bsp", s);
-	if (!FS_FLocateFile(expanded, FSLFRT_IFFOUND, NULL))
+	if (!FS_FLocateFile(expanded, NULL))
 	{
 		Sys_Printf ("Can't find %s\n", expanded);
 		return;
@@ -1807,64 +1807,52 @@ int pr2_num_open_files = 0;
 char* cmodes[]={"rb","r","wb","w","ab","a"};
 int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 {
-	int i, ret = -1;
-
-	if(pr2_num_open_files >= MAX_PR2_FILES)
-	{
-		return -1;
-	}
+	int i;
+	int64_t result;
+	vfsfile_t *file;
+	qbool reading = fmode == FS_READ_BIN || fmode == FS_READ_TXT;
 
 	*handle = 0;
-	for (i = 0; i < MAX_PR2_FILES; i++)
-		if (!pr2_fopen_files[i].handle)
-			break;
-	if (i == MAX_PR2_FILES)	//too many already open
-	{
+	if (pr2_num_open_files >= MAX_PR2_FILES || FS_UnsafeFilename(name)) {
+		return -1;
+	}
+	if (!reading && fmode != FS_WRITE_BIN && fmode != FS_WRITE_TXT &&
+		fmode != FS_APPEND_BIN && fmode != FS_APPEND_TXT) {
 		return -1;
 	}
 
-	if (FS_UnsafeFilename(name)) {
-		// someone tried to be clever.
+	for (i = 0; i < MAX_PR2_FILES; i++) {
+		if (!pr2_fopen_files[i].handle) {
+			break;
+		}
+	}
+	if (i == MAX_PR2_FILES) {
 		return -1;
 	}
+
+	file = FS_OpenVFS(name, cmodes[fmode], reading ? FS_GAME : FS_GAME_OS);
+	if (!file) {
+		return -1;
+	}
+
+	// An append stream can start at zero even when writes go to the end.
+	if (fmode == FS_APPEND_BIN && VFS_SEEK(file, 0, SEEK_END)) {
+		VFS_CLOSE(file);
+		return -1;
+	}
+	result = reading ? VFS_GETLEN(file) : VFS_TELL(file);
+	if (result < 0 || result > INT_MAX) {
+		VFS_CLOSE(file);
+		return -1;
+	}
+
+	Con_DPrintf("PF2_FS_OpenFile %s\n", name);
 	strlcpy(pr2_fopen_files[i].name, name, sizeof(pr2_fopen_files[i].name));
 	pr2_fopen_files[i].accessmode = fmode;
-	switch(fmode)
-	{
-	case FS_READ_BIN:
-	case FS_READ_TXT:
-		pr2_fopen_files[i].handle = FS_OpenVFS(name, cmodes[fmode], FS_GAME);
-
-		if(!pr2_fopen_files[i].handle)
-		{
-			return -1;
-		}
-
-		Con_DPrintf( "PF2_FS_OpenFile %s\n", name );
-
-		ret = VFS_GETLEN(pr2_fopen_files[i].handle);
-
-		break;
-	case FS_WRITE_BIN:
-	case FS_WRITE_TXT:
-	case FS_APPEND_BIN:
-	case FS_APPEND_TXT:
-		pr2_fopen_files[i].handle = FS_OpenVFS(name, cmodes[fmode], FS_GAME_OS);
-		if ( !pr2_fopen_files[i].handle )
-		{
-			return -1;
-		}
-		Con_DPrintf( "PF2_FS_OpenFile %s\n", name );
-		ret = VFS_TELL(pr2_fopen_files[i].handle);
-
-		break;
-	default:
-		return -1;
-	}
-
-	*handle = i+1;
+	pr2_fopen_files[i].handle = file;
+	*handle = i + 1;
 	pr2_num_open_files++;
-	return ret;
+	return (int)result;
 }
 
 void PF2_FS_CloseFile(fileHandle_t fnum)
@@ -2957,6 +2945,10 @@ intptr_t PR2_GameSystemCalls(intptr_t *args) {
 		PF2_TraceCapsule(VMV(1), VMV(4), args[7], VME(8), VMV(9), VMV(12));
 		return 0;
 	case G_FSOpenFile:
+		VM_CheckBounds(sv_vm, args[2], sizeof(fileHandle_t));
+		if (!VMA(2)) {
+			return -1;
+		}
 		return PF2_FS_OpenFile(VMA(1), (fileHandle_t *)VMA(2), (fsMode_t)args[3]);
 	case G_FSCloseFile:
 		PF2_FS_CloseFile((fileHandle_t)args[1]);

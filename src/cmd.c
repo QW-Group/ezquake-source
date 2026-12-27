@@ -335,7 +335,7 @@ static void Cbuf_Register (cbuf_t *cbuf, int maxsize)
 
 void Cbuf_Init (void)
 {
-	Cbuf_Register (&cbuf_main, 1 << 18); // 256kb
+	Cbuf_Register (&cbuf_main, CBUF_MAIN_SIZE);
 	Cbuf_Register (&cbuf_svc, 1 << 13); // 8kb
 	Cbuf_Register (&cbuf_safe, 1 << 11); // 2kb
 	Cbuf_Register (&cbuf_formatted_comms, 1 << 11); // 2kb
@@ -352,7 +352,8 @@ void Cbuf_AddTextEx (cbuf_t *cbuf, const char *text)
 	len = strlen (text);
 
 	if (cbuf->text_end + len <= cbuf->maxsize) {
-		memcpy (cbuf->text_buf + cbuf->text_end, text, len);
+		// A staged config can overlap its destination.
+		memmove(cbuf->text_buf + cbuf->text_end, text, len);
 		cbuf->text_end += len;
 		return;
 	}
@@ -366,7 +367,7 @@ void Cbuf_AddTextEx (cbuf_t *cbuf, const char *text)
 	// Calculate optimal position of text in buffer
 	new_start = ((cbuf->maxsize - new_bufsize) >> 1);
 
-	memcpy (cbuf->text_buf + new_start, cbuf->text_buf + cbuf->text_start, cbuf->text_end-cbuf->text_start);
+	memmove(cbuf->text_buf + new_start, cbuf->text_buf + cbuf->text_start, cbuf->text_end - cbuf->text_start);
 	memcpy (cbuf->text_buf + new_start + cbuf->text_end-cbuf->text_start, text, len);
 	cbuf->text_start = new_start;
 	cbuf->text_end = cbuf->text_start + new_bufsize;

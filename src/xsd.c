@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "expat.h"
 #include "xsd.h"
 
-typedef xml_t * (*XSD_DocumentLoadType)(vfsfile_t *v, int len);
+typedef xml_t *(*XSD_DocumentLoadType)(vfsfile_t *v, int64_t len);
 typedef void (*XSD_DocumentFreeType)(xml_t *);
 typedef xml_document_t * (*XSD_DocumentConvertType)(xml_t *);
 
@@ -92,13 +92,13 @@ int XSD_IsSpace(char c)
 char *XSD_StripSpaces (char *str)
 {
     char *buf, *ret;
-    unsigned int p = 0, q = 0;
+    size_t p, q = 0;
 
     if (str == NULL)
         return str;
 
     buf = (char *) Q_malloc(strlen(str)+1);
-    for (p=0; p < strlen(str); p++)
+    for (p = 0; str[p]; p++)
     {
         if (XSD_IsSpace(str[p]))
         {
@@ -179,6 +179,19 @@ static void XSD_DetectType_OnStartElement(void *userData, const XML_Char *name, 
         strcpy(type, name);
 }
 
+// Expat takes an int per call. Only the last chunk completes the document.
+qbool XSD_ReadChunk(vfsfile_t *file, XML_Parser parser, int64_t *remaining)
+{
+	char buf[XML_READ_BUFSIZE];
+	int len = VFS_READ(file, buf, (int)min(*remaining, XML_READ_BUFSIZE), NULL);
+
+	if (len <= 0) {
+		return false;
+	}
+	*remaining -= len;
+	return XML_Parse(parser, buf, len, *remaining == 0) == XML_STATUS_OK;
+}
+
 // load document, auto-recognizing its type, returns NULL in case of failure
 xml_t * XSD_LoadDocument(char *filename)
 {
@@ -187,15 +200,16 @@ xml_t * XSD_LoadDocument(char *filename)
 	vfsfile_t *f;
 	relativeto_t relative_to = COM_IsAbsolutePath(filename) ? FS_NONE_OS : FS_GAME;
     XML_Parser parser = NULL;
-    int len;
-	int filelen;
-    char buf[XML_READ_BUFSIZE];
+	int64_t filelen, remaining;
     char document_type[1024];
 	
 	if (!(f = FS_OpenVFS(filename, "rb", relative_to))) {
 		return NULL;
 	}
 	filelen = VFS_GETLEN(f);
+	if (filelen <= 0) {
+		goto error;
+	}
 
     // initialize XML parser
     parser = XML_ParserCreate(NULL);
@@ -208,13 +222,12 @@ xml_t * XSD_LoadDocument(char *filename)
 
     document_type[0] = 0;
 
-    while (document_type[0] == 0  &&  (len = VFS_READ(f, buf, XML_READ_BUFSIZE, NULL)) > 0)
-    {
-		if (XML_Parse(parser, buf, len, 0) != XML_STATUS_OK) {
-			Com_Printf("could not open3\n");
-            goto error;
+	remaining = filelen;
+	while (!document_type[0] && remaining > 0) {
+		if (!XSD_ReadChunk(f, parser, &remaining)) {
+			goto error;
 		}
-    }
+	}
 	if (document_type[0] == 0) {
 		Com_Printf("could not open4\n");
         goto error;
@@ -227,7 +240,9 @@ xml_t * XSD_LoadDocument(char *filename)
     parser = NULL;
 
     // fseek to the beginning of the file
-	VFS_SEEK(f, 0, SEEK_SET);
+	if (VFS_SEEK(f, 0, SEEK_SET)) {
+		goto error;
+	}
 
     // execute loading parser
     i = 0;

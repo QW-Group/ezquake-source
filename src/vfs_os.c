@@ -59,32 +59,22 @@ static int VFSOS_WriteBytes (struct vfsfile_s *file, const void *buffer, int byt
 	return (int)fwrite(buffer, 1, bytestowrite, intfile->handle);
 }
 
-static int VFSOS_Seek (struct vfsfile_s *file, unsigned long pos, int whence)
+static int VFSOS_Seek (struct vfsfile_s *file, int64_t pos, int whence)
 {
 	vfsosfile_t *intfile = (vfsosfile_t*)file;
-	return (int)fseek(intfile->handle, pos, whence);
+	return FS_FileSeek(intfile->handle, pos, whence);
 }
 
-static unsigned long VFSOS_Tell (struct vfsfile_s *file)
+static int64_t VFSOS_Tell (struct vfsfile_s *file)
 {
 	vfsosfile_t *intfile = (vfsosfile_t*)file;
-	return ftell(intfile->handle);
+	return FS_FileTell(intfile->handle);
 }
 
-static unsigned long VFSOS_GetSize (struct vfsfile_s *file)
+static int64_t VFSOS_GetSize (struct vfsfile_s *file)
 {
 	vfsosfile_t *intfile = (vfsosfile_t*)file;
-
-	unsigned long curpos, maxlen;
-
-	// FIXME: add error checks here?
-
-	curpos = ftell(intfile->handle);
-	fseek(intfile->handle, 0, SEEK_END);
-	maxlen = ftell(intfile->handle);
-	fseek(intfile->handle, curpos, SEEK_SET);
-
-	return maxlen;
+	return FS_FileLength(intfile->handle);
 }
 
 static void VFSOS_Close(vfsfile_t *file)
@@ -148,7 +138,7 @@ qbool VFSOS_GetState(vfsfile_t *file, vfsosstate_t *state)
 
 // On some systems fopen succeeds on directories. Check the opened file
 // so a directory cannot hide a file further down the search path.
-static FILE *VFSOS_OpenRead(const char *path, const char *mode, int *length)
+static FILE *VFSOS_OpenRead(const char *path, const char *mode, int64_t *length)
 {
 	FILE *f = fopen(path, mode);
 	vfsosstat_t st;
@@ -163,12 +153,10 @@ static FILE *VFSOS_OpenRead(const char *path, const char *mode, int *length)
 	}
 
 	if (length) {
-		if ((st.st_mode & S_IFMT) == S_IFREG && st.st_size >= 0 && st.st_size <= INT_MAX) {
-			*length = (int)st.st_size;
-		}
-		else {
-			fseek(f, 0, SEEK_END);
-			*length = ftell(f);
+		*length = (st.st_mode & S_IFMT) == S_IFREG ? st.st_size : FS_FileLength(f);
+		if (*length < 0) {
+			fclose(f);
+			return NULL;
 		}
 	}
 	return f;
@@ -306,15 +294,18 @@ static qbool FSOS_FLocate(void *handle, flocation_t *loc, const char *filename, 
 void FSOS_ReadFile(void *handle, flocation_t *loc, char *buffer)
 {
 	FILE *f;
-	int read;
+	size_t count;
 
-	f = fopen(loc->rawname, "rb");
-	if (!f)	//err...
+	if (loc->len < 0 || loc->len > PTRDIFF_MAX) {
 		return;
-	fseek(f, loc->offset, SEEK_SET);
-	read = (int)fread(buffer, 1, loc->len, f);
-	if (read != loc->len) {
-		Con_Printf ("Can't read file \"%s\" (%d bytes, expected %d)\n", loc->rawname, read, loc->len);
+	}
+	f = fopen(loc->rawname, "rb");
+	if (!f) {
+		return;
+	}
+	count = FS_FileSeek(f, loc->offset, SEEK_SET) ? 0 : fread(buffer, 1, (size_t)loc->len, f);
+	if (count != (size_t)loc->len) {
+		Con_Printf("Can't read file \"%s\" (%zu bytes, expected %lld)\n", loc->rawname, count, (long long)loc->len);
 	}
 	fclose(f);
 }

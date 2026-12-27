@@ -429,7 +429,7 @@ void SV_Map (qbool now)
 
 		changed = false;
 
-		if (!FS_FLocateFile(expanded, FSLFRT_IFFOUND, NULL))
+		if (!FS_FLocateFile(expanded, NULL))
 		{
 			Sys_Printf ("Can't find %s\n", expanded);
 			return;
@@ -502,7 +502,7 @@ void SV_Map (qbool now)
 	// Flush FS cache on each map change.
 	FS_FlushFSHash();
 
-	if (!FS_FLocateFile(expanded, FSLFRT_IFFOUND, NULL))
+	if (!FS_FLocateFile(expanded, NULL))
 	{
 		Con_Printf ("Can't find %s\n", expanded);
 		return;

@@ -34,8 +34,7 @@ typedef struct pack_s
 {
 	char    filename[MAX_OSPATH];
 	vfsfile_t    *handle;
-	unsigned int filepos;   // the pos the subfiles left it at 
-							// (to optimize calls to vfs_seek)
+	int64_t filepos;        // Cached cursor shared by open entries, or -1 if unknown.
 	int references;         // seeing as all vfiles from a pak file use the 
 							// parent's vfsfile, we need to keep the parent 
 							// open until all subfiles are closed.
@@ -60,9 +59,9 @@ typedef struct
 typedef struct {
     vfsfile_t funcs; // <= must be at top/begining of struct
 	pack_t *parentpak;
-    unsigned long startpos;
-    unsigned long length;
-    unsigned long currentpos;
+	int64_t startpos;
+	int64_t length;
+	int64_t currentpos;
 } vfspack_t;
 
 #define	MAX_FILES_IN_PACK	2048
@@ -81,10 +80,17 @@ static int VFSPAK_ReadBytes (struct vfsfile_s *vfs, void *buffer, int bytestorea
 		return -1;
 
 	if (vfsp->parentpak->filepos != vfsp->currentpos) {
-		VFS_SEEK(vfsp->parentpak->handle, vfsp->currentpos, SEEK_SET);
+		if (VFS_SEEK(vfsp->parentpak->handle, vfsp->currentpos, SEEK_SET)) {
+			vfsp->parentpak->filepos = -1;
+			return -1;
+		}
 	}
 
 	read = VFS_READ(vfsp->parentpak->handle, buffer, bytestoread, err);
+	if (read <= 0) {
+		vfsp->parentpak->filepos = -1;
+		return read;
+	}
 	vfsp->currentpos += read;
 	vfsp->parentpak->filepos = vfsp->currentpos;
 
@@ -98,42 +104,25 @@ static int VFSPAK_WriteBytes (struct vfsfile_s *vfs, const void *buffer, int byt
 	return 0;
 }
 
-static int VFSPAK_Seek (struct vfsfile_s *vfs, unsigned long offset, int whence)
+static int VFSPAK_Seek (struct vfsfile_s *vfs, int64_t offset, int whence)
 {
 	vfspack_t *vfsp = (vfspack_t*)vfs;
-	int rel_offset;
+	int64_t pos = VFS_SeekPosition(vfsp->currentpos - vfsp->startpos, vfsp->length, offset, whence);
 
-	// VFS-FIXME Support other whence types
-	switch(whence) {
-	case SEEK_SET: 
-		vfsp->currentpos = vfsp->startpos + offset; 
-		break;
-	case SEEK_CUR: 
-		vfsp->currentpos += offset; 
-		break;
-	case SEEK_END: 
-		vfsp->currentpos = vfsp->startpos + vfsp->length + offset;
-		break;
-	default:
-		Sys_Error("VFSTAR_Seek: Unknown whence value(%d)\n", whence);
+	if (pos < 0) {
 		return -1;
 	}
-
-	rel_offset = vfsp->currentpos - vfsp->startpos;
-	if (rel_offset < 0 || rel_offset > vfsp->length) {
-		Con_Printf("VFSPAK_Seek: Warning seeking past the file's size\n");
-	}
-
+	vfsp->currentpos = vfsp->startpos + pos;
 	return 0;
 }
 
-static unsigned long VFSPAK_Tell (struct vfsfile_s *vfs)
+static int64_t VFSPAK_Tell (struct vfsfile_s *vfs)
 {
 	vfspack_t *vfsp = (vfspack_t*)vfs;
 	return vfsp->currentpos - vfsp->startpos;
 }
 
-static unsigned long VFSPAK_GetLen (struct vfsfile_s *vfs)
+static int64_t VFSPAK_GetLen (struct vfsfile_s *vfs)
 {
 	vfspack_t *vfsp = (vfspack_t*)vfs;
 	return vfsp->length;
@@ -293,7 +282,7 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	vfsfile_t		*packhandle;
 	dpackfile_t		info;
 	vfserrno_t err;
-	unsigned long packlen;
+	int64_t packlen;
 
 	packhandle = file;
 	if (packhandle == NULL)
@@ -309,8 +298,8 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	header.dirofs = LittleLong (header.dirofs);
 	header.dirlen = LittleLong (header.dirlen);
 	packlen = VFS_GETLEN(packhandle);
-	if (header.dirofs < 0 || header.dirlen < 0 || (unsigned long)header.dirofs > packlen ||
-		header.dirlen / sizeof(dpackfile_t) > (packlen - header.dirofs) / sizeof(dpackfile_t)) {
+	if (header.dirofs < 0 || header.dirlen < 0 || header.dirofs > packlen ||
+		header.dirlen > packlen - header.dirofs || VFS_SEEK(packhandle, header.dirofs, SEEK_SET)) {
 		Con_Printf("%s: corrupt pak file, its directory is outside the file\n", desc);
 		return NULL;
 	}
@@ -322,7 +311,6 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 
 	newfiles = (packfile_t*)Q_malloc (numpackfiles * sizeof(packfile_t));
 
-	VFS_SEEK(packhandle, header.dirofs, SEEK_SET);
 //	fread (&info, 1, header.dirlen, packhandle);
 
 // crc the directory to check for modifications
@@ -348,9 +336,10 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 		newfiles[i].filepos = LittleLong(info.filepos);
 		newfiles[i].filelen = LittleLong(info.filelen);
 		// readers allocate an entry's length and read it from its position
-		if (newfiles[i].filepos < 0 || newfiles[i].filelen < 0 || (unsigned long)newfiles[i].filelen > packlen ||
-			(unsigned long)newfiles[i].filepos > packlen - newfiles[i].filelen)
+		if (newfiles[i].filepos < 0 || newfiles[i].filelen < 0 || newfiles[i].filelen > packlen ||
+			newfiles[i].filepos > packlen - newfiles[i].filelen) {
 			break;
+		}
 	}
 	if (i < numpackfiles) {
 		Con_Printf("%s: corrupt pak file, entry %d is outside the file\n", desc, i);
@@ -366,8 +355,7 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	pack->handle = packhandle;
 	pack->numfiles = numpackfiles;
 	pack->files = newfiles;
-	pack->filepos = 0;
-	VFS_SEEK(packhandle, pack->filepos, SEEK_SET);
+	pack->filepos = -1;
 
 	pack->references++;
 

@@ -132,12 +132,12 @@ static cvar_t fs_savegame_home = { "fs_savegame_home", "1" };
 #endif
 
 static void FS_CreatePathRelative(const char *pname, int relativeto);
-static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only, const fs_bucket_t *known_entry);
+static qbool FS_LocateFile(const char *filename, flocation_t *loc, qbool use_cache,
+	qbool regular_only, const fs_bucket_t *known_entry);
 static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativeto_t relativeto,
                                    qbool use_cache, const char **search_path, fs_location_t *location);
 static const char *FS_SearchPathName(const searchpath_t *path);
 void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm);
-int FS_FileOpenRead (char *path, FILE **hndl);
 void FS_ReloadPackFiles_f(void);
 void FS_ListFiles_f(void);
 void FS_FlushFSHash(void);
@@ -157,41 +157,56 @@ static void FS_DiffFile_f(void);
 
 //============================================================================
 
-
-
-/*
-================
-FS_FileLength
-================
-*/
-long FS_FileLength (FILE *f)
+int FS_FileSeek(FILE *f, int64_t offset, int whence)
 {
-	long pos, end;
-
-	pos = ftell (f);
-	fseek (f, 0, SEEK_END);
-	end = ftell (f);
-	fseek (f, pos, SEEK_SET);
-
-	return end;
+#ifdef _WIN32
+	return _fseeki64(f, offset, whence) == 0 ? 0 : -1;
+#else
+	return fseeko(f, offset, whence) == 0 ? 0 : -1;
+#endif
 }
 
-/*
-================
-FS_FileOpenRead
-================
-*/
-int FS_FileOpenRead (char *path, FILE **hndl)
+int64_t FS_FileTell(FILE *f)
 {
-	FILE *f;
+#ifdef _WIN32
+	return _ftelli64(f);
+#else
+	return ftello(f);
+#endif
+}
 
-	if (!(f = fopen(path, "rb"))) {
-		*hndl = NULL;
+int64_t FS_FileLength(FILE *f)
+{
+	int64_t pos = FS_FileTell(f);
+	int64_t end = -1;
+
+	if (pos < 0) {
 		return -1;
 	}
-	*hndl = f;
+	if (FS_FileSeek(f, 0, SEEK_END) == 0) {
+		end = FS_FileTell(f);
+	}
+	return FS_FileSeek(f, pos, SEEK_SET) == 0 ? end : -1;
+}
 
-	return (int)FS_FileLength(f);
+int64_t FS_FileOpenRead(const char *path, FILE **hndl)
+{
+	FILE *f = fopen(path, "rb");
+	int64_t length;
+
+	*hndl = NULL;
+	if (!f) {
+		return -1;
+	}
+
+	length = FS_FileLength(f);
+	if (length < 0) {
+		fclose(f);
+		return -1;
+	}
+
+	*hndl = f;
+	return length;
 }
 
 /*
@@ -322,23 +337,16 @@ void FS_CreatePath(char *path)
 	}
 }
 
-int FS_FOpenPathFile (const char *filename, FILE **file) {
+int64_t FS_FOpenPathFile(const char *filename, FILE **file)
+{
+	int64_t length;
 
-	*file = NULL;
 	fs_filepos = 0;
-
-	if ((*file = fopen (filename, "rb"))) {
-
-		if (developer.value)
-			Sys_Printf ("FindFile: %s\n", filename);
-
-		return (int)FS_FileLength(*file);
+	length = FS_FileOpenRead(filename, file);
+	if (developer.value) {
+		Sys_Printf(length < 0 ? "FindFile: can't find %s\n" : "FindFile: %s\n", filename);
 	}
-
-	if (developer.value)
-		Sys_Printf ("FindFile: can't find %s\n", filename);
-
-	return -1;
+	return length;
 }
 
 static void FS_NormalizeSlashes(char *path)
@@ -376,57 +384,75 @@ static byte *FS_LoadFile(vfsfile_t *f, const char *path, fs_load_memory_t memory
 	vfserrno_t err;
 	byte *buf;
 	char base[32];
-	int len;
+	int len, count;
+	size_t size, mark = 0;
 
-	if (!f)
+	if (!f) {
 		return NULL;
-	len = VFS_GETLEN(f);
-	if(len == -1) {
+	}
+
+	len = VFS_SingleReadSize(f);
+	if (len < 0 || (size_t)len >= PTRDIFF_MAX) {
 		VFS_CLOSE(f);
 		return NULL;
 	}
-	if (file_length)
-		*file_length = len;
 
-	// Extract the filename base name for hunk tag.
-	COM_FileBase (path, base);
-
-	if (memory == FS_LOAD_HUNK)
-	{
-		buf = (byte *) Hunk_AllocName (len + 1, base);
-	}
-	else if (memory == FS_LOAD_TEMP)
-	{
-		buf = (byte *) Hunk_TempAlloc (len + 1);
-	}
-	else if (memory == FS_LOAD_HEAP)
-	{
-		buf = Q_malloc_named(len + 1, path);
-	}
-	else
-	{
-		Sys_Error ("FS_LoadFile: bad usehunk\n");
+	size = (size_t)len + 1;
+	if (memory != FS_LOAD_HEAP && !Hunk_CanAlloc(size, memory == FS_LOAD_TEMP)) {
+		VFS_CLOSE(f);
 		return NULL;
+	}
+
+	switch (memory) {
+		case FS_LOAD_HUNK:
+			COM_FileBase(path, base);
+			mark = Hunk_LowMark();
+			buf = Hunk_AllocName(size, base);
+			break;
+		case FS_LOAD_TEMP:
+			buf = Hunk_TempAlloc(size);
+			break;
+		case FS_LOAD_HEAP:
+			buf = Q_malloc_named(size, path);
+			break;
+		default:
+			VFS_CLOSE(f);
+			Sys_Error("FS_LoadFile: bad usehunk\n");
+			return NULL;
 	}
 
 	if (!buf) {
-		Sys_Error ("FS_LoadFile: not enough space for %s\n", path);
+		VFS_CLOSE(f);
+		Sys_Error("FS_LoadFile: not enough space for %s\n", path);
 		return NULL;
 	}
-
-	((byte *)buf)[len] = 0;
 
 #ifndef SERVERONLY
 	Draw_BeginDisc ();
 #endif
-
-	VFS_READ(f, buf, len, &err);
+	count = len ? VFS_READ(f, buf, len, &err) : 0;
 	VFS_CLOSE(f);
-
 #ifndef SERVERONLY
 	Draw_EndDisc ();
 #endif
 
+	if (count != len) {
+		if (memory == FS_LOAD_HUNK) {
+			Hunk_FreeToLowMark(mark);
+		}
+		else if (memory == FS_LOAD_TEMP) {
+			Hunk_TempFlush();
+		}
+		else {
+			Q_free(buf);
+		}
+		return NULL;
+	}
+
+	buf[len] = 0;
+	if (file_length) {
+		*file_length = len;
+	}
 	return buf;
 }
 
@@ -1093,16 +1119,41 @@ void VFS_CLOSE (struct vfsfile_s *vf) {
 	vf->Close(vf);
 }
 
-unsigned long VFS_TELL (struct vfsfile_s *vf) {
+// Calculate a position within a bounded stream without overflowing on addition.
+int64_t VFS_SeekPosition(int64_t current, int64_t length, int64_t offset, int whence)
+{
+	int64_t base;
+
+	switch (whence) {
+		case SEEK_SET: base = 0; break;
+		case SEEK_CUR: base = current; break;
+		case SEEK_END: base = length; break;
+		default: return -1;
+	}
+
+	if (base < 0 || base > length || offset < -base || offset > length - base) {
+		return -1;
+	}
+	return base + offset;
+}
+
+int64_t VFS_TELL (struct vfsfile_s *vf) {
 	assert(vf);
 	VFS_CHECKCALL(vf, vf->Tell, "VFS_TELL");
 	return vf->Tell(vf);
 }
 
-unsigned long VFS_GETLEN (struct vfsfile_s *vf) {
+int64_t VFS_GETLEN (struct vfsfile_s *vf) {
 	assert(vf);
 	VFS_CHECKCALL(vf, vf->GetLen, "VFS_GETLEN");
 	return vf->GetLen(vf);
+}
+
+// For callers that read a whole file with one VFS_READ.
+int VFS_SingleReadSize(vfsfile_t *vf)
+{
+	int64_t length = VFS_GETLEN(vf);
+	return length < 0 || length > INT_MAX ? -1 : (int)length;
 }
 
 /**
@@ -1114,7 +1165,7 @@ unsigned long VFS_GETLEN (struct vfsfile_s *vf) {
  * Upon successful completion, VFS_SEEK(), returns 0.
  * Otherwise, -1 is returned
  */
-int VFS_SEEK (struct vfsfile_s *vf, unsigned long pos, int whence) {
+int VFS_SEEK (struct vfsfile_s *vf, int64_t pos, int whence) {
 	assert(vf);
 	VFS_CHECKCALL(vf, vf->Seek, "VFS_SEEK");
 	return vf->Seek(vf, pos, whence);
@@ -1361,7 +1412,8 @@ static void FS_LocateArchiveEntry(const flocation_t *loc, fs_location_t *locatio
 	struct stat st;
 	long long mtime = stat(archive, &st) == 0 ? (long long)st.st_mtime : 0;
 
-	if (!FS_FormatOSPath(location->id, sizeof(location->id), "pack %u %lld %d %d %s", loc->search->mount, mtime, loc->index, loc->len, archive)) {
+	if (!FS_FormatOSPath(location->id, sizeof(location->id), "pack %u %lld %d %lld %s",
+			loc->search->mount, mtime, loc->index, (long long)loc->len, archive)) {
 		location->id[0] = '\0';
 	}
 }
@@ -1497,7 +1549,7 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 		if (mode[0] != 'r') {
 			return FS_OpenVFS(filename, mode, FS_GAME_OS);
 		}
-		if (!FS_LocateFile(filename, FSLFRT_IFFOUND, &loc, use_cache, false, entry)) {
+		if (!FS_LocateFile(filename, &loc, use_cache, false, entry)) {
 			return NULL;
 		}
 		vfs = loc.search->funcs->OpenVFS(loc.search->handle, &loc, mode);
@@ -2558,7 +2610,7 @@ void FS_Locate_f (void)
 		return;
 	}
 
-	if (FS_FLocateFile(Cmd_Argv(1), FSLFRT_LENGTH, &loc)>=0)
+	if (FS_FLocateFile(Cmd_Argv(1), &loc))
 	{
 		if (!*loc.rawname)
 		{
@@ -2679,13 +2731,11 @@ static qbool FS_RegularFile(const char *dir, const char *name)
 FS_LocateFile
 
 Finds a file in the search path, optionally using the cache.
-FSLF_ReturnType_e selects how the result is returned.
 ============
 */
-static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc, qbool use_cache, qbool regular_only, const fs_bucket_t *known_entry)
+static qbool FS_LocateFile(const char *filename, flocation_t *loc, qbool use_cache,
+	qbool regular_only, const fs_bucket_t *known_entry)
 {
-	int             depth = 0;
-	int             len;
 	searchpath_t    *search;
 #ifdef SERVERONLY
 	char            cleanpath[MAX_OSPATH];
@@ -2723,13 +2773,8 @@ static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flo
 		if (probe && search->funcs->FindFile(search->handle, loc, filename, pf)) {
 			if (loc) {
 				loc->search = search;
-				len = loc->len;
 			}
-			else {
-				len = 0;
-			}
-
-			goto out;
+			return true;
 		}
 
 		// The indexed directory may contain the name with different case.
@@ -2737,31 +2782,18 @@ static int FS_LocateFile(const char *filename, FSLF_ReturnType_e returntype, flo
 		if (pf == search->handle && search->funcs == &osfilefuncs) {
 			pf = NULL;
 		}
-
-		depth += (search->funcs == &osfilefuncs || returntype == FSLFRT_DEPTH_ANYPATH);
 	}
 
 fail:
-	if (loc)
+	if (loc) {
 		loc->search = NULL;
-	depth = 0x7fffffff; // NOTE: weird, we return it on fail in some cases, may cause mistakes by user.
-	len = -1;
-
-out:
-	if (returntype == FSLFRT_IFFOUND) {
-		return len != -1;
 	}
-	else if (returntype == FSLFRT_LENGTH) {
-		return len;
-	}
-	else {
-		return depth;
-	}
+	return false;
 }
 
-int FS_FLocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc)
+qbool FS_FLocateFile(const char *filename, flocation_t *loc)
 {
-	return FS_LocateFile(filename, returntype, loc, true, false, NULL);
+	return FS_LocateFile(filename, loc, true, false, NULL);
 }
 
 // True when the copy of filename that FS_GAME opens comes from the game
@@ -2771,7 +2803,7 @@ qbool FS_FileInGameDir(const char *filename)
 	flocation_t loc;
 	searchpath_t *search;
 
-	if (!FS_FLocateFile(filename, FSLFRT_IFFOUND, &loc)) {
+	if (!FS_FLocateFile(filename, &loc)) {
 		return false;
 	}
 	for (search = fs_searchpaths; search && search != fs_base_searchpaths; search = search->next) {
@@ -2904,7 +2936,7 @@ static qbool FS_MapPackage_IsInstalled(const char *name, const char **exts)
 		COM_StripExtension(name, path, sizeof(path));
 		strlcat(path, ".", sizeof(path));
 		strlcat(path, *exts, sizeof(path));
-		if (FS_FLocateFile(path, FSLFRT_IFFOUND, NULL)) {
+		if (FS_FLocateFile(path, NULL)) {
 			return true;
 		}
 	}
@@ -2918,7 +2950,7 @@ static qbool FS_MapPackage_IsLitPath(const char *name)
 	if (!Q_has_prefix(name, "maps/") || strchr(name + 5, '/')) {
 		return false;
 	}
-	return !FS_FLocateFile(va("lits/%s", name + 5), FSLFRT_IFFOUND, NULL);
+	return !FS_FLocateFile(va("lits/%s", name + 5), NULL);
 }
 
 // The server supplies the archive, so it may add map content only, and an image
@@ -2998,7 +3030,7 @@ static void FS_MapPackage_Open(const char *bspname)
 	}
 
 	end = vf->seekingisabadplan ? -1 : Mod_BSPX_FindDataEnd(vf);
-	if (end < 0 || VFS_GETLEN(vf) - (unsigned long)end <= ZIP_END_RECORD_SIZE) {
+	if (end < 0 || VFS_GETLEN(vf) <= (int64_t)end + ZIP_END_RECORD_SIZE) {
 		VFS_CLOSE(vf);
 		return;
 	}
@@ -3098,7 +3130,7 @@ vfsfile_t *FS_DecompressGZip(vfsfile_t *infile, gzheader_t *header)
 	{
 		VFS_READ(infile, &inshort, sizeof(inshort), &err);
 		inshort = LittleShort(inshort);
-		VFS_SEEK(infile, VFS_TELL(infile) + inshort, SEEK_SET);
+		VFS_SEEK(infile, inshort, SEEK_CUR);
 	}
 
 	if (header->flags & GZ_FNAME)
@@ -3673,7 +3705,7 @@ static qbool FS_PrintSearchMatch(const char *name, const fs_search_t *search, qb
 	if (!selected) {
 		flocation_t loc;
 
-		if (FS_LocateFile(lookup, FSLFRT_LENGTH, &loc, use_cache, true, entry) < 0) {
+		if (!FS_LocateFile(lookup, &loc, use_cache, true, entry)) {
 			Q_free(normalized);
 			return false;
 		}

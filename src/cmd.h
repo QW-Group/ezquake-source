@@ -42,6 +42,7 @@ typedef struct cbuf_s {
 	int     runAwayLoop;
 } cbuf_t;
 
+#define CBUF_MAIN_SIZE (1 << 18)
 extern cbuf_t cbuf_main;
 extern cbuf_t cbuf_safe; // msg_trigger commands
 extern cbuf_t cbuf_formatted_comms;

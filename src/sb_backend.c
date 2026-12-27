@@ -549,9 +549,10 @@ static qbool SB_GameFileMatches(const char *game, const char *path)
 		return true;
 
 	// An archive entry has no standalone file path.
-	if (!FS_FLocateFile(game, FSLFRT_IFFOUND, &loc) || loc.search->funcs != &osfilefuncs ||
-	    !FS_FormatOSPath(loose, sizeof(loose), "%s/%s", (char *)loc.search->handle, loc.rawname))
+	if (!FS_FLocateFile(game, &loc) || loc.search->funcs != &osfilefuncs ||
+		!FS_FormatOSPath(loose, sizeof(loose), "%s/%s", (char *)loc.search->handle, loc.rawname)) {
 		return false;
+	}
 	return SB_SameFilePath(Sys_fullpath(resolved, loose, sizeof(resolved)) ? resolved : loose, path);
 }
 
@@ -1543,7 +1544,7 @@ static qbool SB_SaveSource(sb_source_id_t id, const sb_source_definition_t *defi
 		goto done;
 	if (!console && !previous && replacement->relative_file && replacement->info.status == SB_SOURCE_FAILED) {
 		// Never shadow an existing archive entry, even if it could not be read.
-		if (replacement->game_file && !FS_FLocateFile(replacement->path, FSLFRT_IFFOUND, NULL)) {
+		if (replacement->game_file && !FS_FLocateFile(replacement->path, NULL)) {
 			const sb_source_t *source;
 
 			if (!SB_CreateListFile(replacement->location, &created) || !SB_LoadSource(replacement) ||

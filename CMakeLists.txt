@@ -129,6 +129,10 @@ else()
         add_compile_options("-Werror=string-plus-int")
     endif()
 
+    if(UNIX AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+        add_compile_definitions(_FILE_OFFSET_BITS=64)
+    endif()
+
     # Const-preserving strchr and friends; _DEFAULT_SOURCE keeps the implicit defaults
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_compile_definitions(_ISOC23_SOURCE _DEFAULT_SOURCE)

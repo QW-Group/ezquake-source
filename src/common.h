@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <winsock2.h>
 #endif
 
+#include <stdint.h>
 #include "q_shared.h"
 #include "zone.h"
 #include "cvar.h"
@@ -257,7 +258,7 @@ void FS_InitFilesystem (void);
 void FS_Shutdown(void);
 qbool FS_SetGamedir (char *dir, qbool force);
 int FS_FOpenFile (const char *filename, FILE **file);
-int FS_FOpenPathFile (const char *filename, FILE **file);
+int64_t FS_FOpenPathFile (const char *filename, FILE **file);
 byte *FS_LoadGameHeapFile(const char *path, int *len);
 byte *FS_LoadGameConfig(const char *path, const char **search_path);
 // A game file the user installed: refused is set when only a map package has it.
@@ -272,8 +273,10 @@ void FS_CreatePath (char *path);
 int FS_FCreateFile (char *filename, FILE **file, char *path, char *mode);
 char *FS_LegacyDir (char *media_dir);
 
-long FS_FileLength (FILE *f);
-int FS_FileOpenRead (char *path, FILE **hndl);
+int FS_FileSeek(FILE *f, int64_t offset, int whence);
+int64_t FS_FileTell(FILE *f);
+int64_t FS_FileLength(FILE *f);
+int64_t FS_FileOpenRead(const char *path, FILE **hndl);
 
 //============================================================
 // Alternative variant manipulation with info strings
