@@ -90,7 +90,8 @@ struct pr1vm_s {
 	char **newstrtbl;
 	int *numstr;
 
-	// Server strings parsed from entities and saves. The hunk owns the text.
+	// Only map and save strings beyond the signed offset range need a table.
+	// The server hunk owns the text.
 	char **map_strings;
 	size_t num_map_strings;
 	size_t map_string_capacity;

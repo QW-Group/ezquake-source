@@ -768,23 +768,20 @@ void ED_ParseGlobals (const char *data)
 //============================================================================
 
 
-/*
-=============
-ED_NewString
-=============
-*/
-static string_t ED_NewString(const char *string)
+static string_t ED_MapStringHandle(char *text)
 {
 	pr1vm_t *vm = PR1VM_Server();
-	char *nuw, *new_p;
-	size_t index = vm->num_map_strings;
-	size_t i, l;
+	size_t offset = text - vm->strings;
+	size_t index;
 
-	if (!*string) {
-		return 0;
+	// Both the progs image and the text live in the hunk. Keep the classic
+	// offset for mods that depend on the bit pattern of a string value.
+	if (offset <= INT_MAX) {
+		return (string_t)offset;
 	}
 
 	// PVS and PHS can put the text more than INT_MAX bytes past pr_strings.
+	index = vm->num_map_strings;
 	if (index > INT_MAX - PR1_MAP_STRING_BASE) {
 		SV_Error("ED_NewString: too many map strings");
 	}
@@ -796,6 +793,24 @@ static string_t ED_NewString(const char *string)
 		}
 		vm->map_strings = Q_realloc(vm->map_strings, capacity * sizeof(*vm->map_strings));
 		vm->map_string_capacity = capacity;
+	}
+
+	vm->map_strings[vm->num_map_strings++] = text;
+	return -PR1_MAP_STRING_BASE - (int)index;
+}
+
+/*
+=============
+ED_NewString
+=============
+*/
+static string_t ED_NewString(const char *string)
+{
+	char *nuw, *new_p;
+	size_t i, l;
+
+	if (!*string) {
+		return 0;
 	}
 
 	l = strlen(string) + 1;
@@ -816,8 +831,7 @@ static string_t ED_NewString(const char *string)
 			*new_p++ = string[i];
 	}
 
-	vm->map_strings[vm->num_map_strings++] = nuw;
-	return -PR1_MAP_STRING_BASE - (int)index;
+	return ED_MapStringHandle(nuw);
 }
 
 
@@ -1418,6 +1432,8 @@ char *PR1VM_GetString(pr1vm_t *vm, int num)
 		return vm->strtbl ? vm->strtbl[idx] : NULL;
 	}
 
+	// Server map strings can have hunk offsets beyond progs->numstrings.
+	// The client checks its own module bounds in CSQC_Client_GetString.
 	return vm->strings + num;
 }
 
