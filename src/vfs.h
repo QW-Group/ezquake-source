@@ -111,18 +111,6 @@ extern searchpathfuncs_t zipfilefuncs;
 void *FSZIP_LoadFromVFS(vfsfile_t *file, const char *desc, qbool (*accept)(const char *name, unsigned long size));
 #endif // WITH_ZIP
 
-//=============================
-// TCP Support - VFS Functions
-//=============================
-int VFSTCP_ReadBytes (struct vfsfile_s *file, void *buffer, int bytestoread, vfserrno_t *err);
-int VFSTCP_WriteBytes (struct vfsfile_s *file, const void *buffer, int bytestowrite);
-int VFSTCP_Seek (struct vfsfile_s *file, int64_t pos, int whence);
-int64_t VFSTCP_Tell (struct vfsfile_s *file);
-int64_t VFSTCP_GetLen (struct vfsfile_s *file);
-void VFSTCP_Close (struct vfsfile_s *file);
-void VFSTCP_Tick(void);
-vfsfile_t *FS_OpenTCP(char *name);
-
 //=====================
 // Memory Mapped files
 //=====================

@@ -64,8 +64,6 @@ typedef struct {
 	int64_t currentpos;
 } vfspack_t;
 
-#define	MAX_FILES_IN_PACK	2048
-
 //=====================================
 //PACK files (*.pak) - VFS functions
 //=====================================
@@ -93,8 +91,6 @@ static int VFSPAK_ReadBytes (struct vfsfile_s *vfs, void *buffer, int bytestorea
 	}
 	vfsp->currentpos += read;
 	vfsp->parentpak->filepos = vfsp->currentpos;
-
-	// VFS-FIXME: Need to handle errors
 
 	return read;
 }
@@ -298,20 +294,7 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	}
 
 	numpackfiles = header.dirlen / sizeof(dpackfile_t);
-
-//	if (numpackfiles != PAK0_COUNT)
-//		com_modified = true;	// not the original file
-
 	newfiles = (packfile_t*)Q_malloc (numpackfiles * sizeof(packfile_t));
-
-//	fread (&info, 1, header.dirlen, packhandle);
-
-// crc the directory to check for modifications
-//	crc = QCRC_Block((qbyte *)info, header.dirlen);
-
-
-//	QCRC_Init (&crc);
-
 	pack = (pack_t *)Q_calloc(1, sizeof (pack_t));
 
 // parse the directory
@@ -319,10 +302,6 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	{
 		if (VFS_READ(packhandle, &info, sizeof(info), &err) != (int)sizeof(info))
 			break;
-/*
-		for (j=0 ; j<sizeof(info) ; j++)
-			CRC_ProcessByte(&crc, ((qbyte *)&info)[j]);
-*/
 		// a name that fills its 56 bytes isn't NUL-terminated
 		memcpy(newfiles[i].name, info.name, sizeof(info.name));
 		newfiles[i].name[sizeof(info.name)] = 0;
@@ -340,10 +319,6 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 		Q_free(pack);
 		return NULL;
 	}
-/*
-	if (crc != PAK0_CRC)
-		com_modified = true;
-*/
 	strlcpy (pack->filename, desc, sizeof (pack->filename));
 	pack->handle = packhandle;
 	pack->numfiles = numpackfiles;

@@ -682,7 +682,7 @@
     "description": "Marks the game file index for rebuilding on the next cached lookup. Use this after adding or removing files in a mounted directory."
   },
   "fs_locate": {
-    "description": "Locates a file within the VFS search path and reports which search entry contains it. Usage: `fs_locate <filename>`. Prints the containing search path entry (directory or pak file). If the file is compressed inside an archive, prints \"File is compressed inside\" followed by the archive path. Prints \"Not found\" if the file does not exist in the search path. Legacy alias: `locate`."
+    "description": "Use `fs_locate <filename>` to find a file in the VFS search path. The first line starts with \"Inside\" and the next line identifies the directory or archive containing the file. If the file is missing, the command prints \"Not found\". The legacy alias is `locate`."
   },
   "fs_path": {
     "description": "Prints the current VFS search path to the console, showing all active directories and pak files in the order they are searched. Pure paths (server-enforced) are listed first, separated from regular paths by a dashed line. Takes no arguments."

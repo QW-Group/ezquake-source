@@ -18,12 +18,9 @@
  *             
  */
 
-//#ifdef WITH_VFS_MMAP
-
 #include "quakedef.h"
 #include "hash.h"
 #include "common.h"
-#include "hash.h"
 #include "fs.h"
 #include "vfs.h"
 
@@ -154,5 +151,3 @@ qbool FSMMAP_IsMemoryMapped(vfsfile_t* file)
 {
 	return file && file->ReadBytes == VFSMMAP_ReadBytes;
 }
-
-//#endif // WITH_VFS_MMAP

@@ -262,15 +262,6 @@ static qbool FSOS_FLocate(void *handle, flocation_t *loc, const char *filename, 
 	if (hashedresult && (void *)hashedresult != handle)
 		return false;
 
-/*
-	if (!static_registered)
-	{	// if not a registered version, don't ever go beyond base
-		if ( strchr (filename, '/') || strchr (filename,'\\'))
-			continue;
-	}
-*/
-
-// check a file in the directory tree
 	if (!FS_FormatOSPath(netpath, sizeof(netpath), "%s/%s", (char *)handle, filename))
 		return false;
 

@@ -102,9 +102,6 @@ static unsigned int fs_mounts;	// search paths added so far
 #include "server.h"
 #endif // CLIENTONLY
 
-// To include pak3 support add this define
-//#define WITH_PK3
-
 // Only filesystemhash stores extended buckets. The hash table owns the
 // allocation and frees it through the address of the first member.
 typedef struct {
@@ -132,7 +129,6 @@ static const char *FS_SearchPathName(const searchpath_t *path);
 void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm);
 void FS_ReloadPackFiles_f(void);
 void FS_ListFiles_f(void);
-void FS_FlushFSHash(void);
 
 static void FS_AddDataFiles(char *pathto, searchpath_t *search, char *extension, searchpathfuncs_t *funcs);
 static void FS_AddGameSearchPath(const char *dir, FS_Load_File_Types loadstuff);
@@ -1022,14 +1018,14 @@ char *FS_LegacyDir(char *media_dir)
 //=============================================================================
 // VFS
 
-void VFS_CHECKCALL (struct vfsfile_s *vf, void *fld, char *emsg) {
+static void VFS_CHECKCALL(void *fld, const char *emsg) {
 	if (!fld)
 		Sys_Error("%s", emsg);
 }
 
 void VFS_CLOSE (struct vfsfile_s *vf) {
 	assert(vf);
-	VFS_CHECKCALL(vf, vf->Close, "VFS_CLOSE");
+	VFS_CHECKCALL(vf->Close, "VFS_CLOSE");
 	vf->Close(vf);
 }
 
@@ -1053,13 +1049,13 @@ int64_t VFS_SeekPosition(int64_t current, int64_t length, int64_t offset, int wh
 
 int64_t VFS_TELL (struct vfsfile_s *vf) {
 	assert(vf);
-	VFS_CHECKCALL(vf, vf->Tell, "VFS_TELL");
+	VFS_CHECKCALL(vf->Tell, "VFS_TELL");
 	return vf->Tell(vf);
 }
 
 int64_t VFS_GETLEN (struct vfsfile_s *vf) {
 	assert(vf);
-	VFS_CHECKCALL(vf, vf->GetLen, "VFS_GETLEN");
+	VFS_CHECKCALL(vf->GetLen, "VFS_GETLEN");
 	return vf->GetLen(vf);
 }
 
@@ -1081,20 +1077,20 @@ int VFS_SingleReadSize(vfsfile_t *vf)
  */
 int VFS_SEEK (struct vfsfile_s *vf, int64_t pos, int whence) {
 	assert(vf);
-	VFS_CHECKCALL(vf, vf->Seek, "VFS_SEEK");
+	VFS_CHECKCALL(vf->Seek, "VFS_SEEK");
 	return vf->Seek(vf, pos, whence);
 }
 
 int VFS_READ (struct vfsfile_s *vf, void *buffer, int bytestoread, vfserrno_t *err) {
 	assert(vf);
-	VFS_CHECKCALL(vf, vf->ReadBytes, "VFS_READ");
+	VFS_CHECKCALL(vf->ReadBytes, "VFS_READ");
 	return vf->ReadBytes(vf, buffer, bytestoread, err);
 }
 
 // FIXME: bytestowrite should be size_t
 int VFS_WRITE (struct vfsfile_s *vf, const void *buffer, int bytestowrite) {
 	assert(vf);
-	VFS_CHECKCALL(vf, vf->WriteBytes, "VFS_WRITE");
+	VFS_CHECKCALL(vf->WriteBytes, "VFS_WRITE");
 	return vf->WriteBytes(vf, buffer, bytestowrite);
 }
 
@@ -1106,12 +1102,8 @@ char *VFS_GETS(struct vfsfile_s *vf, char *buffer, int buflen)
 	int len = buflen-1;
 
 	assert(vf);
-	VFS_CHECKCALL(vf, vf->ReadBytes, "VFS_GETS");
+	VFS_CHECKCALL(vf->ReadBytes, "VFS_GETS");
 
-//	if (len == 0)
-//		return NULL;
-
-// FIXME: I am not sure how to handle this better
 	if (len <= 0)
 		Sys_Error("VFS_GETS: len <= 0");
 
@@ -1907,31 +1899,6 @@ void FS_InitModuleFS (void)
 	Com_Printf("Initialising quake VFS filesystem\n");
 }
 
-
-/******************************************************************************
- *     TODO:
- ****************************
- * 2) Need to check all the VFS-FIXME's
- * 		D-Kure: I have made comment on the ones I unsure of,
- * 		        others just need the time to do what the comment says.
- *
- * 3) Need to add Sys_EnumerateFiles for sys_mac.c
- * 		D-Kure: I have noooo idea what the mac eqivalent functions are.
- *
- * 4) Replace some of the functions (marked with VFS-XXX) with the ezquake equivlant
- * 		D-Kure: This functions seem to be in common.c and are marked
- * 		        FS_* instead of COM_*.
- *
- * 9) Renaming of lots of the COM_* functions to FS_*
- *
- ****************************
- *     No particular order
- ****************************
- *  - Add tar.gz support
- *  - Replace zipped/tar/tar.gz demo opening with VFS calls
- *
- *****************************************************************************/
-
 static void FS_AddPathHandle(char *probablepath, searchpathfuncs_t *funcs, void *handle, qbool copyprotect, FS_Load_File_Types loadstuff)
 {
 	searchpath_t *search;
@@ -2051,16 +2018,8 @@ void FS_Locate_f (void)
 
 	if (FS_FLocateFile(Cmd_Argv(1), &loc))
 	{
-		if (!*loc.rawname)
-		{
-			Com_Printf("File is compressed inside ");
-			loc.search->funcs->PrintPath(loc.search->handle);
-		}
-		else
-		{
-			Com_Printf("Inside %s\n", loc.rawname);
-			loc.search->funcs->PrintPath(loc.search->handle);
-		}
+		Com_Printf("Inside %s\n", loc.rawname);
+		loc.search->funcs->PrintPath(loc.search->handle);
 	}
 	else
 		Com_Printf("Not found\n");
@@ -2547,18 +2506,6 @@ static void FS_CreatePathRelative(const char *pname, int relativeto)
 		break;
 #endif
 
-/*	case FS_SKINS:
-		if (*com_homedir)
-			snprintf(fullname, sizeof(fullname), "%s/qw/skins/%s", com_homedir, pname);
-		else
-			snprintf(fullname, sizeof(fullname), "%sqw/skins/%s", com_basedir, pname);
-		break;
-	case FS_CONFIGONLY:
-		if (*com_homedir)
-			snprintf(fullname, sizeof(fullname), "%s/fte/%s", com_homedir, pname);
-		else
-			snprintf(fullname, sizeof(fullname), "%sfte/%s", com_basedir, pname);
-		break;*/
 	default:
 		Sys_Error("FS_CreatePathRelative: Bad relative path (%i)", relativeto);
 		break;
