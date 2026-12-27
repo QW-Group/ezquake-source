@@ -30,6 +30,7 @@ extern vm_t* sv_vm;
 
 void		PR2_Init(void);
 #define PR_Init PR2_Init
+void		PR2_FS_CloseAll(void);
 void		PR2_UnLoadProgs(void);
 #define PR_UnLoadProgs PR2_UnLoadProgs
 void		PR2_LoadProgs(void);

@@ -431,6 +431,8 @@ void PR2_UnLoadProgs(void)
 {
 	if (sv_vm)
 	{
+		// The next game may use QuakeC and never enter PR2_InitProg.
+		PR2_FS_CloseAll();
 		VM_Free( sv_vm );
 		sv_vm = NULL;
 	}
@@ -625,8 +627,6 @@ void LoadFields(void)
 	fields = (field_t*)PR2_GetString((intptr_t)gamedata.fields);
 }
 
-extern void PR2_FS_Restart(void);
-
 void PR2_InitProg(void)
 {
 	extern cvar_t sv_pr2references;
@@ -640,7 +640,8 @@ void PR2_InitProg(void)
 		return;
 	}
 
-	PR2_FS_Restart();
+	// Also start clean when recovering from an aborted game.
+	PR2_FS_CloseAll();
 
 	gamedata.APIversion = 0;
 	gamedata_ptr = (intptr_t) VM_Call(sv_vm, 2, GAME_INIT, (int)(sv.time * 1000), (int)time(NULL), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
