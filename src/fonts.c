@@ -185,6 +185,7 @@ static void FontClear(int grouping)
 	max_glyph_width = max_num_glyph_width = 0;
 
 	charset = &proportional_fonts[grouping];
+	R_DeleteTexture(&charset->master);
 	memset(charset, 0, sizeof(*charset));
 }
 
@@ -249,14 +250,15 @@ static qbool FontCreate(int grouping, const char* userpath)
 	COM_DefaultExtension(path, ".ttf", sizeof(path));
 
 	error = ezFT_New_Face(library, path, 0, &face);
-	if (error == FT_Err_Unknown_File_Format) {
-		Con_Printf("Font file found, but format is unsupported\n");
-		ezCloseFTDLL(dll);
-		return false;
-	}
-	else if (error) {
-		Con_Printf("Font file could not be opened\n");
-		Con_Printf("> Attempted path: %s\n", path);
+	if (error) {
+		if (error == FT_Err_Unknown_File_Format) {
+			Con_Printf("Font file found, but format is unsupported\n");
+		}
+		else {
+			Con_Printf("Font file could not be opened\n");
+			Con_Printf("> Attempted path: %s\n", path);
+		}
+		ezFT_Done_FreeType(library);
 		ezCloseFTDLL(dll);
 		return false;
 	}
@@ -579,10 +581,12 @@ float FontCharacterWidth(char ch_, float scale, qbool proportional)
 void Draw_InitFont(void)
 {
 #ifdef EZ_FREETYPE_SUPPORT
-	if (!font_facepath.string[0]) {
-		FontClear(0);
-	}
-	else {
+	// R_Texture_Init has dropped all textures, their references may name others by now.
+	// Forget them first, FontClear would delete those.
+	memset(proportional_fonts, 0, sizeof(proportional_fonts));
+	FontClear(0);
+
+	if (font_facepath.string[0]) {
 		FontCreate(0, font_facepath.string);
 	}
 #endif
