@@ -36,6 +36,9 @@ int				pr_edict_size;	// in bytes
 
 #define NQ_PROGHEADER_CRC 5927
 
+// Map string handles follow the fixed engine and strzone tables.
+#define PR1_MAP_STRING_BASE (2 * MAX_PRSTR)
+
 #ifdef WITH_NQPROGS
 qbool pr_nqprogs;
 int pr_fieldoffsetpatch[106];
@@ -770,10 +773,30 @@ void ED_ParseGlobals (const char *data)
 ED_NewString
 =============
 */
-char *ED_NewString (char *string)
+static string_t ED_NewString(const char *string)
 {
-	char	*nuw, *new_p;
-	int		i,l;
+	pr1vm_t *vm = PR1VM_Server();
+	char *nuw, *new_p;
+	size_t index = vm->num_map_strings;
+	size_t i, l;
+
+	if (!*string) {
+		return 0;
+	}
+
+	// PVS and PHS can put the text more than INT_MAX bytes past pr_strings.
+	if (index > INT_MAX - PR1_MAP_STRING_BASE) {
+		SV_Error("ED_NewString: too many map strings");
+	}
+	if (index == vm->map_string_capacity) {
+		size_t capacity = index ? index * 2 : 1024;
+
+		if (capacity > SIZE_MAX / sizeof(*vm->map_strings)) {
+			SV_Error("ED_NewString: map string table too large");
+		}
+		vm->map_strings = Q_realloc(vm->map_strings, capacity * sizeof(*vm->map_strings));
+		vm->map_string_capacity = capacity;
+	}
 
 	l = strlen(string) + 1;
 	nuw = (char *) Hunk_AllocName (l, "edstring");
@@ -793,7 +816,8 @@ char *ED_NewString (char *string)
 			*new_p++ = string[i];
 	}
 
-	return nuw;
+	vm->map_strings[vm->num_map_strings++] = nuw;
+	return -PR1_MAP_STRING_BASE - (int)index;
 }
 
 
@@ -819,7 +843,7 @@ qbool ED_ParseEpair (void *base, ddef_t *key, char *s)
 	switch (key->type & ~DEF_SAVEGLOBAL)
 	{
 	case ev_string:
-		PR1_SetString((string_t *)d, ED_NewString (s));
+		*(string_t *)d = ED_NewString(s);
 		break;
 
 	case ev_float:
@@ -1356,6 +1380,10 @@ Called after a successful PR1VM_LoadData.
 */
 void PR1VM_CommitServer(pr1vm_t *vm)
 {
+	vm->strtbl = pr_strtbl;
+	vm->newstrtbl = pr_newstrtbl;
+	vm->numstr = &num_prstr;
+
 	progs = vm->progs;
 	pr_functions = vm->functions;
 	pr_strings = vm->strings;
@@ -1377,27 +1405,19 @@ char *PR1VM_GetString(pr1vm_t *vm, int num)
 	if (num < 0) {
 		int idx;
 
-		// INT_MIN cannot be negated (UB, and -INT_MIN stays negative); reject any
-		// value outside the addressable negative-string range before negating.
-		if (num == INT_MIN || num <= -2 * MAX_PRSTR) {
-			return NULL;
+		if (num <= -PR1_MAP_STRING_BASE) {
+			// Remove the tag before negating so INT_MIN is safe.
+			size_t index = (size_t)-(num + PR1_MAP_STRING_BASE);
+			return index < vm->num_map_strings ? vm->map_strings[index] : NULL;
 		}
 
 		idx = -num;
-		if (idx >= 2 * MAX_PRSTR) {
-			return NULL;
-		}
 		if (idx >= MAX_PRSTR) {
 			return vm->newstrtbl ? vm->newstrtbl[idx - MAX_PRSTR] : NULL;
 		}
 		return vm->strtbl ? vm->strtbl[idx] : NULL;
 	}
 
-	// Positive offset indexes the string area. Server/map strings created via
-	// PR1_SetString live in Hunk_Alloc'd "edstring" blocks and are stored as
-	// positive offsets *beyond* progs->numstrings, so this reader must not
-	// bound against numstrings. The client VM bounds untrusted csprogs strings
-	// through its own vm->get_string accessor instead.
 	return vm->strings + num;
 }
 
@@ -1445,7 +1465,7 @@ void PR1VM_SetString(pr1vm_t *vm, string_t *address, char *s)
 
 // s_name reads in the finders go through vm->get_string when installed (the
 // bounded client accessor for untrusted csprogs); the server leaves it NULL and
-// uses the unbounded PR1VM_GetString, since map strings live past numstrings.
+// uses PR1VM_GetString.
 static char *PR1VM_FindString(pr1vm_t *vm, int num)
 {
 	return vm->get_string ? vm->get_string(vm, num) : PR1VM_GetString(vm, num);

@@ -81,6 +81,7 @@ void PR1VM_UnLoad(pr1vm_t *vm)
 		Q_free(vm->builtin_stub);
 		vm->builtin_stub = NULL;
 	}
+	Q_free(vm->map_strings);
 
 	memset(vm, 0, sizeof(*vm));
 	vm->host_error = host_error;
@@ -187,11 +188,6 @@ void PR1VM_BindServer(pr1vm_t *vm)
 	vm->max_edicts = sv.max_edicts;
 	vm->state = sv.state;
 	vm->game_edicts = sv.game_edicts;
-	// String tables: the server instance points at the global tables (shared
-	// with PR2/sv_*), so the shared string code needs no VM-type condition.
-	vm->strtbl = pr_strtbl;
-	vm->newstrtbl = pr_newstrtbl;
-	vm->numstr = &num_prstr;
 	vm->host_error = PR1VM_ServerHostError;
 }
 
@@ -1232,21 +1228,7 @@ int num_prstr;
 
 char *PR1_GetString(int num)
 {
-	if (num < 0)
-	{
-		//Con_DPrintf("GET:%d == %s\n", num, pr_strtbl[-num]);
-		num = -num;
-		if (num >= 2 * MAX_PRSTR)
-		{
-			Con_Printf("PR1_GetString: num = %d\n", num);// May be will be better to generate PR_RunError?
-			return NULL;
-		}
-		if (num >= MAX_PRSTR)
-			return pr_newstrtbl[num - MAX_PRSTR];
-
-		return pr_strtbl[num];
-	}
-	return pr_strings + num;
+	return num < 0 ? PR1VM_GetString(&sv_pr1vm, num) : pr_strings + num;
 }
 
 void PR1_SetString(string_t* address, char* s)
