@@ -1311,11 +1311,9 @@ static void SCR_DrawDamageIndicators(void)
 			float y = (glheight - dmg->y) * vid.height / glheight;
 			float scale = (scr_damage_scale.value > 0 ? scr_damage_scale.value : 1.0);
 			float age = (cls.realtime - dmg->time);
-			float alpha = 1.0f;
+			// Opaque for the first half of the time, then fading out.
+			float alpha = bound(0, 2 - 2 * age / MAX_DAMAGE_NOTIFICATION_TIME, 1);
 
-			if (age > MAX_DAMAGE_NOTIFICATION_TIME / 2) {
-				alpha = 1 - 2 * age / MAX_DAMAGE_NOTIFICATION_TIME;
-			}
 			Draw_SStringAligned(x - 5 * 8 * scale, y - 8 * scale, dmg->text, scale, alpha, scr_damage_proportional.integer, text_align_center, x + 5 * 8 * scale);
 		}
 	}
