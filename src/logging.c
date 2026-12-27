@@ -63,16 +63,17 @@ static void Log_Stop(void) {
 	int read;
 	vfserrno_t err;
 	char buf[1024];
-	int size;
+	int64_t size;
 
 	if (!Log_IsLogging())
 		return;
 
-	size = (int) VFS_TELL(memlogfile);
-
-	VFS_SEEK(memlogfile, 0, SEEK_SET);
-	while (size > 0 && (read = VFS_READ(memlogfile, buf, 1024, &err))) {
-		fwrite(buf, 1, min(read, size), logfile);
+	size = VFS_TELL(memlogfile);
+	if (VFS_SEEK(memlogfile, 0, SEEK_SET)) {
+		size = 0;
+	}
+	while (size > 0 && (read = VFS_READ(memlogfile, buf, (int)min(size, (int)sizeof(buf)), &err)) > 0) {
+		fwrite(buf, 1, read, logfile);
 		size -= read;
 	}
 

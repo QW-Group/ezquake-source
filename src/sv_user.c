@@ -31,6 +31,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 static void SV_ClientDownloadComplete(client_t* cl);
+static void Cmd_StopDownload_f(void);
 
 #ifdef SV_HAS_CSQC
 extern cvar_t sv_csqc_progname;
@@ -1425,7 +1426,10 @@ void SV_NextChunkedDownload(int chunknum, int percent, int chunked_download_numb
 {
 #define CHUNKSIZE 1024
 	char buffer[CHUNKSIZE];
-	int i;
+	byte data[1 + (sizeof("\\chunk") - 1) + 4 + 1 + 4 + CHUNKSIZE];
+	sizebuf_t *msg, msg_oob;
+	int64_t offset;
+	int bytes;
 	int maxchunks = bound(1, (int)sv_downloadchunksperframe.value, 30);
 
 	sv_client->file_percent = bound(0, percent, 100); //bliP: file percent
@@ -1444,41 +1448,40 @@ void SV_NextChunkedDownload(int chunknum, int percent, int chunked_download_numb
 		if (sv_client->datagram.cursize + CHUNKSIZE+5+50 > sv_client->datagram.maxsize)
 			return;	//choked!
 
-	if (VFS_SEEK(sv_client->download, chunknum*CHUNKSIZE, SEEK_SET))
-		return; // FIXME: ERROR of some kind
+	offset = (int64_t)chunknum * CHUNKSIZE;
+	if (offset >= sv_client->downloadsize) {
+		return;
+	}
+	bytes = (int)min(CHUNKSIZE, sv_client->downloadsize - offset);
+	if (VFS_SEEK(sv_client->download, offset, SEEK_SET) ||
+		VFS_READ(sv_client->download, buffer, bytes, NULL) != bytes) {
+		Cmd_StopDownload_f();
+		return;
+	}
+	if (bytes < CHUNKSIZE) {
+		memset(buffer + bytes, 0, CHUNKSIZE - bytes);
+	}
 
-	i = VFS_READ(sv_client->download, buffer, CHUNKSIZE, NULL);
+	if (sv_client->download_chunks_perframe) {
+		msg = &msg_oob;
 
-	if (i > 0)
-	{
-		byte data[1+ (sizeof("\\chunk")-1) + 4 + 1 + 4 + CHUNKSIZE]; // byte + (sizeof("\\chunk")-1) + long + byte + long + CHUNKSIZE
-		sizebuf_t *msg, msg_oob;
+		SZ_Init(&msg_oob, data, sizeof(data));
 
-		if (sv_client->download_chunks_perframe)
-		{
-			msg = &msg_oob;
-
-			SZ_Init (&msg_oob, data, sizeof(data));
-
-			MSG_WriteByte(msg, A2C_PRINT);
-			SZ_Write(msg, "\\chunk", sizeof("\\chunk")-1);
-			MSG_WriteLong(msg, chunked_download_number); // return back, so they sure what it proper chunk
-		}
-		else
-			msg = &sv_client->datagram;
-
-		if (i != CHUNKSIZE)
-			memset(buffer+i, 0, CHUNKSIZE-i);
-
-		MSG_WriteByte(msg, svc_download);
-		MSG_WriteLong(msg, chunknum);
-		SZ_Write(msg, buffer, CHUNKSIZE);
-
-		if (sv_client->download_chunks_perframe)
-			Netchan_OutOfBand (NS_SERVER, sv_client->netchan.remote_address, msg->cursize, msg->data);
+		MSG_WriteByte(msg, A2C_PRINT);
+		SZ_Write(msg, "\\chunk", sizeof("\\chunk") - 1);
+		// Echo the transfer ID so the client can match the chunk.
+		MSG_WriteLong(msg, chunked_download_number);
 	}
 	else {
-		; // FIXME: EOF/READ ERROR
+		msg = &sv_client->datagram;
+	}
+
+	MSG_WriteByte(msg, svc_download);
+	MSG_WriteLong(msg, chunknum);
+	SZ_Write(msg, buffer, CHUNKSIZE);
+
+	if (sv_client->download_chunks_perframe) {
+		Netchan_OutOfBand(NS_SERVER, sv_client->netchan.remote_address, msg->cursize, msg->data);
 	}
 
 	sv_client->download_chunks_perframe++;
@@ -2002,8 +2005,6 @@ deny_download:
 Cmd_DemoDownload_f
 ==================
 */
-static void Cmd_StopDownload_f(void);
-
 static void Cmd_DemoDownload_f(void)
 {
 	int		i, num;

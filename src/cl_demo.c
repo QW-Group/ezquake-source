@@ -1774,12 +1774,12 @@ int CL_Demo_Read(void *buf, int size, qbool peek)
 
 	if (FSMMAP_IsMemoryMapped(playbackfile)) {
 		vfserrno_t err;
-		unsigned long pos = VFS_TELL(playbackfile);
+		int64_t pos = VFS_TELL(playbackfile);
 
 		need = VFS_READ(playbackfile, buf, size, &err);
 
-		if (peek) {
-			VFS_SEEK(playbackfile, pos, SEEK_SET);
+		if (peek && VFS_SEEK(playbackfile, pos, SEEK_SET)) {
+			Host_Error("Could not restore demo position");
 		}
 	}
 	else {
@@ -1804,7 +1804,12 @@ int CL_Demo_Read(void *buf, int size, qbool peek)
 static int pb_raw_read(void *buf, int size)
 {
 	if (playbackfile && FSMMAP_IsMemoryMapped(playbackfile)) {
-		return VFS_GETLEN(playbackfile) - (int)VFS_TELL(playbackfile); // FIXME: _TELL is unsigned long but _GETLEN is int?
+		int64_t pos = VFS_TELL(playbackfile);
+		int64_t length = VFS_GETLEN(playbackfile);
+		if (pos < 0 || pos >= length) {
+			return 0;
+		}
+		return (int)min(length - pos, INT_MAX);
 	}
 	else {
 		vfserrno_t err;
@@ -3726,11 +3731,19 @@ qbool CL_ProbeDemo(vfsfile_t *demfile, demoprobe_parse_type_t probetype, float *
 	qbool is_mvd				= false;	// Is this an MVD. (Used when guessing if this is an MVD).
 	int mvd_only_count			= 0;		// Try to figure out if this is a MVD by looking for commands only present in MVDs.
 	qbool abort					= false;	// Something bad happened when reading the demo.
-	unsigned long demo_data_size = VFS_GETLEN(demfile);
+	int64_t demo_data_size = VFS_GETLEN(demfile);
+
+	if (demo_data_size < 0) {
+		return false;
+	}
 
 	while (!abort)
 	{
-		if (VFS_TELL(demfile) >= demo_data_size) {
+		int64_t pos = VFS_TELL(demfile);
+		if (pos < 0) {
+			break;
+		}
+		if (pos >= demo_data_size) {
 			Com_DPrintf("CL_ProbeDemo: End of demo data. All good!\n");
 			break;
 		}
@@ -3841,7 +3854,9 @@ qbool CL_ProbeDemo(vfsfile_t *demfile, demoprobe_parse_type_t probetype, float *
 	}
 
 	// Return to the start of the file.
-	VFS_SEEK(demfile, 0, SEEK_SET);
+	if (VFS_SEEK(demfile, 0, SEEK_SET)) {
+		return false;
+	}
 
 	if (demotime)
 	{

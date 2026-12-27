@@ -231,7 +231,7 @@ static qbool DemoExtension_ExecConfig(vfsfile_t *file, const char *name,
 qbool DemoExtension_Load(vfsfile_t *file, const char *name)
 {
 	qbool loaded;
-	unsigned long pos;
+	int64_t pos;
 
 	if (!file) {
 		return false;
@@ -239,7 +239,9 @@ qbool DemoExtension_Load(vfsfile_t *file, const char *name)
 
 	DemoExtension_Unload();
 	pos = VFS_TELL(file);
+	if (pos < 0) {
+		return false;
+	}
 	loaded = DemoExtension_ExecConfig(file, name, DEMO_EXTENSION_AUTOEXEC);
-	VFS_SEEK(file, pos, SEEK_SET);
-	return loaded;
+	return VFS_SEEK(file, pos, SEEK_SET) == 0 && loaded;
 }
