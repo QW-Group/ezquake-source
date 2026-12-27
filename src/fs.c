@@ -1478,90 +1478,115 @@ vfsfile_t *FS_OpenVFSLocated(const char *filename, relativeto_t relativeto, fs_l
 
 #define CHUNK 16384
 
+// The file browser deletes the source on success. Both callers create the
+// destination exclusively and close it before reporting the result here.
+static int FS_GZipFinish(FILE *source, char *destination_path, qbool complete)
+{
+	if (ferror(source)) {
+		complete = false;
+	}
+	if (fclose(source) != 0) {
+		complete = false;
+	}
+	if (!complete) {
+		Sys_remove(destination_path);
+	}
+	return complete;
+}
+
 int FS_GZipPack(char *source_path, char *destination_path)
 {
-	FILE *source;
-	gzFile gzip_destination;
+	unsigned char buffer[CHUNK];
+	size_t count;
+	FILE *source = fopen(source_path, "rb");
+	gzFile dest;
+	int close_status;
 
-	if (COM_FileExists(destination_path)) {
-		return 0;
-	}
-
-	source = fopen(source_path, "rb");
 	if (!source) {
 		return 0;
 	}
 
-	// Create the path for the destination.
-	FS_CreatePath (COM_SkipPathWritable (destination_path));
-
-	// Open destination file.
-	gzip_destination = gzopen (destination_path, "wb");
-
-	if (!gzip_destination) {
+	dest = gzopen(destination_path, "wbx");
+	if (!dest) {
 		fclose(source);
 		return 0;
 	}
 
-	// Pack.
-	{
-		unsigned char inbuf[CHUNK];
-		int bytes_read = 0;
-
-		while ((bytes_read = (int)fread (inbuf, 1, (int)sizeof(inbuf), source)) > 0)
-		{
-			gzwrite (gzip_destination, inbuf, bytes_read);
+	while ((count = fread(buffer, 1, sizeof(buffer), source)) > 0) {
+		if (gzwrite(dest, buffer, (unsigned)count) != (int)count) {
+			break;
 		}
-
-		fclose (source);
-		gzclose (gzip_destination);
 	}
 
-	return 1;
+	close_status = gzclose(dest);
+	return FS_GZipFinish(source, destination_path, count == 0 && close_status == Z_OK);
 }
 
-//
-// Unpack a .gz file.
-//
+// gzread can report clean EOF for a truncated stream that fills the output
+// buffer exactly. Require a verified trailer for every concatenated member.
+static qbool FS_GZipInflate(FILE *source, FILE *dest)
+{
+	unsigned char input[CHUNK], output[CHUNK];
+	z_stream stream = { 0 };
+	int status = Z_OK;
+	qbool complete = false;
+
+	if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK) {
+		return false;
+	}
+
+	for (;;) {
+		size_t produced;
+
+		if (!stream.avail_in) {
+			stream.next_in = input;
+			stream.avail_in = (uInt)fread(input, 1, sizeof(input), source);
+			if (!stream.avail_in) {
+				complete = status == Z_STREAM_END;
+				break;
+			}
+		}
+
+		if (status == Z_STREAM_END && inflateReset(&stream) != Z_OK) {
+			break;
+		}
+		stream.next_out = output;
+		stream.avail_out = sizeof(output);
+		status = inflate(&stream, Z_NO_FLUSH);
+		if (status != Z_OK && status != Z_STREAM_END) {
+			break;
+		}
+
+		produced = sizeof(output) - stream.avail_out;
+		if (fwrite(output, 1, produced, dest) != produced) {
+			break;
+		}
+	}
+
+	return inflateEnd(&stream) == Z_OK && complete;
+}
+
 int FS_GZipUnpack(char *source_path, char *destination_path)
 {
-	FILE *dest		= NULL;
-	int retval		= 0;
+	FILE *source = fopen(source_path, "rb");
+	FILE *dest;
+	qbool complete;
 
-	if (COM_FileExists(destination_path)) {
+	if (!source) {
 		return 0;
 	}
 
-	// Create the path for the destination.
-	FS_CreatePath(COM_SkipPathWritable(destination_path));
-
-	// Open destination.
-	dest = fopen(destination_path, "wb");
-
-	// Failed to open the file for writing.
+	dest = Sys_FOpenExclusive(destination_path);
 	if (!dest) {
+		fclose(source);
 		return 0;
 	}
 
-	// Unpack.
-	{
-		unsigned char out[CHUNK];
-		gzFile gzip_file = gzopen (source_path, "rb");
-		if (gzip_file == NULL) {
-			fclose(dest);
-			Sys_remove(destination_path);
-			return 0;
-		}
-
-		while ((retval = gzread (gzip_file, out, CHUNK)) > 0) {
-			fwrite (out, 1, retval, dest);
-		}
-
-		gzclose (gzip_file);
-		fclose (dest);
+	complete = FS_GZipInflate(source, dest) && !ferror(dest);
+	if (fclose(dest) != 0) {
+		complete = false;
 	}
-
-	return 1;
+	return FS_GZipFinish(source, destination_path, complete);
 }
 
 #define GZIP_MEMORY_DEFAULT   (4 * 1024 * 1024)
