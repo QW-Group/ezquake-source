@@ -292,6 +292,15 @@ typedef struct
 	int         APIversion;
 	int         maxentities;
 } gameData_vm_t;
+
+// File positions are byte offsets in both binary and text modes. Open returns
+// the length for reads, zero for writes or the initial EOF for append. Open
+// and Tell return -1 for errors or positions outside a signed VM word
+// (intptr_t for Native, 32 bits for QVM). Failed opens clear the handle.
+// Seek returns 0 on success and -1 on failure. Read and Write accept at
+// most INT_MAX bytes per call and return the number of bytes transferred.
+// Treat Read results <= 0 as no data. At EOF, PAK entries can return -1
+// while regular files return 0.
 typedef int		fileHandle_t;
 
 typedef enum {

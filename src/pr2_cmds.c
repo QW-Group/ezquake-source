@@ -23,6 +23,7 @@
 #ifndef CLIENTONLY
 #ifdef USE_PR2
 
+#include <limits.h>
 #include <stddef.h>
 
 #include "qwsvdef.h"
@@ -1809,7 +1810,13 @@ static pr2_file_t *PR2_File(fileHandle_t fnum)
 	return &pr2_files[fnum - 1];
 }
 
-static int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
+// QVM uses signed 32-bit words even on a 64-bit server.
+static int64_t PR2_MaxFilePosition(void)
+{
+	return sv_vm->type == VMI_NATIVE ? INTPTR_MAX : INT32_MAX;
+}
+
+static intptr_t PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 {
 	char *mode;
 	int i;
@@ -1862,7 +1869,7 @@ static int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 		return -1;
 	}
 	result = fmode == FS_READ_BIN ? VFS_GETLEN(file) : VFS_TELL(file);
-	if (result < 0 || result > INT_MAX) {
+	if (result < 0 || result > PR2_MaxFilePosition()) {
 		VFS_CLOSE(file);
 		return -1;
 	}
@@ -1872,7 +1879,7 @@ static int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 	pr2_files[i].handle = file;
 	pr2_files[i].append_after_seek = false;
 	*handle = i + 1;
-	return (int)result;
+	return (intptr_t)result;
 }
 
 static void PF2_FS_CloseFile(fileHandle_t fnum)
@@ -1887,13 +1894,32 @@ static void PF2_FS_CloseFile(fileHandle_t fnum)
 
 static int PF2_FS_SeekFile(fileHandle_t fnum, intptr_t offset, fsOrigin_t type)
 {
-	static const int origins[] = { SEEK_CUR, SEEK_END, SEEK_SET };
 	pr2_file_t *file = PR2_File(fnum);
+	int64_t base;
 
-	if (!file || (unsigned)type >= ARRAY_LEN(origins)) {
+	if (!file) {
 		return -1;
 	}
-	if (VFS_SEEK(file->handle, offset, origins[type])) {
+
+	switch (type) {
+	case FS_SEEK_SET:
+		base = 0;
+		break;
+	case FS_SEEK_CUR:
+		base = VFS_TELL(file->handle);
+		break;
+	case FS_SEEK_END:
+		base = VFS_GETLEN(file->handle);
+		break;
+	default:
+		return -1;
+	}
+
+	// Check the destination before moving the stream or adding the offset.
+	if (base < 0 || offset < -base || offset > PR2_MaxFilePosition() - base) {
+		return -1;
+	}
+	if (VFS_SEEK(file->handle, base + offset, SEEK_SET)) {
 		return -1;
 	}
 	file->append_after_seek = file->accessmode == FS_APPEND_BIN;
@@ -1903,16 +1929,25 @@ static int PF2_FS_SeekFile(fileHandle_t fnum, intptr_t offset, fsOrigin_t type)
 static intptr_t PF2_FS_TellFile(fileHandle_t fnum)
 {
 	pr2_file_t *file = PR2_File(fnum);
+	int64_t pos = file ? VFS_TELL(file->handle) : -1;
 
-	return file ? VFS_TELL(file->handle) : -1;
+	return pos < 0 || pos > PR2_MaxFilePosition() ? -1 : (intptr_t)pos;
 }
 
-static int PF2_FS_WriteFile(const void *src, intptr_t quantity, fileHandle_t fnum)
+static int PF2_FS_WriteFile(const void *src, int quantity, fileHandle_t fnum)
 {
 	pr2_file_t *file = PR2_File(fnum);
 
 	if (!file || file->accessmode == FS_READ_BIN) {
 		return 0;
+	}
+	if (PR2_MaxFilePosition() == INT32_MAX) {
+		// Reject an oversized append without moving the caller's position.
+		int64_t pos = file->append_after_seek ? VFS_GETLEN(file->handle) : VFS_TELL(file->handle);
+
+		if (pos < 0 || quantity > INT32_MAX - pos) {
+			return 0;
+		}
 	}
 	// A buffered append can otherwise report the seek position plus the
 	// bytes written until the buffer is flushed. Only resync after a seek.
@@ -1925,12 +1960,21 @@ static int PF2_FS_WriteFile(const void *src, intptr_t quantity, fileHandle_t fnu
 	return VFS_WRITE(file->handle, src, quantity);
 }
 
-static int PF2_FS_ReadFile(void *dest, intptr_t quantity, fileHandle_t fnum)
+static int PF2_FS_ReadFile(void *dest, int quantity, fileHandle_t fnum)
 {
 	pr2_file_t *file = PR2_File(fnum);
 
 	if (!file || file->accessmode != FS_READ_BIN) {
 		return 0;
+	}
+	// The file may have grown since Open. Allow a short read at the limit.
+	if (PR2_MaxFilePosition() == INT32_MAX) {
+		int64_t pos = VFS_TELL(file->handle);
+
+		if (pos < 0 || pos >= INT32_MAX) {
+			return 0;
+		}
+		quantity = min(quantity, INT32_MAX - (int)pos);
 	}
 	return VFS_READ(file->handle, dest, quantity, NULL);
 }
@@ -2939,9 +2983,15 @@ intptr_t PR2_GameSystemCalls(intptr_t *args) {
 		PF2_FS_CloseFile((fileHandle_t)args[1]);
 		return 0;
 	case G_FSReadFile:
+		if (args[2] <= 0 || args[2] > INT_MAX) {
+			return 0;
+		}
 		VM_CheckBounds(sv_vm, args[1], args[2]);
 		return PF2_FS_ReadFile(VMA(1), args[2], (fileHandle_t)args[3]);
 	case G_FSWriteFile:
+		if (args[2] <= 0 || args[2] > INT_MAX) {
+			return 0;
+		}
 		VM_CheckBounds(sv_vm, args[1], args[2]);
 		return PF2_FS_WriteFile(VMA(1), args[2], (fileHandle_t)args[3]);
 	case G_FSSeekFile:
