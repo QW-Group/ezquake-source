@@ -54,7 +54,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 double		curtime;
 
-static int	host_hunklevel;
+static size_t host_hunklevel;
 static void	*host_membase;
 
 qbool	host_initialized;	// true if into command execution

@@ -30,7 +30,7 @@ qbool       host_everything_loaded;	// true if OnChange() applied to every var, 
 double      curtime;			// not bounded or scaled, shared by local client and server.
 double      realtime;			// affected by pause, you should not use it unless it something like physics and such.
 
-static int  host_hunklevel;
+static size_t host_hunklevel;
 
 #else
 
@@ -4456,7 +4456,7 @@ void Host_Error(char *error, ...)
 
 void Host_Init (int argc, char **argv, int default_memsize)
 {
-	extern int		hunk_size;
+	extern size_t hunk_size;
 	cvar_t			*v;
 
 	srand((unsigned)time(NULL));

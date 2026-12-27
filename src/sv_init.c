@@ -188,7 +188,7 @@ static unsigned SV_CheckModel(char *mdl)
 	unsigned char *buf;
 	unsigned short crc;
 	int filesize;
-	int mark;
+	size_t mark;
 
 	mark = Hunk_LowMark ();
 	buf = (byte *) FS_LoadGameHunkFile (mdl, &filesize);

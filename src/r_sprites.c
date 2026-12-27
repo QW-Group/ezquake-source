@@ -150,7 +150,8 @@ void *Mod_LoadSpriteGroup (void * pin, mspriteframe_t **ppframe, int framenum) {
 
 void Mod_LoadSpriteModel (model_t *mod, void *buffer)
 {
-	int i, j, version, numframes, size, start, offset, sztmp;
+	int i, j, version, numframes, size, offset, sztmp;
+	size_t start;
 	dsprite_t *pin;
 	msprite_t *psprite;
 	dspriteframetype_t *pframetype;

@@ -1190,7 +1190,7 @@ static void CM_LoadPhysicsNormals(byte *physnormals, int len_physnormals)
 		char extfile[MAX_OSPATH];
 		int extfilesize = 0;
 		void* data = NULL;
-		int mark;
+		size_t mark;
 
 		mark = Hunk_LowMark();
 		snprintf(extfile, sizeof(extfile), "maps/%s.qpn", loadname);

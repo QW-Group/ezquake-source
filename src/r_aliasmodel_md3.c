@@ -292,7 +292,7 @@ static const char *Mod_MD3Validate(const byte *buffer, int filesize)
 
 void Mod_LoadAlias3Model(model_t *mod, void *buffer, int filesize)
 {
-	int start, total;
+	size_t start, total;
 	int numsurfs;
 	int surfn;
 
