@@ -70,15 +70,12 @@ static void OnChange_fs_cache(cvar_t *var, char *value, qbool *cancel);
 #ifdef SERVERONLY
 static const char *FS_GetCleanPath(const char *pattern, char *outbuf, int outlen);
 #endif
-char *com_filesearchpath;
 
 /*
 =============================================================================
                         QUAKE FILESYSTEM
 =============================================================================
 */
-
-int		fs_filepos;
 
 // WARNING: if u add some FS related global variable then made appropriate change to FS_ShutDown() too, if required.
 
@@ -98,8 +95,6 @@ int		userdir_type = -1;
 searchpath_t	*fs_searchpaths = NULL;
 searchpath_t	*fs_base_searchpaths = NULL;	// without gamedirs
 static unsigned int fs_mounts;	// search paths added so far
-
-static int FS_AddPak(char *pathto, char *pakname, searchpath_t *search, searchpathfuncs_t *funcs);
 
 //============================================================================
 
@@ -219,33 +214,6 @@ void FS_Path_f (void)
 	}
 }
 
-
-// VFS-FIXME: D-Kure This removes a sanity check
-int FS_FCreateFile (char *filename, FILE **file, char *path, char *mode)
-{
-	char fullpath[MAX_OSPATH];
-
-	if (path == NULL)
-		path = com_gamedir;
-
-	if (mode == NULL)
-		mode = "wb";
-
-	// try to create
-	snprintf(fullpath, sizeof(fullpath), "%s/%s/%s", com_basedir, path, filename);
-	FS_CreatePath(fullpath);
-	*file = fopen(fullpath, mode);
-
-	if (*file == NULL) {
-		// no Sys_Error, quake can be run from read-only media like cd-rom
-		return 0;
-	}
-
-	Sys_Printf ("FCreateFile: %s\n", filename);
-
-	return 1;
-}
-
 static qbool FS_WriteFileRelative(const char *filename, const void *data, int len, int relativeto)
 {
 	vfsfile_t *f;
@@ -284,22 +252,6 @@ qbool FS_WriteFile_2(const char *filename, const void *data, int len)
 	return FS_WriteFileRelative(filename, data, len, FS_NONE_OS);
 }
 
-#if 0
-FILE *FS_WriteFileOpen (char *filename)	//like fopen, but based around quake's paths.
-{
-	FILE	*f;
-	char	name[MAX_OSPATH];
-
-	snprintf (name, sizeof (name), "%s/%s", com_gamedir, filename);
-
-	FS_CreatePath(name);
-
-	f = fopen (name, "wb");
-
-	return f;
-}
-#endif
-
 /*
 ============
 FS_CreatePath
@@ -326,18 +278,6 @@ void FS_CreatePath(char *path)
 			*s = save;
 		}
 	}
-}
-
-int64_t FS_FOpenPathFile(const char *filename, FILE **file)
-{
-	int64_t length;
-
-	fs_filepos = 0;
-	length = FS_FileOpenRead(filename, file);
-	if (developer.value) {
-		Sys_Printf(length < 0 ? "FindFile: can't find %s\n" : "FindFile: %s\n", filename);
-	}
-	return length;
 }
 
 static void FS_NormalizeSlashes(char *path)
@@ -1559,11 +1499,6 @@ vfsfile_t *FS_OpenVFSLocated(const char *filename, relativeto_t relativeto, fs_l
 	location->id[0] = '\0';
 	return FS_OpenVFSInternal(filename, "rb", relativeto, true, NULL, location);
 }
-
-
-
-// VFS
-//======================================================================================================
 
 #ifdef EZQUAKE_CMDLINE_PARAMS_H
 #define CHUNK 16384
