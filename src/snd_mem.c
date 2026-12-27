@@ -279,7 +279,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 	}
 
 // SND_ResampleStream: takes a sound stream and converts with given parameters. Limited to
-// 8-16-bit signed conversions and mono-to-mono/stereo-to-stereo conversions.
+// 8-16-bit signed samples. Stereo input is mixed down for the mono sound cache.
 // Not an in-place algorithm.
 void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int insamps, void *out, int outrate, int outwidth, int outchannels, int resampstyle)
 {
@@ -472,7 +472,6 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 			}
 		}
 	}
-#if 0
 	else if (outchannels == 1 && inchannels == 2)
 	{
 		if (inwidth == 1)
@@ -534,7 +533,6 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 			}
 		}
 	}
-#endif
 }
 
 /*
