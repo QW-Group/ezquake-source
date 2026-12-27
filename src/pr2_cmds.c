@@ -1793,27 +1793,31 @@ void PF2_disable_updates(int entnum, float time1)
 
 #define MAX_PR2_FILES 8
 
-typedef struct
-{
-	char name[256];
-	vfsfile_t  *handle;
+typedef struct {
+	vfsfile_t *handle;
 	fsMode_t accessmode;
-}
-pr2_fopen_files_t;
+} pr2_file_t;
 
-pr2_fopen_files_t pr2_fopen_files[MAX_PR2_FILES];
-int pr2_num_open_files = 0;
+static pr2_file_t pr2_files[MAX_PR2_FILES];
 
-char* cmodes[]={"rb","r","wb","w","ab","a"};
-int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
+static pr2_file_t *PR2_File(fileHandle_t fnum)
 {
+	if (fnum < 1 || fnum > MAX_PR2_FILES || !pr2_files[fnum - 1].handle) {
+		return NULL;
+	}
+	return &pr2_files[fnum - 1];
+}
+
+static int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
+{
+	static char *const modes[] = { "rb", "r", "wb", "w", "ab", "a" };
 	int i;
 	int64_t result;
 	vfsfile_t *file;
 	qbool reading = fmode == FS_READ_BIN || fmode == FS_READ_TXT;
 
 	*handle = 0;
-	if (pr2_num_open_files >= MAX_PR2_FILES || FS_UnsafeFilename(name)) {
+	if (FS_UnsafeFilename(name)) {
 		return -1;
 	}
 	if (!reading && fmode != FS_WRITE_BIN && fmode != FS_WRITE_TXT &&
@@ -1822,7 +1826,7 @@ int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 	}
 
 	for (i = 0; i < MAX_PR2_FILES; i++) {
-		if (!pr2_fopen_files[i].handle) {
+		if (!pr2_files[i].handle) {
 			break;
 		}
 	}
@@ -1830,7 +1834,7 @@ int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 		return -1;
 	}
 
-	file = FS_OpenVFS(name, cmodes[fmode], reading ? FS_GAME : FS_GAME_OS);
+	file = FS_OpenVFS(name, modes[fmode], reading ? FS_GAME : FS_GAME_OS);
 	if (!file) {
 		return -1;
 	}
@@ -1847,116 +1851,67 @@ int PF2_FS_OpenFile(char *name, fileHandle_t *handle, fsMode_t fmode)
 	}
 
 	Con_DPrintf("PF2_FS_OpenFile %s\n", name);
-	strlcpy(pr2_fopen_files[i].name, name, sizeof(pr2_fopen_files[i].name));
-	pr2_fopen_files[i].accessmode = fmode;
-	pr2_fopen_files[i].handle = file;
+	pr2_files[i].accessmode = fmode;
+	pr2_files[i].handle = file;
 	*handle = i + 1;
-	pr2_num_open_files++;
 	return (int)result;
 }
 
-void PF2_FS_CloseFile(fileHandle_t fnum)
+static void PF2_FS_CloseFile(fileHandle_t fnum)
 {
-	fnum--;
-	if (fnum < 0 || fnum >= MAX_PR2_FILES)
-		return;	//out of range
-	if(!pr2_num_open_files)
-		return;
-	if(!(pr2_fopen_files[fnum].handle))
-		return;
+	pr2_file_t *file = PR2_File(fnum);
 
-	VFS_CLOSE(pr2_fopen_files[fnum].handle);
-
-	pr2_fopen_files[fnum].handle = NULL;
-	pr2_num_open_files--;
+	if (file) {
+		VFS_CLOSE(file->handle);
+		file->handle = NULL;
+	}
 }
 
-int seek_origin[]={SEEK_CUR,SEEK_END,SEEK_SET};
-
-intptr_t PF2_FS_SeekFile(fileHandle_t fnum, intptr_t offset, fsOrigin_t type)
+static int PF2_FS_SeekFile(fileHandle_t fnum, intptr_t offset, fsOrigin_t type)
 {
-	fnum--;
+	static const int origins[] = { SEEK_CUR, SEEK_END, SEEK_SET };
+	pr2_file_t *file = PR2_File(fnum);
 
-	if (fnum < 0 || fnum >= MAX_PR2_FILES)
-		return 0;//out of range
-
-	if(!pr2_num_open_files)
-		return 0;
-
-	if(!(pr2_fopen_files[fnum].handle))
-		return 0;
-	if(type < 0 || type >= sizeof(seek_origin) / sizeof(seek_origin[0]))
-		return 0;
-
-	return VFS_SEEK(pr2_fopen_files[fnum].handle, offset, seek_origin[type]);
+	if (!file || (unsigned)type >= ARRAY_LEN(origins)) {
+		return -1;
+	}
+	return VFS_SEEK(file->handle, offset, origins[type]);
 }
 
-intptr_t PF2_FS_TellFile(fileHandle_t fnum)
+static intptr_t PF2_FS_TellFile(fileHandle_t fnum)
 {
-	fnum--;
+	pr2_file_t *file = PR2_File(fnum);
 
-	if (fnum < 0 || fnum >= MAX_PR2_FILES)
-		return 0;//out of range
-
-	if(!pr2_num_open_files)
-		return 0;
-
-	if(!(pr2_fopen_files[fnum].handle))
-		return 0;
-
-	return VFS_TELL(pr2_fopen_files[fnum].handle);
+	return file ? VFS_TELL(file->handle) : -1;
 }
 
-intptr_t PF2_FS_WriteFile(char *dest, intptr_t quantity, fileHandle_t fnum)
+static int PF2_FS_WriteFile(const void *src, intptr_t quantity, fileHandle_t fnum)
 {
-	fnum--;
-	if (fnum < 0 || fnum >= MAX_PR2_FILES)
-		return 0;//out of range
+	pr2_file_t *file = PR2_File(fnum);
 
-	if(!pr2_num_open_files)
+	if (!file || file->accessmode == FS_READ_BIN || file->accessmode == FS_READ_TXT) {
 		return 0;
-
-	if(!(pr2_fopen_files[fnum].handle))
-		return 0;
-
-	return VFS_WRITE(pr2_fopen_files[fnum].handle, dest, quantity);
+	}
+	return VFS_WRITE(file->handle, src, quantity);
 }
 
-intptr_t PF2_FS_ReadFile(char *dest, intptr_t quantity, fileHandle_t fnum)
+static int PF2_FS_ReadFile(void *dest, intptr_t quantity, fileHandle_t fnum)
 {
-	fnum--;
-	if (fnum < 0 || fnum >= MAX_PR2_FILES)
-		return 0;//out of range
+	pr2_file_t *file = PR2_File(fnum);
 
-	if(!pr2_num_open_files)
+	if (!file || (file->accessmode != FS_READ_BIN && file->accessmode != FS_READ_TXT)) {
 		return 0;
-
-	if(!(pr2_fopen_files[fnum].handle))
-		return 0;
-
-	return VFS_READ(pr2_fopen_files[fnum].handle, dest, quantity, NULL);
+	}
+	return VFS_READ(file->handle, dest, quantity, NULL);
 }
 
 void PR2_FS_Restart(void)
 {
 	int i;
 
-	if(pr2_num_open_files)
-	{
-		for (i = 0; i < MAX_PR2_FILES; i++)
-		{
-			if(pr2_fopen_files[i].handle)
-			{
-				VFS_CLOSE(pr2_fopen_files[i].handle);
-				pr2_num_open_files--;
-				pr2_fopen_files[i].handle = NULL;
-			}
-		}
+	for (i = 1; i <= MAX_PR2_FILES; i++) {
+		PF2_FS_CloseFile(i);
 	}
-	if(pr2_num_open_files)
-		Sys_Error("PR2_fcloseall: pr2_num_open_files != 0");
-	pr2_num_open_files = 0;
-	memset(pr2_fopen_files,0,sizeof(pr2_fopen_files));
 }
 
 static int GetFileList_Compare (const void *p1, const void *p2)
