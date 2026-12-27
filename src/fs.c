@@ -146,12 +146,6 @@ static void FS_AddPathHandle(char *probablepath, searchpathfuncs_t *funcs, void 
 void FS_Dir_f (void);
 void FS_Locate_f (void);
 
-#ifdef EZQUAKE_CMDLINE_PARAMS_H
-// Debug command for comparing files.
-static void FS_DiffFile_f(void);
-#endif
-
-
 //============================================================================
 
 int FS_FileSeek(FILE *f, int64_t offset, int whence)
@@ -2352,7 +2346,6 @@ void FS_InitModuleFS (void)
 	Cmd_AddCommand("fs_locate", FS_Locate_f);
 	Cmd_AddCommand("fs_search", FS_ListFiles_f);
 #ifdef EZQUAKE_CMDLINE_PARAMS_H
-	Cmd_AddCommand("fs_diff", FS_DiffFile_f);
 	Cmd_AddLegacyCommand("path", "fs_path");
 	Cmd_AddLegacyCommand("dir", "fs_dir");
 	Cmd_AddLegacyCommand("locate", "fs_locate");
@@ -3536,80 +3529,6 @@ void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *par
 		if (!search->funcs->EnumerateFiles (search->handle, match, func, parm)) // is the element a pak file?
 			break;
 }
-
-#ifdef EZQUAKE_CMDLINE_PARAMS_H
-// DEBUG FUNCTION
-// ===============
-// FS_DiffFile_f
-// ===============
-// Premitive compare of two files
-// This allows verifing of the VFS
-// just use at a quake conosle fs_diff <file1> <file2>
-// where file1 is a OS based file & file2 is a file
-// placed in a zip, gzip, pak, pk3 etc
-static void FS_DiffFile_f(void)
-{
-	char buf1[CHUNK], buf2[CHUNK];
-	char *filename1, *filename2;
-	vfsfile_t *file1, *file2;
-	vfserrno_t err1, err2;
-	int differences = 0;
-	int bytes_read1, bytes_read2, bytes_total = 0;
-
-	if (Cmd_Argc() != 3) {
-		Com_Printf("Usage: %s filename1 filename2\n", Cmd_Argv(0));
-		return;
-	}
-
-	filename1 = Cmd_Argv(1);
-	filename2 = Cmd_Argv(2);
-
-	file1 = FS_OpenVFS(filename1, "rb", FS_NONE_OS);
-	if (file1 == NULL) {
-		Com_Printf("Unable to open %s\n", filename1);
-		return;
-	}
-	file2 = FS_OpenVFS(filename2, "rb", FS_NONE_OS);
-	if (file2 == NULL) {
-		Com_Printf("Unable to open %s\n", filename2);
-		return;
-	}
-
-	do {
-		int i;
-		bytes_read1 = VFS_READ(file1, buf1, sizeof(buf1), &err1);
-		bytes_read2 = VFS_READ(file2, buf2, sizeof(buf2), &err2);
-
-		if (bytes_read1 != bytes_read2) {
-			Com_Printf("%s: Filesizes seem different, assuming files differ\n", Cmd_Argv(0));
-			differences = 1;
-			goto end;
-		}
-
-		/* Check the bytes read */
-		for (i = 0; i < bytes_read1; i++, bytes_total++) {
-			if (buf1[i] != buf2[i]) {
-				differences = 1;
-				goto end;
-			}
-		}
-	} while (err1 != VFSERR_EOF && err2 != VFSERR_EOF);
-
-	if (err1 != err2) {
-		differences = 1;
-	}
-
-end:
-	if (!differences) {
-		Com_Printf("%s & %s match\n", filename1, filename2);
-	} else {
-		Com_Printf("%s & %s differ on byte %d\n", filename1, filename2, bytes_total);
-	}
-	VFS_CLOSE(file1);
-	VFS_CLOSE(file2);
-}
-
-#endif
 
 #ifdef SERVERONLY
 /*

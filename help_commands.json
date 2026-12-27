@@ -675,9 +675,6 @@
   "fraglogfile": {
     "description": "Enables logging of kills to a file.\nUseful for external frag polling programs.\nThe file name is frag_##.log"
   },
-  "fs_diff": {
-    "description": "Debug command: performs a byte-by-byte comparison of two files. Usage: `fs_diff <file1> <file2>`. Both files are opened with `FS_NONE_OS` -- that is, as direct OS paths (no VFS search path, no pak/zip extraction). Reports whether the files match or identifies the byte offset of the first difference."
-  },
   "fs_dir": {
     "description": "Lists files in the VFS under a given directory, with optional filtering and display options. Usage: `fs_dir <directory> [file_suffix] [hidedir] [hideext] [hidesize]`. `<directory>` is a path within the VFS search path; an optional `<file_suffix>` filters results to files with that extension. Display flags: hidedir removes the directory prefix from each filename; hideext strips the file extension; hidesize suppresses the file size column. Each matching entry is printed with its size in bytes unless hidesize is set. Legacy alias: `dir`."
   },
