@@ -36,8 +36,8 @@ typedef struct {
 	struct searchpath_s *search;
 	int             index;
 	char            rawname[MAX_OSPATH];
-	int             offset;
-	int             len;
+	int64_t         offset;
+	int64_t         len;
 } flocation_t;
 
 typedef struct {
@@ -151,17 +151,8 @@ qbool FSMMAP_IsMemoryMapped(vfsfile_t* file);
 extern searchpathfuncs_t doomwadfilefuncs;
 #endif //DOOMWADS
 
-// FS_FLocateFile return type.
-typedef enum
-{
-	FSLFRT_IFFOUND,			// return true if file found, false if not found.
-	FSLFRT_LENGTH,			// return file length if found, -1 if not found.
-	FSLFRT_DEPTH_OSONLY,	// return depth (no paks), 0x7fffffff if not found.
-	FSLFRT_DEPTH_ANYPATH	// return depth, 0x7fffffff if not found.
-} FSLF_ReturnType_e;
-
 void FS_FlushFSHash(void);
-int FS_FLocateFile(const char *filename, FSLF_ReturnType_e returntype, flocation_t *loc);
+qbool FS_FLocateFile(const char *filename, flocation_t *loc);
 qbool FS_FileInGameDir(const char *filename);
 qbool FS_GameDirFromGameParm(void);
 

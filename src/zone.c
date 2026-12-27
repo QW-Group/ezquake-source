@@ -89,6 +89,16 @@ static size_t	hunk_high_used;
 static qbool	hunk_tempactive;
 static size_t	hunk_tempmark;
 
+// Hunk_TempAlloc releases the previous temporary block before allocating.
+qbool Hunk_CanAlloc(size_t size, qbool temporary)
+{
+	size_t high = temporary && hunk_tempactive ? hunk_tempmark : hunk_high_used;
+	size_t overhead = HUNK_HEADER_SIZE + (temporary ? HUNK_TEMP_REDZONE : 0);
+
+	return size <= SIZE_MAX - overhead - 15 &&
+		Hunk_BlockSize(size, overhead) <= hunk_size - hunk_low_used - high;
+}
+
 static void Hunk_CheckBlock(const hunk_t *h, const byte *end)
 {
 	size_t remaining = end - (const byte *)h;

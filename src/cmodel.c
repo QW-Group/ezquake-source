@@ -1863,11 +1863,11 @@ int Mod_BSPX_FindDataEnd(vfsfile_t *vf)
 	dheader_t header;
 	bspx_header_t xheader;
 	bspx_lump_t xlump;
-	unsigned long len;
+	int64_t len;
 	int filesize, end, xofs, numlumps, i;
 
 	len = VFS_GETLEN(vf);
-	if (len > INT_MAX) {
+	if (len < 0 || len > INT_MAX) {
 		return -1;
 	}
 	filesize = (int)len;
@@ -1972,12 +1972,15 @@ static bspx_lump_t* CM_LoadBSPX(vfsfile_t *vf, dheader_t *header, bspx_header_t 
 {
 	bspx_lump_t* lump;
 	int xofs;
-	int read, lumpssize, filesize;
+	int read, lumpssize;
+	int64_t filesize = VFS_GETLEN(vf);
 
-	filesize = VFS_GETLEN(vf);
+	if (filesize < 0 || filesize > INT_MAX) {
+		return NULL;
+	}
 
 	// find end of last lump
-	xofs = CM_BSPX_FindOffset(header, filesize);
+	xofs = CM_BSPX_FindOffset(header, (int)filesize);
 	if (xofs < 0) {
 		return NULL;
 	}
@@ -2011,7 +2014,7 @@ static bspx_lump_t* CM_LoadBSPX(vfsfile_t *vf, dheader_t *header, bspx_header_t 
 		return NULL;
 	}
 
-	if (!CM_BSPX_LoadLumps(lump, xheader->numlumps, filesize)) {
+	if (!CM_BSPX_LoadLumps(lump, xheader->numlumps, (int)filesize)) {
 		return NULL;
 	}
 

@@ -86,6 +86,7 @@ void Memory_Init (void *buf, size_t size);
 
 void *Hunk_AllocName (size_t size, const char *name);
 
+qbool	Hunk_CanAlloc(size_t size, qbool temporary);
 size_t	Hunk_LowMark (void);
 void *Hunk_LowEnd (void);
 void Hunk_FreeToLowMark (size_t mark);

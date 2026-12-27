@@ -91,7 +91,7 @@ qbool SB_ListReadGameFile(const char *path, sb_list_input_t *list)
 	vfsfile_t *file = FS_OpenVFS(path, "rb", FS_GAME);
 	sb_file_lines_t lines = { 0 };
 	char block[4096], line[SB_LIST_LINE_SIZE];
-	unsigned long remaining;
+	int64_t remaining;
 	size_t length = 0;
 	qbool ok = false;
 
@@ -99,8 +99,11 @@ qbool SB_ListReadGameFile(const char *path, sb_list_input_t *list)
 		return false;
 	// VFS_GETS cannot distinguish a truncated archive entry from a final line.
 	remaining = VFS_GETLEN(file);
+	if (remaining < 0) {
+		goto done;
+	}
 	while (remaining) {
-		int wanted = (int)min(remaining, sizeof(block));
+		int wanted = (int)min(remaining, (int)sizeof(block));
 		int count = VFS_READ(file, block, wanted, NULL);
 		int i;
 
@@ -517,10 +520,17 @@ static qbool SB_ReadMountedCatalog(char **data, size_t *length)
 {
 	vfsfile_t *file = FS_OpenVFS("sb/sources.txt", "rb", FS_GAME);
 	size_t pos = 0;
+	int64_t size;
 
-	if (!file)
-		return !FS_FLocateFile("sb/sources.txt", FSLFRT_IFFOUND, NULL);
-	*length = VFS_GETLEN(file);
+	if (!file) {
+		return !FS_FLocateFile("sb/sources.txt", NULL);
+	}
+	size = VFS_GETLEN(file);
+	if (size < 0 || size > PTRDIFF_MAX) {
+		VFS_CLOSE(file);
+		return false;
+	}
+	*length = (size_t)size;
 	*data = malloc(*length ? *length : 1);
 	while (*data && pos < *length) {
 		int wanted = (int)min(*length - pos, 4096);

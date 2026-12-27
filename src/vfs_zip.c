@@ -311,7 +311,7 @@ static vfsfile_t *FSZIP_OpenVFS(void *handle, flocation_t *loc, char *mode)
 	vfsz->parent = zip;
 	vfsz->index = loc->index;
 	vfsz->startpos = zip->files[loc->index].filepos;
-	vfsz->length = loc->len;
+	vfsz->length = zip->files[loc->index].filelen;
 
 	vfsz->funcs.ReadBytes  = strcmp(mode, "rb") ? NULL : VFSZIP_ReadBytes;
 	vfsz->funcs.WriteBytes = strcmp(mode, "wb") ? NULL : VFSZIP_WriteBytes;

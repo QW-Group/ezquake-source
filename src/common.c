@@ -375,16 +375,22 @@ int COM_GetTempDir(char *buf, int bufsize)
 
 qbool COM_WriteToUniqueTempFileVFS(char* path, int path_buffer_size, const char* ext, vfsfile_t* input)
 {
-	size_t bytes = VFS_GETLEN(input);
-	byte* buffer = Q_malloc(bytes);
+	int bytes = VFS_SingleReadSize(input);
+	byte *buffer;
 	vfserrno_t err;
 	qbool result;
 
+	if (bytes < 0) {
+		return false;
+	}
+	buffer = Q_malloc(bytes ? bytes : 1);
 	if (!buffer) {
 		return false;
 	}
-	result = VFS_READ(input, buffer, (int)bytes, &err) == (int)bytes;
-	VFS_SEEK(input, 0, SEEK_SET);
+	result = !bytes || VFS_READ(input, buffer, bytes, &err) == bytes;
+	if (VFS_SEEK(input, 0, SEEK_SET)) {
+		result = false;
+	}
 
 	if (result) {
 		result = COM_WriteToUniqueTempFile(path, path_buffer_size, ext, buffer, bytes);

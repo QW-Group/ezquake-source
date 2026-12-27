@@ -53,10 +53,6 @@ typedef struct
 	vfsfile_t funcs; // <= must be at top/begining of struct
 
 	gzipfile_t *parent;
-
-	unsigned long startpos;
-	unsigned long length;
-	unsigned long currentpos;
 } vfsgzipfile_t;
 
 // FIXME:
@@ -150,10 +146,6 @@ static vfsfile_t *FSGZIP_OpenVFS(void *handle, flocation_t *loc, char *mode)
 	vfsgz = Q_calloc(1, sizeof(*vfsgz));
 	vfsgz->parent = gzip;
 	gzip->references++;
-
-	vfsgz->startpos   = loc->offset;
-	vfsgz->length     = loc->len;
-	vfsgz->currentpos = vfsgz->startpos;
 
 	vfsgz->funcs.ReadBytes  = strcmp(mode, "rb") ? NULL : VFSGZIP_ReadBytes;
 	vfsgz->funcs.WriteBytes = strcmp(mode, "wb") ? NULL : VFSGZIP_WriteBytes;

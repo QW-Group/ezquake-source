@@ -3409,10 +3409,17 @@ static qbool CL_Demo_Compress(char* qwdname)
 double		demostarttime;
 
 #ifdef WITH_ZIP
-//
-// [IN]		play_path = The compressed demo file that needs to be extracted to play it.
-// [RETURN]	The open file handle, or NULL on failure.
-//
+static qbool CL_OpenUnpackedDemo(void *data, size_t length)
+{
+	playbackfile = FSMMAP_OpenVFS(data, length);
+	if (!playbackfile) {
+		Q_free(data);
+		return false;
+	}
+	return true;
+}
+
+// Open a compressed demo and return its unpacked name on success.
 static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpacked_path_length)
 {
 	//
@@ -3437,8 +3444,7 @@ static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpa
 			unpacked_bytes = FS_GZipUnpackToMemory(packed_path, &unpacked_length);
 		}
 
-		if (unpacked_bytes) {
-			playbackfile = FSMMAP_OpenVFS(unpacked_bytes, unpacked_length);
+		if (unpacked_bytes && CL_OpenUnpackedDemo(unpacked_bytes, unpacked_length)) {
 			COM_StripExtension(play_path, unpacked_path, unpacked_path_length);
 			// If it doesn't have an extension, default to .mvd
 			if (!COM_FileExtension(unpacked_path)[0]) {
@@ -3469,15 +3475,11 @@ static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpa
 		// Try extracting the zip file.
 		unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip_file, inzip_path, false, false, NULL, &unpacked_length);
 
-		strlcpy(unpacked_path, COM_SkipPath(inzip_path), unpacked_path_length);
-
 		// Close the zip file.
 		FS_ZipUnpackCloseFile(zip_file);
 
-		if (unpacked_bytes != NULL) {
-			playbackfile = FSMMAP_OpenVFS(unpacked_bytes, unpacked_length);
-
-			// Successfully unpacked the demo.
+		if (unpacked_bytes && CL_OpenUnpackedDemo(unpacked_bytes, unpacked_length)) {
+			strlcpy(unpacked_path, COM_SkipPath(inzip_path), unpacked_path_length);
 			return true;
 		}
 
@@ -3984,6 +3986,7 @@ char *CL_Macro_DemoLength_f (void)
 
 static void CL_StartDemoCommand(void)
 {
+	int64_t len = 0;
 	keydest_t failure_dest = KeyDestStartupDemo(key_dest) ? key_console : key_dest;
 
 	char *real_name;
@@ -4075,29 +4078,29 @@ static void CL_StartDemoCommand(void)
 	}
 
 	if (playbackfile) {
-		DemoExtension_Load(playbackfile, name);
+		// Only demos loaded in a single VFS_READ need to fit in an int.
+		len = FSMMAP_IsMemoryMapped(playbackfile) ? VFS_GETLEN(playbackfile) : VFS_SingleReadSize(playbackfile);
+		if (len <= 0) {
+			VFS_CLOSE(playbackfile);
+			playbackfile = NULL;
+		}
+		else {
+			DemoExtension_Load(playbackfile, name);
+		}
 	}
 
 	// Read the file completely into memory
 	if (playbackfile && !FSMMAP_IsMemoryMapped(playbackfile)) {
-		unsigned long len;
-		void *buf;
-		vfsfile_t *mmap_file;
+		int size = (int)len;
+		void *buf = Q_malloc(size);
 
-		len = VFS_GETLEN(playbackfile);
-		buf = Q_malloc(len);
-
-		VFS_READ(playbackfile, buf, len, NULL);
-		if (!(mmap_file = FSMMAP_OpenVFS(buf, len))) 
-		{
-			// Couldn't create the memory file, just remove the buffer
+		if (buf && VFS_READ(playbackfile, buf, size, NULL) != size) {
 			Q_free(buf);
 		}
-		else 
-		{
-			// Close the file on disk now that we have read the file into memory
-			VFS_CLOSE(playbackfile);
-			playbackfile = mmap_file;
+		VFS_CLOSE(playbackfile);
+		playbackfile = buf ? FSMMAP_OpenVFS(buf, size) : NULL;
+		if (buf && !playbackfile) {
+			Q_free(buf);
 		}
 	}
 

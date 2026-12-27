@@ -81,6 +81,7 @@ typedef struct {
 void 			VFS_CLOSE  (struct vfsfile_s *vf);
 int64_t			VFS_TELL   (struct vfsfile_s *vf);
 int64_t			VFS_GETLEN (struct vfsfile_s *vf);
+int				VFS_SingleReadSize(vfsfile_t *vf);
 int				VFS_SEEK   (struct vfsfile_s *vf, int64_t pos, int whence);
 int				VFS_READ   (struct vfsfile_s *vf, void *buffer, int bytestoread, vfserrno_t *err);
 int				VFS_WRITE  (struct vfsfile_s *vf, const void *buffer, int bytestowrite);

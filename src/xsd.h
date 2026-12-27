@@ -88,6 +88,8 @@ void XSD_OnEndElement(xml_parser_stack_t *stack, const XML_Char *name);
 
 
 
+qbool XSD_ReadChunk(vfsfile_t *file, XML_Parser parser, int64_t *remaining);
+
 // load document, auto-recognizing its type, returns NULL in case of failure
 xml_t * XSD_LoadDocument(char *filename);
 
