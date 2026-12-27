@@ -794,7 +794,8 @@ void Mod_CheckAliasData(const model_t* mod, const void* data, int count, size_t 
 
 void Mod_LoadAliasModel(model_t *mod, void *buffer, int filesize, const char* loadname)
 {
-	int i, j, version, numframes, size, start, total;
+	int i, j, version, numframes;
+	size_t size, start, total;
 	const byte *buffer_end = (const byte *)buffer + filesize;
 	mdl_t *pinmodel;
 	stvert_t *pinstverts;

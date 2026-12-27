@@ -21,7 +21,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "common.h"
+#include <ctype.h>
 #include <limits.h>
+#include <stdint.h>
 #include <sys/stat.h>
 
 #ifdef _WIN32
@@ -793,6 +795,47 @@ char *COM_Argv(int arg)
 	}
 
 	return com_argv[arg];
+}
+
+// -mem takes precedence over -heapsize and -minmemory, regardless of order.
+size_t COM_HunkSize(size_t default_size)
+{
+	int arg = COM_CheckParm(cmdline_param_host_memory_mb);
+	size_t unit = 1024 * 1024;
+	size_t size = default_size;
+
+	if (!arg) {
+		arg = COM_CheckParm(cmdline_param_host_memory_kb);
+		unit = 1024;
+	}
+	if (arg) {
+		const char *value = COM_Argv(arg + 1);
+		const char *digits;
+		char *end;
+		unsigned long long count;
+		int base;
+
+		while (isspace((unsigned char)*value)) {
+			++value;
+		}
+		// Like Q_atoi, accept an optional plus before 0x and keep leading zeroes decimal.
+		digits = *value == '+' ? value + 1 : value;
+		base = digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X') ? 16 : 10;
+		errno = 0;
+		count = strtoull(value, &end, base);
+		if (value == end || *value == '-' || *end || errno == ERANGE || count > PTRDIFF_MAX / unit) {
+			Sys_Error("Invalid size for %s: %s", COM_Argv(arg), value);
+		}
+		size = (size_t)count * unit;
+	}
+	else if (COM_CheckParm(cmdline_param_host_memory_minimum)) {
+		size = MINIMUM_MEMORY;
+	}
+
+	if (size < MINIMUM_MEMORY) {
+		Sys_Error("Only %4.1f megs of memory reported, can't execute game", size / (float)0x100000);
+	}
+	return size;
 }
 
 void COM_ClearArgv(int arg)

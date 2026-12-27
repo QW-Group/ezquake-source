@@ -199,6 +199,7 @@ void COM_ClearArgv (int arg);
 void COM_AddParm (char *parm);
 void COM_InitArgv (int argc, char **argv);
 int COM_Argc (void);
+size_t COM_HunkSize(size_t default_size);
 int COM_CheckParm(cmdline_param_id parm_id);
 int COM_CheckParmOffset(cmdline_param_id parm_id, int offset);
 int COM_FindParm(const char* parm);
@@ -490,9 +491,9 @@ extern double	curtime; // not bounded or scaled, shared by local client and serv
 // host
 extern qbool host_initialized;
 extern qbool host_everything_loaded;
-extern int host_memsize;
+extern size_t host_memsize;
 
-void Host_Init (int argc, char **argv, int default_memsize);
+void Host_Init (int argc, char **argv, size_t default_memsize);
 void Host_ClearMemory (void);
 void Host_Shutdown (void);
 void Host_Frame (double time);

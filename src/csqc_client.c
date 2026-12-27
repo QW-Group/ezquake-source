@@ -52,8 +52,8 @@ PR1VM_UnLoad and removal of the commands.
 
 // Temp strings are garbage-collected: every string result is a heap copy padded to
 // a multiple of 4 bytes in a growable table, encoded as -(CSQC_TEMP_BASE + index) - a
-// range the shared PR1VM_GetString never resolves (NULL for num <= -2*MAX_PRSTR),
-// so only CSQC_Client_GetString decodes it. Strings are not overwritten by later
+// range reserved for map strings in the separate server VM. On the client,
+// only CSQC_Client_GetString decodes it. Strings are not overwritten by later
 // results; unreferenced ones are freed by CSQC_Client_StringGC after an outermost
 // VM call (conservative scan of the globals and the edict arena). strtbl/numstr
 // stay bound for the shared core but the client registers no strings in them.
@@ -1995,14 +1995,13 @@ CSQC_Client_GetString
 
 Bounded string reads of the client VM (untrusted downloaded csprogs.dat): a
 positive offset must lie inside the module's string block; anything beyond is a
-forged value and returns NULL (callers map it to ""/skip). The shared PR1VM_GetString
-stays unbounded (server/map strings live past numstrings), so the client bound
-lives here and is installed as vm->get_string.
+forged value and returns NULL (callers map it to ""/skip). The client installs
+this check as vm->get_string before using the shared PR1VM_GetString.
 =================
 */
 char *CSQC_Client_GetString(pr1vm_t *vm, int num)
 {
-	// GC'd temp strings live in a client-only range below the core's tables.
+	// Decode the client's GC'd strings before consulting the shared tables.
 	if (num <= -CSQC_TEMP_BASE) {
 		return vm ? CSQC_Client_TempString((const csqc_strpool_t *)vm->host_udata, num) : NULL;
 	}

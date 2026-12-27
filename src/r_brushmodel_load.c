@@ -316,7 +316,8 @@ static void Mod_CheckSubmodelTree(model_t *loadmodel, byte *reached, mnode_t *no
 // that they are E5BGR9, so it is set only while those are in use.
 static void Mod_LoadLighting(model_t* loadmodel, lump_t* l, byte* mod_base, bspx_header_t* bspx_header)
 {
-	int i, lit_ver, mark;
+	int i, lit_ver;
+	size_t mark;
 	byte *in, *out, *data;
 	char *litfilename;
 	int filesize;
@@ -525,11 +526,11 @@ static void Mod_AllocVisBuffers(model_t *model)
 	size_t rowbytes = (((size_t)model->numleafs + 31) >> 5) * 4;
 
 	if (rowbytes > INT_MAX)
-		Host_Error("Mod_AllocVisBuffers: visibility row exceeds allocator limit");
+		Host_Error("Mod_AllocVisBuffers: visibility row exceeds INT_MAX");
 	model->vis_rowbytes = (int)rowbytes;
-	model->vis_novis = (byte *)Hunk_AllocName((int)rowbytes, "r_novis");
-	model->vis_decompressed = (byte *)Hunk_AllocName((int)rowbytes, "r_visdec");
-	model->vis_merged = (byte *)Hunk_AllocName((int)rowbytes, "r_vismerge");
+	model->vis_novis = (byte *)Hunk_AllocName(rowbytes, "r_novis");
+	model->vis_decompressed = (byte *)Hunk_AllocName(rowbytes, "r_visdec");
+	model->vis_merged = (byte *)Hunk_AllocName(rowbytes, "r_vismerge");
 	memset(model->vis_novis, 0xff, rowbytes);
 }
 
@@ -1742,7 +1743,8 @@ static void Mod_LoadLeafsBSP2(model_t* loadmodel, lump_t* l, byte* mod_base)
 // Called from Mod_LoadModel()
 void Mod_LoadBrushModel(model_t *mod, void *buffer, int filesize)
 {
-	int i, mark;
+	int i;
+	size_t mark;
 	dheader_t *header;
 	dmodel_t *bm;
 	vec3_t normal;

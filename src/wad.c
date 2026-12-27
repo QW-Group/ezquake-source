@@ -283,7 +283,8 @@ void WAD3_LoadWadFile(const char *filename)
 {
 	lumpinfo_t *lumps, *lump_p;
 	wadinfo_t header;
-	int i, j, infotableofs, numlumps, lowmark;
+	int i, j, infotableofs, numlumps;
+	size_t lowmark;
 	vfsfile_t *file;
 	vfserrno_t err;
 

@@ -73,6 +73,17 @@ typedef struct md3_skin_list_entry_s {
 	struct md3_skin_list_entry_s* next;
 } md3_skin_list_entry_t;
 
+// The relocated model still stores signed 32-bit offsets in a larger hunk.
+static int MD3_HunkOffset(const void *base, const void *data)
+{
+	size_t offset = (const byte *)data - (const byte *)base;
+
+	if (offset > INT_MAX) {
+		Host_Error("Mod_LoadAlias3Model: model offset exceeds INT_MAX");
+	}
+	return (int)offset;
+}
+
 static void Mod_MD3LoadSkins(model_t* mod, md3Header_t* header, md3model_t* model)
 {
 	const char* alternative_names[] = { "default", "blue", "red", "green", "yellow" };
@@ -168,7 +179,7 @@ static void Mod_MD3LoadSkins(model_t* mod, md3Header_t* header, md3model_t* mode
 
 	header->numSkins = found_skins;
 
-	// the size of the table goes to Hunk_AllocName as an int
+	// Keep the skin table within the signed model offset range.
 	if (header->numSurfaces > INT_MAX / (int)sizeof(surfinf_t) / header->numSkins) {
 		while (skin_list) {
 			md3_skin_list_entry_t *next = skin_list->next;
@@ -180,7 +191,6 @@ static void Mod_MD3LoadSkins(model_t* mod, md3Header_t* header, md3model_t* mode
 
 	// Convert linked list to array so it's moveable & easier to access
 	surfinf_t* surface_info = Hunk_AllocName(sizeof(surfinf_t) * header->numSkins * header->numSurfaces, "md3surfinfo");
-	model->surfinf = (int)((intptr_t)surface_info - (intptr_t)model);
 	while (skin_list) {
 		md3_skin_list_entry_t* next = skin_list->next;
 		int surf_info_index = skin_list->skin_number * header->numSurfaces + skin_list->surface_number;
@@ -190,6 +200,7 @@ static void Mod_MD3LoadSkins(model_t* mod, md3Header_t* header, md3model_t* mode
 		Q_free(skin_list);
 		skin_list = next;
 	}
+	model->surfinf = MD3_HunkOffset(model, surface_info);
 }
 
 /*
@@ -268,7 +279,7 @@ static const char *Mod_MD3Validate(const byte *buffer, int filesize)
 			!MD3_RegionFits(LittleLong(surf->ofsXyzNormals), numverts, sizeof(md3XyzNormal_t), numframes, sizeof(md3Surface_t), surfsize)) {
 			return "has an invalid surface";
 		}
-		// Hunk_AllocName takes the size of the decoded vertices as an int
+		// Decoded vertices are indexed with int and located by a signed offset.
 		if ((size_t)numverts > INT_MAX / sizeof(ezMd3XyzNormal_t) / numframes || numtris > max_triangles - triangles) {
 			return "is too large";
 		}
@@ -292,7 +303,7 @@ static const char *Mod_MD3Validate(const byte *buffer, int filesize)
 
 void Mod_LoadAlias3Model(model_t *mod, void *buffer, int filesize)
 {
-	int start, total;
+	size_t start, total;
 	int numsurfs;
 	int surfn;
 
@@ -323,7 +334,7 @@ void Mod_LoadAlias3Model(model_t *mod, void *buffer, int filesize)
 
 	pheader = (md3model_t *)Hunk_AllocName(sizeof(md3model_t), "md3model");
 	mem = (md3Header_t *)Hunk_AllocName(filesize, "md3header");
-	pheader->md3model = (char *)mem - (char *)pheader;
+	pheader->md3model = MD3_HunkOffset(pheader, mem);
 	memcpy(mem, buffer, filesize);	//casually load the entire thing. As you do.
 
 	mem->ident = LittleLong(mem->ident);
@@ -344,7 +355,7 @@ void Mod_LoadAlias3Model(model_t *mod, void *buffer, int filesize)
 
 	pheader->numframes = mem->numFrames;
 	pheader->numtags = mem->numTags;
-	pheader->ofstags = pheader->md3model + mem->ofsTags;
+	pheader->ofstags = mem->numTags ? MD3_HunkOffset(pheader, (byte *)mem + mem->ofsTags) : 0;
 	for (fr = 0; fr < mem->numFrames; fr++) {
 		mFrame = ((md3Frame_t *)((char *)mem + mem->ofsFrames)) + fr;
 		for (j = 0; j < 3; j++) {
@@ -396,7 +407,7 @@ void Mod_LoadAlias3Model(model_t *mod, void *buffer, int filesize)
 
 			// swap all the vertices, convert to our format
 			vert = (md3XyzNormal_t *)((char *)surf + surf->ofsXyzNormals);
-			output_vert = (ezMd3XyzNormal_t*)Hunk_AllocName(surf->numVerts * surf->numFrames * sizeof(ezMd3XyzNormal_t), "md3normal");
+			output_vert = (ezMd3XyzNormal_t*)Hunk_AllocName(sizeof(*output_vert) * surf->numVerts * surf->numFrames, "md3normal");
 			for (j = 0; j < surf->numVerts * surf->numFrames; j++) {
 				vert[j].xyz[0] = LittleShort(vert[j].xyz[0]);
 				vert[j].xyz[1] = LittleShort(vert[j].xyz[1]);
@@ -413,7 +424,7 @@ void Mod_LoadAlias3Model(model_t *mod, void *buffer, int filesize)
 					output_vert[j].normal[2] = cos(output_vert[j].normal_lng);
 				}
 			}
-			surf->ofsXyzNormals = (char*)output_vert - (char*)surf;
+			surf->ofsXyzNormals = MD3_HunkOffset(surf, output_vert);
 
 			// a surface without shaders takes its textures from the .skin files
 			// and its own name, as one whose shader has no name

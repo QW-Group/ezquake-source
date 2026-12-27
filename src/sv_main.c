@@ -30,7 +30,7 @@ qbool       host_everything_loaded;	// true if OnChange() applied to every var, 
 double      curtime;			// not bounded or scaled, shared by local client and server.
 double      realtime;			// affected by pause, you should not use it unless it something like physics and such.
 
-static int  host_hunklevel;
+static size_t host_hunklevel;
 
 #else
 
@@ -4423,26 +4423,6 @@ void Host_ClearMemory (void)
 	Hunk_FreeToLowMark (host_hunklevel);
 }
 
-//memsize is the recommended amount of memory to use for hunk
-void Host_InitMemory (int memsize)
-{
-	int t;
-
-	if (SV_CommandLineUseMinimumMemory())
-		memsize = MINIMUM_MEMORY;
-
-	if ((t = SV_CommandLineHeapSizeMemoryKB()) != 0 && t + 1 < COM_Argc())
-		memsize = Q_atoi (COM_Argv(t + 1)) * 1024;
-
-	if ((t = SV_CommandLineHeapSizeMemoryMB()) != 0 && t + 1 < COM_Argc())
-		memsize = Q_atoi (COM_Argv(t + 1)) * 1024 * 1024;
-
-	if (memsize < MINIMUM_MEMORY)
-		Sys_Error ("Only %4.1f megs of memory reported, can't execute game", memsize / (float)0x100000);
-
-	Memory_Init (Q_malloc(memsize), memsize);
-}
-
 void Host_Error(char *error, ...)
 {
 	va_list args;
@@ -4454,16 +4434,17 @@ void Host_Error(char *error, ...)
 	SV_Error("%s", message);
 }
 
-void Host_Init (int argc, char **argv, int default_memsize)
+void Host_Init (int argc, char **argv, size_t default_memsize)
 {
-	extern int		hunk_size;
+	size_t memsize;
 	cvar_t			*v;
 
 	srand((unsigned)time(NULL));
 
 	COM_InitArgv (argc, argv);
 
-	Host_InitMemory (default_memsize);
+	memsize = COM_HunkSize(default_memsize);
+	Memory_Init(Q_malloc(memsize), memsize);
 
 	Cbuf_Init ();
 	Cmd_Init ();
@@ -4500,7 +4481,7 @@ void Host_Init (int argc, char **argv, int default_memsize)
 		Cvar_Set(v, v->string);
 	}
 
-	Con_Printf ("%4.1f megabyte heap\n", (float)hunk_size / (1024 * 1024));
+	Con_Printf ("%4.1f megabyte heap\n", (float)memsize / (1024 * 1024));
 	Con_Printf ("QuakeWorld Initialized\n");
 #ifndef	WWW_INTEGRATION
 	Con_Printf ("www authentication disabled (no curl support)\n");

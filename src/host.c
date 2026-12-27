@@ -54,12 +54,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 double		curtime;
 
-static int	host_hunklevel;
+static size_t host_hunklevel;
 static void	*host_membase;
 
 qbool	host_initialized;	// true if into command execution
 qbool	host_everything_loaded;	// true if OnChange() applied to every var, end of Host_Init()
-int		host_memsize;
+size_t	host_memsize;
 
 static jmp_buf 	host_abort;
 
@@ -513,28 +513,6 @@ void Host_Error (char *error, ...)
 	Host_Abort ();
 }
 
-//memsize is the recommended amount of memory to use for hunk
-void Host_InitMemory (int memsize)
-{
-	int t;
-
-	if (COM_CheckParm (cmdline_param_host_memory_minimum))
-		memsize = MINIMUM_MEMORY;
-
-	if ((t = COM_CheckParm (cmdline_param_host_memory_kb)) != 0 && t + 1 < COM_Argc())
-		memsize = Q_atoi (COM_Argv(t + 1)) * 1024;
-
-	if ((t = COM_CheckParm (cmdline_param_host_memory_mb)) != 0 && t + 1 < COM_Argc())
-		memsize = Q_atoi (COM_Argv(t + 1)) * 1024 * 1024;
-
-	if (memsize < MINIMUM_MEMORY)
-		Sys_Error ("Only %4.1f megs of memory reported, can't execute game", memsize / (float)0x100000);
-
-	host_memsize = memsize;
-	host_membase = Q_malloc (host_memsize);
-	Memory_Init (host_membase, host_memsize);
-}
-
 //Free hunk memory up to host_hunklevel
 //Can only be called when changing levels!
 void Host_ClearMemory (void)
@@ -707,7 +685,7 @@ void Startup_Place(void)
 	}
 }
 
-void Host_Init (int argc, char **argv, int default_memsize)
+void Host_Init (int argc, char **argv, size_t default_memsize)
 {
 	vfsfile_t *vf;
 	cvar_t *v;
@@ -745,7 +723,9 @@ void Host_Init (int argc, char **argv, int default_memsize)
 	// Early, as the shutdown after an error writes to the serverinfo; CL_Disconnect skips the write while it is NULL.
 	CL_InitServerinfo ();
 
-	Host_InitMemory (default_memsize);
+	host_memsize = COM_HunkSize(default_memsize);
+	host_membase = Q_malloc(host_memsize);
+	Memory_Init(host_membase, host_memsize);
 
 	Cbuf_Init ();
 	Cmd_Init ();

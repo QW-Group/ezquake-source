@@ -19,11 +19,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // zone.c - memory management
 
+#include <stdint.h>
+
 #ifdef SERVERONLY
 #include "qwsvdef.h"
 
-static void Cache_FreeLow(int new_low_hunk);
-static void Cache_FreeHigh(int new_high_hunk);
+static void Cache_FreeLow(size_t new_low_hunk);
+static void Cache_FreeHigh(size_t new_high_hunk);
 #else
 #include "common.h"
 #include "gl_model.h"
@@ -63,38 +65,49 @@ static void Cache_FreeHigh(int new_high_hunk);
 
 typedef struct {
 	int		sentinel;
-	int		size; // including sizeof(hunk_t), -1 = not allocated
+	size_t	size; // including the aligned header
 	char	name[8];
 } hunk_t;
 
-byte	*hunk_base;
-int		hunk_size;
+// The payload must stay 16-byte aligned even when hunk_t grows on 64-bit hosts.
+#define HUNK_HEADER_SIZE ((sizeof(hunk_t) + 15) & ~(size_t)15)
 
-int		hunk_low_used;
-int		hunk_high_used;
+static size_t Hunk_BlockSize(size_t bytes, size_t overhead)
+{
+	if (bytes > SIZE_MAX - overhead - 15) {
+		Sys_Error("Hunk_BlockSize: size overflow (%zu bytes)", bytes);
+	}
+	return (bytes + overhead + 15) & ~(size_t)15;
+}
 
-qbool	hunk_tempactive;
-int		hunk_tempmark;
+static byte	*hunk_base;
+static size_t	hunk_size;
 
-/*
-==============
-Hunk_Check
+static size_t	hunk_low_used;
+static size_t	hunk_high_used;
 
-Run consistency and sentinel trashing checks
-==============
-*/
+static qbool	hunk_tempactive;
+static size_t	hunk_tempmark;
+
+static void Hunk_CheckBlock(const hunk_t *h, const byte *end)
+{
+	size_t remaining = end - (const byte *)h;
+
+	if (remaining < HUNK_HEADER_SIZE || h->sentinel != HUNK_SENTINEL) {
+		Sys_Error("Hunk_Check: trashed sentinel");
+	}
+	if (h->size < HUNK_HEADER_SIZE || (h->size & 15) || h->size > remaining) {
+		Sys_Error("Hunk_Check: bad size");
+	}
+}
+
 void Hunk_Check(void)
 {
+	byte *end = hunk_base + hunk_low_used;
 	hunk_t *h;
 
-	for (h = (hunk_t *)hunk_base; (byte *)h != hunk_base + hunk_low_used;) {
-		if (h->sentinel != HUNK_SENTINEL) {
-			Sys_Error("Hunk_Check: trashed sentinel");
-		}
-		if (h->size < 16 || h->size + (byte *)h - hunk_base > hunk_size) {
-			Sys_Error("Hunk_Check: bad size");
-		}
-		h = (hunk_t *)((byte *)h + h->size);
+	for (h = (hunk_t *)hunk_base; (byte *)h != end; h = (hunk_t *)((byte *)h + h->size)) {
+		Hunk_CheckBlock(h, end);
 	}
 }
 
@@ -109,8 +122,8 @@ Otherwise, allocations with the same name will be totaled up before printing.
 void Hunk_Print(qbool all)
 {
 	hunk_t  *h, *next, *endlow, *starthigh, *endhigh;
-	int     sum;
-	int     totalblocks;
+	size_t  sum;
+	size_t  totalblocks;
 	char    name[9];
 
 	name[8] = 0;
@@ -122,14 +135,14 @@ void Hunk_Print(qbool all)
 	starthigh = (hunk_t *)(hunk_base + hunk_size - hunk_high_used);
 	endhigh = (hunk_t *)(hunk_base + hunk_size);
 
-	Con_Printf("          :%8i total hunk size\n", hunk_size);
+	Con_Printf("          :%8zu total hunk size\n", hunk_size);
 	Con_Printf("-------------------------\n");
 
 	while (1) {
 		// skip to the high hunk if done with low hunk
 		if (h == endlow) {
 			Con_Printf("-------------------------\n");
-			Con_Printf("        :%8ikb REMAINING\n", (hunk_size - hunk_low_used - hunk_high_used) / 1024);
+			Con_Printf("        :%8zukb REMAINING\n", (hunk_size - hunk_low_used - hunk_high_used) / 1024);
 			Con_Printf("-------------------------\n");
 			h = starthigh;
 		}
@@ -139,14 +152,7 @@ void Hunk_Print(qbool all)
 			break;
 		}
 
-		// run consistency checks
-		if (h->sentinel != HUNK_SENTINEL) {
-			Sys_Error("Hunk_Print: trashed sentinel");
-		}
-		if (h->size < 16 || h->size + (byte *)h - hunk_base > hunk_size) {
-			Sys_Error("Hunk_Print: bad size");
-		}
-
+		Hunk_CheckBlock(h, (byte *)(h < endlow ? endlow : endhigh));
 		next = (hunk_t *)((byte *)h + h->size);
 		totalblocks++;
 		sum += h->size;
@@ -154,13 +160,13 @@ void Hunk_Print(qbool all)
 		// print the single block
 		memcpy(name, h->name, 8);
 		if (all) {
-			Con_Printf("%8p :%8i %8s\n", h, h->size, name);
+			Con_Printf("%8p :%8zu %8s\n", h, h->size, name);
 		}
 
 		// print the total
 		if (next == endlow || next == endhigh || strncmp(h->name, next->name, 8)) {
 			if (!all) {
-				Con_Printf("          :%8ikb %8s (TOTAL)\n", sum / 1024, name);
+				Con_Printf("          :%8zukb %8s (TOTAL)\n", sum / 1024, name);
 			}
 			sum = 0;
 		}
@@ -169,8 +175,8 @@ void Hunk_Print(qbool all)
 	}
 
 	Con_Printf("-------------------------\n");
-	Con_Printf("%8i total blocks\n", totalblocks);
-	Con_Printf("High used %i, low used %i\n", hunk_high_used, hunk_low_used);
+	Con_Printf("%8zu total blocks\n", totalblocks);
+	Con_Printf("High used %zu, low used %zu\n", hunk_high_used, hunk_low_used);
 }
 
 void Hunk_Print_f(void)
@@ -185,7 +191,7 @@ void Hunk_Print_f(void)
 Hunk_AllocName
 ===================
 */
-void *Hunk_AllocName(int size, const char *name)
+void *Hunk_AllocName(size_t size, const char *name)
 {
 	hunk_t *h;
 
@@ -193,11 +199,7 @@ void *Hunk_AllocName(int size, const char *name)
 	Hunk_Check();
 #endif
 
-	if (size < 0) {
-		Sys_Error("Hunk_AllocName: bad size: %i", size);
-	}
-
-	size = sizeof(hunk_t) + ((size + 15) & ~15);
+	size = Hunk_BlockSize(size, HUNK_HEADER_SIZE);
 
 	if (hunk_size - hunk_low_used - hunk_high_used < size) {
 		if ((int)developer.value)
@@ -223,10 +225,10 @@ void *Hunk_AllocName(int size, const char *name)
 	h->sentinel = HUNK_SENTINEL;
 	strlcpy(h->name, name, sizeof(h->name));
 
-	return (void *)(h + 1);
+	return (byte *)h + HUNK_HEADER_SIZE;
 }
 
-int	Hunk_LowMark(void)
+size_t	Hunk_LowMark(void)
 {
 	return hunk_low_used;
 }
@@ -237,25 +239,25 @@ void *Hunk_LowEnd(void)
 	return hunk_base + hunk_low_used;
 }
 
-void Hunk_FreeToLowMark(int mark)
+void Hunk_FreeToLowMark(size_t mark)
 {
-	if (mark < 0 || mark > hunk_low_used) {
-		Sys_Error("Hunk_FreeToLowMark: bad mark %i, hunk_low_used = %i", mark, hunk_low_used);
+	if (mark > hunk_low_used) {
+		Sys_Error("Hunk_FreeToLowMark: bad mark %zu, hunk_low_used = %zu", mark, hunk_low_used);
 	}
 	memset(hunk_base + mark, 0, hunk_low_used - mark);
 	Hunk_Poison(hunk_base + mark, hunk_low_used - mark);
 	hunk_low_used = mark;
 }
 
-static int Hunk_HighMark(void)
+static size_t Hunk_HighMark(void)
 {
 	return hunk_high_used;
 }
 
-static void Hunk_FreeToHighMark(int mark)
+static void Hunk_FreeToHighMark(size_t mark)
 {
-	if (mark < 0 || mark > hunk_high_used) {
-		Sys_Error("Hunk_FreeToHighMark: bad mark %i", mark);
+	if (mark > hunk_high_used) {
+		Sys_Error("Hunk_FreeToHighMark: bad mark %zu", mark);
 	}
 	Hunk_Unpoison(hunk_base + hunk_size - hunk_high_used, hunk_high_used - mark);
 	memset(hunk_base + hunk_size - hunk_high_used, 0, hunk_high_used - mark);
@@ -268,20 +270,16 @@ static void Hunk_FreeToHighMark(int mark)
 Hunk_HighAllocName
 ===================
 */
-static void *Hunk_HighAllocName(int size, char *name)
+static void *Hunk_HighAllocName(size_t size, char *name)
 {
 	hunk_t *h;
-	int requested = size;
-
-	if (size < 0) {
-		Sys_Error("Hunk_HighAllocName: bad size: %i", size);
-	}
+	size_t requested = size;
 
 #ifdef PARANOID
 	Hunk_Check();
 #endif
 
-	size = sizeof(hunk_t) + ((size + 15)&~15) + HUNK_TEMP_REDZONE;
+	size = Hunk_BlockSize(size, HUNK_HEADER_SIZE + HUNK_TEMP_REDZONE);
 
 	if (hunk_size - hunk_low_used - hunk_high_used < size) {
 #ifdef SERVERONLY
@@ -301,9 +299,9 @@ static void *Hunk_HighAllocName(int size, char *name)
 	h->size = size;
 	h->sentinel = HUNK_SENTINEL;
 	strlcpy(h->name, name, sizeof(h->name));
-	Hunk_Poison((byte *)(h + 1) + requested, size - (int)sizeof(hunk_t) - requested);
+	Hunk_Poison((byte *)h + HUNK_HEADER_SIZE + requested, size - HUNK_HEADER_SIZE - requested);
 
-	return (void *)(h + 1);
+	return (byte *)h + HUNK_HEADER_SIZE;
 }
 
 /*
@@ -330,7 +328,7 @@ Hunk_TempAlloc
 Return space from the top of the hunk
 =================
 */
-void *Hunk_TempAlloc(int size)
+void *Hunk_TempAlloc(size_t size)
 {
 	void *buf;
 
@@ -350,7 +348,7 @@ Hunk_TempAllocMore
 Return space after any previous temporary allocation without clearing first.
 =================
 */
-void *Hunk_TempAllocMore(int size)
+void *Hunk_TempAllocMore(size_t size)
 {
 	if (!hunk_tempactive)
 		return Hunk_TempAlloc(size);
@@ -368,14 +366,14 @@ CACHE MEMORY
 */
 
 typedef struct cache_system_s {
-	int                     size; // including this header
+	size_t                  size; // including this header
 	cache_user_t*           user;
 	char                    name[16];
 	struct cache_system_s   *prev, *next;
 	struct cache_system_s   *lru_prev, *lru_next; // for LRU flushing
 } cache_system_t;
 
-cache_system_t* Cache_TryAlloc(int size, qbool nobottom);
+cache_system_t* Cache_TryAlloc(size_t size, qbool nobottom);
 
 cache_system_t cache_head;
 
@@ -409,7 +407,7 @@ Cache_FreeLow
 Throw things out until the hunk can be expanded to the given point
 ============
 */
-void Cache_FreeLow(int new_low_hunk)
+void Cache_FreeLow(size_t new_low_hunk)
 {
 	cache_system_t* c;
 
@@ -432,7 +430,7 @@ Cache_FreeHigh
 Throw things out until the hunk can be expanded to the given point
 ============
 */
-void Cache_FreeHigh(int new_high_hunk)
+void Cache_FreeHigh(size_t new_high_hunk)
 {
 	cache_system_t *c, *prev;
 
@@ -479,6 +477,12 @@ void Cache_MakeLRU(cache_system_t* cs)
 	cache_head.lru_next = cs;
 }
 
+// A growing hunk can overlap a cached block while Cache_Move looks for space.
+static qbool Cache_HasSpace(const byte *start, const byte *end, size_t size)
+{
+	return start <= end && (size_t)(end - start) >= size;
+}
+
 /*
 ============
 Cache_TryAlloc
@@ -487,14 +491,14 @@ Looks for a free block of memory between the high and low hunk marks
 Size should already include the header and padding
 ============
 */
-cache_system_t* Cache_TryAlloc(int size, qbool nobottom)
+cache_system_t* Cache_TryAlloc(size_t size, qbool nobottom)
 {
 	cache_system_t *cs, *new_block;
 
 	// is the cache completely empty?
 	if (!nobottom && cache_head.prev == &cache_head) {
 		if (hunk_size - hunk_high_used - hunk_low_used < size) {
-			Sys_Error("Cache_TryAlloc: %i is greater than free hunk", size);
+			Sys_Error("Cache_TryAlloc: %zu is greater than free hunk", size);
 		}
 
 		new_block = (cache_system_t*)(hunk_base + hunk_low_used);
@@ -514,7 +518,7 @@ cache_system_t* Cache_TryAlloc(int size, qbool nobottom)
 
 	do {
 		if (!nobottom || cs != cache_head.next) {
-			if ((byte*)cs - (byte*)new_block >= size) {
+			if (Cache_HasSpace((byte*)new_block, (byte*)cs, size)) {
 				// found space
 				memset(new_block, 0, sizeof(*new_block));
 				new_block->size = size;
@@ -536,7 +540,7 @@ cache_system_t* Cache_TryAlloc(int size, qbool nobottom)
 	} while (cs != &cache_head);
 
 	// try to allocate one at the very end
-	if (hunk_base + hunk_size - hunk_high_used - (byte*)new_block >= size) {
+	if (Cache_HasSpace((byte*)new_block, hunk_base + hunk_size - hunk_high_used, size)) {
 		memset(new_block, 0, sizeof(*new_block));
 		new_block->size = size;
 
@@ -676,7 +680,7 @@ void* Cache_Check(cache_user_t* c)
 Cache_Alloc
 ==============
 */
-void* Cache_Alloc(cache_user_t* c, int size, const char* name)
+void* Cache_Alloc(cache_user_t* c, size_t size, const char* name)
 {
 	cache_system_t* cs;
 
@@ -684,11 +688,11 @@ void* Cache_Alloc(cache_user_t* c, int size, const char* name)
 		Sys_Error("Cache_Alloc: already allocated");
 	}
 
-	if (size <= 0) {
-		Sys_Error("Cache_Alloc: size %i", size);
+	if (!size) {
+		Sys_Error("Cache_Alloc: size %zu", size);
 	}
 
-	size = (size + sizeof(cache_system_t) + 15) & ~15;
+	size = Hunk_BlockSize(size, sizeof(cache_system_t));
 
 	// find memory for it
 	while (1) {
@@ -721,12 +725,16 @@ void* Cache_Alloc(cache_user_t* c, int size, const char* name)
 Memory_Init
 ========================
 */
-void Memory_Init(void *buf, int size)
+void Memory_Init(void *buf, size_t size)
 {
-	hunk_base = (byte *)buf;
-	// High allocations are carved down from the end in multiples of 16 bytes,
-	// so the end needs the same alignment as the start.
-	hunk_size = size & ~15;
+	// Align both ends, including when a debug allocator prepends its own header.
+	size_t padding = (16 - ((uintptr_t)buf & 15)) & 15;
+
+	if (size < padding || size > PTRDIFF_MAX) {
+		Sys_Error("Memory_Init: invalid hunk size %zu", size);
+	}
+	hunk_base = (byte *)buf + padding;
+	hunk_size = (size - padding) & ~(size_t)15;
 	hunk_low_used = 0;
 	hunk_high_used = 0;
 	Hunk_Poison(hunk_base, hunk_size);

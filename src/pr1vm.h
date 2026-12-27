@@ -84,12 +84,17 @@ struct pr1vm_s {
 
 	// Per-instance string tables, held as pointers to the owner's storage:
 	//   server instance -> the global pr_strtbl/pr_newstrtbl/num_prstr
-	//     (bound in PR1VM_BindServer);
+	//     (bound in PR1VM_CommitServer);
 	//   client instance -> its own arrays (bound on load).
-	// PR1VM_Get/SetString use only these, with no VM-type condition.
 	char **strtbl;
 	char **newstrtbl;
 	int *numstr;
+
+	// Only map and save strings beyond the signed offset range need a table.
+	// The server hunk owns the text.
+	char **map_strings;
+	size_t num_map_strings;
+	size_t map_string_capacity;
 
 	// Host interface: callbacks receive a ready string.
 	void (*host_error)(pr1vm_t *vm, const char *msg);
@@ -98,8 +103,7 @@ struct pr1vm_s {
 
 	// Optional string accessor for the interpreter string ops. The client VM
 	// installs a bounded one for untrusted csprogs; the server leaves it NULL
-	// and uses PR1VM_GetString, which must not bound positive offsets since map
-	// strings live beyond progs->numstrings.
+	// and uses PR1VM_GetString for the server's string tables.
 	char *(*get_string)(pr1vm_t *vm, int num);
 
 	// Optional OP_STATE handler. NULL (server) uses the classic fixed
@@ -136,8 +140,8 @@ void PR1VM_Reset(pr1vm_t *vm);
 // BindServer may run on a nested (recursive) PR_ExecuteProgram.
 void PR1VM_BindServer(pr1vm_t *vm);
 // Detach the instance from the module: restore the classic context if still
-// attached, free the builtin tables and zero everything except host_error,
-// host_print and host_udata.
+// attached, free the builtin and map string tables and zero everything
+// except host_error, host_print and host_udata.
 void PR1VM_UnLoad(pr1vm_t *vm);
 
 // If this instance is the active one, put the classic pr_globals/g_active back

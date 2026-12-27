@@ -20,6 +20,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef __ZONE_H__
 #define __ZONE_H__
 
+#include <stddef.h>
+
 /*
  memory allocation
 
@@ -80,17 +82,17 @@ startup hunk allocations
 
 */
 
-void Memory_Init (void *buf, int size);
+void Memory_Init (void *buf, size_t size);
 
-void *Hunk_AllocName (int size, const char *name);
+void *Hunk_AllocName (size_t size, const char *name);
 
-int	Hunk_LowMark (void);
+size_t	Hunk_LowMark (void);
 void *Hunk_LowEnd (void);
-void Hunk_FreeToLowMark (int mark);
+void Hunk_FreeToLowMark (size_t mark);
 
 void Hunk_TempFlush(void);
-void *Hunk_TempAlloc (int size);
-void *Hunk_TempAllocMore(int size);
+void *Hunk_TempAlloc (size_t size);
+void *Hunk_TempAllocMore(size_t size);
 
 void Hunk_Check (void);
 
@@ -108,7 +110,7 @@ void *Cache_Check (cache_user_t *c);
 
 void Cache_Free(cache_user_t *c);
 
-void *Cache_Alloc (cache_user_t *c, int size, const char *name);
+void *Cache_Alloc (cache_user_t *c, size_t size, const char *name);
 // Returns NULL if all purgeable data was tossed and there still
 // wasn't enough room.
 
