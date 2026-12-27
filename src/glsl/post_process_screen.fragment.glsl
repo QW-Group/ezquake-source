@@ -51,6 +51,19 @@ vec4 sampleOverlay(void)
 }
 #endif // EZ_POSTPROCESS_OVERLAY
 
+#if defined(EZ_POSTPROCESS_OVERLAY) && defined(EZ_POSTPROCESS_PALETTE)
+vec3 hudGamma(vec4 hud)
+{
+	// The colour is multiplied by alpha. Additive images leave more colour than alpha.
+	float scale = max(hud.a, max(hud.r, max(hud.g, hud.b)));
+
+	if (scale <= 0.0 || (hud_gamma == 1.0 && hud_contrast == 1.0)) {
+		return hud.rgb;
+	}
+	return pow(min(hud.rgb / scale * hud_contrast, 1.0), vec3(hud_gamma)) * scale;
+}
+#endif
+
 void main()
 {
 	vec4 result = sampleBase();
@@ -62,19 +75,18 @@ void main()
 #ifdef EZ_POSTPROCESS_PALETTE
 	// apply blend to the 3D view, under the HUD
 	result.rgb = result.rgb * v_blend.a + v_blend.rgb;
+
+	// apply contrast and gamma, clamped as a bright view would shine through the HUD
+	result = vec4(min(pow(result.rgb * contrast, vec3(gamma)), 1.0), 1);
 #endif
+
 #ifdef EZ_POSTPROCESS_OVERLAY
 	vec4 add = sampleOverlay();
+#ifdef EZ_POSTPROCESS_PALETTE
+	add.rgb = hudGamma(add);
+#endif
 	result *= 1 - add.a;
 	result += add;
-#endif
-
-#ifdef EZ_POSTPROCESS_PALETTE
-	// apply contrast
-	result = vec4(result.rgb * contrast, 1);
-
-	// apply gamma
-	result = vec4(pow(result.rgb, vec3(gamma)), 1);
 #endif
 
 	frag_colour = result;

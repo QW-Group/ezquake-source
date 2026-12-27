@@ -35,8 +35,9 @@ typedef struct uniform_block_frame_constants_s {
 	// turb settings
 	float skySpeedscale;
 	float skySpeedscale2;
-	float r_farclip_unused;                  // NO LONGER USED, replace
-	float padding;
+	// gamma of the HUD layer
+	float hud_gamma;
+	float hud_contrast;
 
 	// animated skybox
 	vec3_t windDir;

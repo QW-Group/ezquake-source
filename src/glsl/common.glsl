@@ -31,8 +31,9 @@ EZ_SSBO_LAYOUT(std140, EZQ_GL_BINDINGPOINT_FRAMECONSTANTS) uniform GlobalState {
 	// sky
 	float skySpeedscale;
 	float skySpeedscale2;
-	float r_farclip_unused;              // Replace
-	float padding;
+	// gamma of the HUD layer
+	float hud_gamma;
+	float hud_contrast;
 
 	// animated skybox
 	vec4  skyWind;

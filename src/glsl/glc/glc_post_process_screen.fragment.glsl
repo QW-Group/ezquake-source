@@ -10,6 +10,8 @@ uniform sampler2D overlay;
 uniform float gamma;
 uniform vec4 v_blend;
 uniform float contrast;
+uniform float hud_gamma;
+uniform float hud_contrast;
 uniform float r_inv_width;
 uniform float r_inv_height;
 
@@ -51,6 +53,18 @@ vec4 sampleBase(void)
 #endif
 }
 
+#if defined(EZ_POSTPROCESS_OVERLAY) && defined(EZ_POSTPROCESS_PALETTE)
+vec3 hudGamma(vec4 hud)
+{
+	// The colour is multiplied by alpha. Additive images leave more colour than alpha.
+	float scale = max(hud.a, max(hud.r, max(hud.g, hud.b)));
+
+	if (scale <= 0.0 || (hud_gamma == 1.0 && hud_contrast == 1.0)) {
+		return hud.rgb;
+	}
+	return pow(min(hud.rgb / scale * hud_contrast, 1.0), vec3(hud_gamma)) * scale;
+}
+#endif
 
 void main()
 {
@@ -59,20 +73,18 @@ void main()
 #ifdef EZ_POSTPROCESS_PALETTE
 	// apply blend to the 3D view, under the HUD
 	frag_colour.rgb = frag_colour.rgb * v_blend.a + v_blend.rgb;
+
+	// apply contrast and gamma, clamped as a bright view would shine through the HUD
+	frag_colour = vec4(min(pow(frag_colour.rgb * contrast, vec3(gamma)), 1.0), 1);
 #endif
 
 #ifdef EZ_POSTPROCESS_OVERLAY
 	vec4 add = texture2D(overlay, TextureCoord);
+#ifdef EZ_POSTPROCESS_PALETTE
+	add.rgb = hudGamma(add);
+#endif
 	frag_colour *= 1 - add.a;
 	frag_colour += add;
-#endif
-
-#ifdef EZ_POSTPROCESS_PALETTE
-	// apply contrast
-	frag_colour = vec4(frag_colour.rgb * contrast, 1);
-
-	// apply gamma
-	frag_colour = vec4(pow(frag_colour.rgb, vec3(gamma)), 1);
 #endif
 
 	gl_FragColor = frag_colour;

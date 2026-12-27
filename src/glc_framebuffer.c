@@ -132,8 +132,11 @@ void GLC_RenderFramebuffers(void)
 			v_blend[2] * blend_alpha,
 			1 - blend_alpha
 		};
+		extern cvar_t vid_framebuffer_hud_gamma, vid_framebuffer_hud_contrast;
 		float gamma = bound(0.3, v_gamma.value, 3);
 		float contrast = bound(1, v_contrast.value, 3);
+		float hud_gamma = bound(0.3, vid_framebuffer_hud_gamma.value, 3);
+		float hud_contrast = bound(1, vid_framebuffer_hud_contrast.value, 3);
 
 		if (R_OldGammaBehaviour()) {
 			extern float vid_gamma;
@@ -147,6 +150,8 @@ void GLC_RenderFramebuffers(void)
 		R_ProgramUniform1f(r_program_uniform_post_process_glc_gamma, gamma);
 		R_ProgramUniform4fv(r_program_uniform_post_process_glc_v_blend, blend_values);
 		R_ProgramUniform1f(r_program_uniform_post_process_glc_contrast, contrast);
+		R_ProgramUniform1f(r_program_uniform_post_process_glc_hud_gamma, hud_gamma);
+		R_ProgramUniform1f(r_program_uniform_post_process_glc_hud_contrast, hud_contrast);
 		R_ProgramUniform1f(r_program_uniform_post_process_glc_r_inv_width, 1.0f / (float)VID_ScaledWidth3D());
 		R_ProgramUniform1f(r_program_uniform_post_process_glc_r_inv_height, 1.0f / (float)VID_ScaledHeight3D());
 		R_ApplyRenderingState(r_state_default_2d);

@@ -237,6 +237,8 @@ cvar_t vid_framebuffer_smooth      = {"vid_framebuffer_smooth",        "1",     
 cvar_t vid_framebuffer_sshotmode   = {"vid_framebuffer_sshotmode",     "0" };
 cvar_t vid_framebuffer_multisample = {"vid_framebuffer_multisample",   "0" };
 cvar_t vid_framebuffer_fxaa        = {"vid_framebuffer_fxaa",          "0" };
+cvar_t vid_framebuffer_hud_gamma    = {"vid_framebuffer_hud_gamma",     "1" };
+cvar_t vid_framebuffer_hud_contrast = {"vid_framebuffer_hud_contrast",  "1" };
 
 //
 // function declaration
@@ -1077,6 +1079,8 @@ void VID_RegisterCvars(void)
 	Cvar_Register(&vid_framebuffer_scale);
 	Cvar_Register(&vid_framebuffer_hdr_tonemap);
 	Cvar_Register(&vid_framebuffer_smooth);
+	Cvar_Register(&vid_framebuffer_hud_gamma);
+	Cvar_Register(&vid_framebuffer_hud_contrast);
 	Cvar_Register(&vid_framebuffer_sshotmode);
 	Cvar_Register(&vid_framebuffer_multisample);
 	Cvar_Register(&vid_framebuffer_fxaa);
