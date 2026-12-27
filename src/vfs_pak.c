@@ -154,7 +154,6 @@ static vfsfile_t *FSPAK_OpenVFS(void *handle, flocation_t *loc, char *mode)
 	vfsp->funcs.Tell		  = VFSPAK_Tell;
 	vfsp->funcs.GetLen	      = VFSPAK_GetLen;
 	vfsp->funcs.Close	      = VFSPAK_Close;
-	vfsp->funcs.Flush         = NULL;
 	if (loc->search)
 		vfsp->funcs.copyprotected = loc->search->copyprotected;
 

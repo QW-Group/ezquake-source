@@ -1098,12 +1098,6 @@ int VFS_WRITE (struct vfsfile_s *vf, const void *buffer, int bytestowrite) {
 	return vf->WriteBytes(vf, buffer, bytestowrite);
 }
 
-void VFS_FLUSH (struct vfsfile_s *vf) {
-	assert(vf);
-	if(vf->Flush)
-		vf->Flush(vf);
-}
-
 // return null terminated string
 char *VFS_GETS(struct vfsfile_s *vf, char *buffer, int buflen)
 {

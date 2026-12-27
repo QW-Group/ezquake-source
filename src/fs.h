@@ -58,7 +58,6 @@ typedef struct vfsfile_s {
 	int64_t (*Tell) (struct vfsfile_s *file);
 	int64_t (*GetLen) (struct vfsfile_s *file);	// Could give some lag
 	void (*Close) (struct vfsfile_s *file);
-	void (*Flush) (struct vfsfile_s *file);
 	qbool seekingisabadplan;
 	qbool copyprotected;							// File found was in a pak
 } vfsfile_t;
@@ -85,7 +84,6 @@ int				VFS_SingleReadSize(vfsfile_t *vf);
 int				VFS_SEEK   (struct vfsfile_s *vf, int64_t pos, int whence);
 int				VFS_READ   (struct vfsfile_s *vf, void *buffer, int bytestoread, vfserrno_t *err);
 int				VFS_WRITE  (struct vfsfile_s *vf, const void *buffer, int bytestowrite);
-void			VFS_FLUSH  (struct vfsfile_s *vf);
 char		   *VFS_GETS   (struct vfsfile_s *vf, char *buffer, int buflen);
 				// return null terminated string
 

@@ -260,7 +260,6 @@ vfsfile_t *FS_OpenTCP(char *name)
 		memset(newf, 0, sizeof(tcpfile_t));
 		newf->sock				= sock;
 		newf->funcs.Close		= VFSTCP_Close;
-		newf->funcs.Flush		= NULL;
 		newf->funcs.GetLen		= VFSTCP_GetLen;
 		newf->funcs.ReadBytes	= VFSTCP_ReadBytes;
 		newf->funcs.Seek		= VFSTCP_Seek;
