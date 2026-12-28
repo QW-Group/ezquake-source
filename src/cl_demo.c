@@ -87,10 +87,7 @@ unsigned char stream_buffer[1024 * 256];  // Playback buffer (qtv only).
 int     stream_buffer_cnt = 0;            // How many bytes we've have in playback buffer.
 qbool   stream_buffer_eof = false;        // Have we reached the end of the playback buffer?
 
-//
-// Vars related to QIZMO compressed demos.
-// (Only available in Win32 since we need to use an external app)
-//
+// QWDTools still uses the original Qizmo process helpers.
 typedef enum {
 	qizmo_not_running,
 	qizmo_still_active,
@@ -104,21 +101,15 @@ typedef int (*qwz_fn_t)(const void *, size_t, qwz_buffer_t *);
 static void CL_Demo_RemoveQWD(void);
 static void CL_Demo_GetCompressedName(char* cdemo_name);
 static void CL_Demo_RemoveCompressed(void);
-static void StopQWZPlayback(void);
 static qbool CL_Demo_Compress(char* qwdname);
 static void CL_DemoStartPlayback(const char* name);
 
-static qbool	qwz_unpacking = false;
-static qbool	qwz_playback = false;
 static qbool	qwz_packing = false;
-
-#define QWZ_DECOMPRESSION_TIMEOUT_MS	10000
 
 static void		OnChange_demo_format(cvar_t*, char*, qbool*);
 cvar_t			demo_format = {"demo_format", "qwz", 0, OnChange_demo_format};
 
-static char tempqwd_name[MAX_PATH] = { 0 }; // This file must be deleted after playback is finished.
-static char tempqwz_name[MAX_PATH] = { 0 };
+static char tempqwd_name[MAX_PATH] = { 0 };
 
 static vfsfile_t *CL_Open_Demo_File(const char *name, qbool searchpaks, char **fullpath);
 static void OnChange_demo_dir(cvar_t *var, char *string, qbool *cancel);
@@ -2150,11 +2141,6 @@ qbool CL_GetDemoMessage (void)
 	byte c;
 	byte message_type;
 
-	// Don't try to play while QWZ is being unpacked.
-	if (qwz_unpacking) {
-		return false;
-	}
-
 	// Demo paused, don't read anything.
 	if (cl.paused & PAUSED_DEMO) {
 		pb_ensure();	// Make sure we keep the QTV connection alive by reading from the socket.
@@ -3070,11 +3056,10 @@ static qbool CL_EncodeQWZ(char *qwd, char *path)
 }
 
 //=============================================================================
-//							QIZMO COMPRESSION
+//							QWDTOOLS COMPRESSION
 //=============================================================================
 
 #ifdef _WIN32
-#define QIZMO_EXECUTABLE_NAME       "qizmo.exe"
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools.exe"
 static HANDLE hQizmoProcess = NULL;
 static HANDLE hQizmoThread = NULL;
@@ -3102,7 +3087,6 @@ qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path)
 		return false;
 	}
 
-	// Might not actually be Qizmo (could be demotools)...
 	hQizmoProcess = pi.hProcess;
 	hQizmoThread = pi.hThread;
 
@@ -3137,7 +3121,6 @@ qizmo_status_t Sys_QizmoStatus(void)
 	return qizmo_terminated_failure;
 }
 #elif defined(__linux__)
-#define QIZMO_EXECUTABLE_NAME       "qizmo"
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools"
 
 static pid_t qizmo_process_id = 0;
@@ -3158,7 +3141,6 @@ static qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path
 	}
 
 	if (child == 0) {
-		// child process: change to qizmo dir so it can find compress.dat
 		if (chdir(path) != 0) {
 			_exit(EXIT_FAILURE);
 		}
@@ -3210,7 +3192,6 @@ qizmo_status_t Sys_QizmoStatus(void)
 }
 #else
 // Other operating systems - not supported yet
-#define QIZMO_EXECUTABLE_NAME       "qizmo"
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools"
 
 qbool Sys_QizmoRunning(void)
@@ -3234,21 +3215,14 @@ static qbool CL_CompressExternally(const char* qwdname)
 {
 	char cmdline[MAX_OSPATH];
 	char workingDirectory[MAX_OSPATH];
-	extern cvar_t qizmo_dir, qwdtools_dir;
+	extern cvar_t qwdtools_dir;
 	const char* appname = NULL;
 	const char* shortname = NULL;
 	const char* parameters = NULL;
 	const char* path = NULL;
 	char outputpath[MAX_OSPATH];
 
-	if (!strcmp(demo_format.string, "qwz")) {
-		appname = QIZMO_EXECUTABLE_NAME;
-		shortname = "qizmo";
-		parameters = "-q -C";
-		path = qizmo_dir.string;
-		outputpath[0] = 0;
-	}
-	else if (!strcmp(demo_format.string, "mvd")) {
+	if (!strcmp(demo_format.string, "mvd")) {
 		appname = QWDTOOLS_EXECUTABLE_NAME;
 		shortname = "qwdtools";
 		parameters = "-c -o * -od";
@@ -3301,21 +3275,6 @@ static void CL_Demo_RemoveCompressed(void)
 //
 //
 //
-static void StopQWZPlayback (void)
-{
-	if (!Sys_QizmoRunning() && tempqwd_name[0]) {
-		if (Sys_remove(tempqwd_name) != 0) {
-			Com_Printf("Error: Couldn't delete %s\n", tempqwd_name);
-		}
-		tempqwd_name[0] = 0;
-	}
-	qwz_playback = false;
-	qwz_unpacking = false;
-}
-
-//
-//
-//
 void CL_CheckQizmoCompletion(void)
 {
 	qizmo_status_t state = Sys_QizmoStatus();
@@ -3326,13 +3285,7 @@ void CL_CheckQizmoCompletion(void)
 
 	if (state == qizmo_terminated_unexpected) {
 		Com_Printf ("WARNING: CL_CheckQizmoCompletion: unexpected termination\n");
-		if (qwz_unpacking) {
-			qwz_unpacking = false;
-			qwz_playback = false;
-			cls.demoplayback = cls.timedemo = false;
-			StopQWZPlayback();
-		}
-		else if (qwz_packing) {
+		if (qwz_packing) {
 			qwz_packing = false;
 			CL_Demo_RemoveCompressed();
 		}
@@ -3343,39 +3296,7 @@ void CL_CheckQizmoCompletion(void)
 		return;
 	}
 
-	if (!qwz_packing && !qwz_unpacking) {
-		StopQWZPlayback();
-		return;
-	}
-
-	if (qwz_unpacking) {
-		byte* data = NULL;
-		int length = 0;
-
-		qwz_unpacking = false;
-
-		Sys_remove(tempqwz_name);
-		tempqwz_name[0] = 0;
-
-		data = FS_LoadOSPathHeapFile(tempqwd_name, &length);
-		if (data == NULL) {
-			Com_Printf("Error: Couldn't open %s\n", tempqwd_name);
-			qwz_playback = false;
-			cls.demoplayback = cls.timedemo = false;
-			tempqwd_name[0] = 0;
-			return;
-		}
-
-		playbackfile = FSMMAP_OpenVFS(data, length);
-		Com_Printf("Decompression complete...\n");
-
-		CL_DemoStartPlayback(tempqwd_name);
-
-		Sys_remove(tempqwd_name);
-		tempqwd_name[0] = 0;
-		qwz_playback = false;
-	}
-	else if (qwz_packing) {
+	if (qwz_packing) {
 		FILE* tempfile;
 		int64_t length;
 		char newname[255];
@@ -3413,7 +3334,7 @@ static qbool CL_Demo_Compress(char* qwdname)
 	}
 
 	if (Sys_QizmoRunning()) {
-		Com_Printf("Cannot compress -- Qizmo still running!\n");
+		Com_Printf("Cannot compress -- QWDTools still running!\n");
 		return false;
 	}
 
@@ -3585,13 +3506,6 @@ void CL_StopPlayback(void)
 	cls.qtv_svversion = 0;
 	cls.qtv_ezquake_ext = 0;
 	cls.qtv_donotbuffer = false;
-
-	// Stop Qizmo demo playback.
-	#ifdef WIN32
-	if (qwz_playback) {
-		StopQWZPlayback();
-	}
-	#endif
 
 	//
 	// Stop timedemo and show the result.

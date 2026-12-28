@@ -3782,7 +3782,7 @@
       "default": "qwz",
       "desc": "Specifies the demo file format used when recording demo with Match tools.",
       "group-id": "7",
-      "remarks": "See qwdtools_dir, qizmo_dir, match_auto_record.",
+      "remarks": "See qwdtools_dir, match_auto_record.",
       "type": "enum",
       "values": [
         {
@@ -14926,12 +14926,6 @@
           "name": "true"
         }
       ]
-    },
-    "qizmo_dir": {
-      "default": "qizmo",
-      "desc": "Change the default qizmo directory.",
-      "group-id": "7",
-      "type": "string"
     },
     "qport": {
       "default": "0",
