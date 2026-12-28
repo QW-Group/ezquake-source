@@ -3138,6 +3138,8 @@ void CL_RD_DecodeSolidSize(unsigned int solid, vec3_t mins, vec3_t maxs)
 	VectorSet(maxs, (solid & 31) * 8, (solid & 31) * 8, ((solid >> 10) & 63) * 8 - 32);
 }
 
+static int packet_solids;
+
 // Builds all the pmove physents for the current frame
 void CL_SetSolidEntities (void)
 {
@@ -3204,6 +3206,15 @@ void CL_SetSolidEntities (void)
 			pmove.physents[pmove.numphysent].info = state->number; // lets #347 exclude the simulated entity
 			pmove.numphysent++;
 		}
+	}
+	packet_solids = pmove.numphysent;
+}
+
+void CL_UpdateSolidEntities(void)
+{
+	if (packet_solids) {
+		pmove.numphysent = packet_solids;
+		CSQC_Client_SetSolidEntities();
 	}
 }
 
@@ -3355,7 +3366,7 @@ static void CL_LinkEntityList(void)
 		NQD_LinkEntities();
 	}
 	else {
-		CSQC_Client_SetSolidEntities(false);
+		CL_UpdateSolidEntities();
 		CSQC_Client_DeltaLink();
 		CL_LinkPlayers();
 		CL_LinkPacketEntities();

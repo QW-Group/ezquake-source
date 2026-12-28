@@ -1176,6 +1176,7 @@ const rd_entity_state_t *CL_RD_Static(int index);
 void CL_RD_SetStatic(int index, const rd_entity_state_t *state);
 void CL_ParsePacketEntities (qbool delta);
 void CL_SetSolidEntities (void);
+void CL_UpdateSolidEntities(void);
 void CL_ParsePlayerinfo (void);
 void CL_StorePausePredictionLocations(void);
 
