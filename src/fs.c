@@ -1752,7 +1752,7 @@ int FS_ZipBreakupArchivePath (char *archive_extension,			// The extension of the
 //
 // Does the given path point to a zip file?
 //
-qbool FS_IsArchive (char *zip_path)
+qbool FS_IsArchive (const char *zip_path)
 {
 	return (!strcasecmp(COM_FileExtension (zip_path), "zip"));
 }
@@ -1781,8 +1781,7 @@ static void FS_ZipMakeDirent (sys_dirent *ent, char *filename_inzip, unz_file_in
     strlcpy(ent->fname, filename_inzip, sizeof(ent->fname));
     ent->fname[MAX_PATH_LENGTH-1] = 0;
 
-	// TODO : Zip size is unsigned long, dir entry unsigned int, data loss possible for really large files.
-	ent->size = (unsigned int)unzip_fileinfo->uncompressed_size;
+	ent->size = unzip_fileinfo->uncompressed_size;
 
     // Get the filetime.
 	ent->time.wYear = unzip_fileinfo->tmu_date.tm_year;

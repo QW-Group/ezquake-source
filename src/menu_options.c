@@ -739,18 +739,17 @@ int CT_Opt_Config_Key(int key, wchar unichar, CTab_t *tab, CTabPage_t *page)
 		break;
 
 	case MOCPM_CHOOSECONFIG:
-		if (key == K_ENTER || key == K_MOUSE1) {
-			Cbuf_AddText(va("cfg_load \"%s\"\n", COM_SkipPath(FL_GetCurrentEntry(&configs_filelist)->name)));
-			MOpt_configpage_mode = MOCPM_SETTINGS;
-			return true;
-		} else if (key == K_ESCAPE || key == K_MOUSE2) {
-			MOpt_configpage_mode = MOCPM_SETTINGS;
-			return true;
-		} else return FL_Key(&configs_filelist, key);
-
 	case MOCPM_CHOOSESCRIPT:
 		if (key == K_ENTER || key == K_MOUSE1) {
-			Cbuf_AddText(va("exec \"cfg/%s\"\n", COM_SkipPath(FL_GetCurrentEntry(&configs_filelist)->name)));
+			const char *path = FL_GetCurrentPath(&configs_filelist);
+
+			if (!path)
+				return true;
+
+			if (MOpt_configpage_mode == MOCPM_CHOOSECONFIG)
+				Cbuf_AddText(va("cfg_load \"%s\"\n", COM_SkipPath(path)));
+			else
+				Cbuf_AddText(va("exec \"cfg/%s\"\n", COM_SkipPath(path)));
 			MOpt_configpage_mode = MOCPM_SETTINGS;
 			return true;
 		} else if (key == K_ESCAPE || key == K_MOUSE2) {

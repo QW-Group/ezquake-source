@@ -94,6 +94,7 @@ int Sys_DirOpen(const char *path, sys_dir_t **out);
 int Sys_DirNext(sys_dir_t *dir, const char **name);
 qbool Sys_DirInfo(sys_dir_t *dir, sys_dirinfo_t *info);
 #ifdef _WIN32
+void Sys_DirLocalTime(const sys_dir_t *dir, SYSTEMTIME *time);
 // FindFirstFile already reports the link itself.
 #define Sys_DirIsSymlink(dir) false
 #else
@@ -106,22 +107,13 @@ typedef struct sys_dirent_s
     int directory;
     int hidden;
     char fname[MAX_PATH_LENGTH];
-    unsigned int size;
+    int64_t size;
     SYSTEMTIME time;
 } sys_dirent; 
-
-#ifdef _WIN32
-typedef HANDLE SysDirEnumHandle;
-#else
-typedef unsigned long SysDirEnumHandle;
-#endif
 
 char *Sys_fullpath(char *absPath, const char *relPath, int maxLength);
 // Resolves against the current directory. The path need not exist.
 qbool Sys_AbsolutePath(const char *path, char *absolute, size_t size);
-SysDirEnumHandle  Sys_ReadDirFirst(sys_dirent *);               // 0 if failed
-int            Sys_ReadDirNext(SysDirEnumHandle, sys_dirent *); // 0 if failed (EOF)
-void           Sys_ReadDirClose(SysDirEnumHandle);
 int    Sys_chdir (const char *path);
 char * Sys_getcwd (char *buf, int bufsize);
 

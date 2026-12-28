@@ -204,57 +204,22 @@ qbool Sys_DirInfo(sys_dir_t *dir, sys_dirinfo_t *info)
 	return true;
 }
 
+// Use the original FILETIME. The Windows CRT rejects dates before 1970.
+void Sys_DirLocalTime(const sys_dir_t *dir, SYSTEMTIME *time)
+{
+	FILETIME local;
+
+	if (FileTimeToLocalFileTime(&dir->data.ftLastWriteTime, &local)) {
+		FileTimeToSystemTime(&local, time);
+	}
+}
+
 void Sys_DirClose(sys_dir_t *dir)
 {
 	if (dir->handle != INVALID_HANDLE_VALUE) {
 		FindClose(dir->handle);
 	}
 	Q_free(dir);
-}
-
-static void MakeDirent(sys_dirent *ent, WIN32_FIND_DATA *data)
-{
-    FILETIME ft1;
-
-    strlcpy (ent->fname, data->cFileName, min(strlen(data->cFileName)+1, MAX_PATH_LENGTH));
-
-	ent->size = (data->nFileSizeHigh > 0) ? 0xffffffff : data->nFileSizeLow;
-
-    FileTimeToLocalFileTime(&data->ftLastWriteTime, &ft1);
-    FileTimeToSystemTime(&ft1, &ent->time);
-
-	ent->directory = (data->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
-	ent->hidden = (data->dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) ? 1 : 0;
-}
-
-SysDirEnumHandle Sys_ReadDirFirst(sys_dirent *ent)
-{
-    HANDLE search;
-    WIN32_FIND_DATA data;
-
-    search = FindFirstFile("*", &data);
-
-    if (search == (HANDLE)ERROR_INVALID_HANDLE)
-        return 0;
-
-    MakeDirent(ent, &data);
-
-    return (SysDirEnumHandle) search;
-}
-
-int Sys_ReadDirNext(SysDirEnumHandle search, sys_dirent *ent)
-{
-    WIN32_FIND_DATA data;
-    if (!FindNextFile((HANDLE)search, &data))
-        return 0;
-
-    MakeDirent(ent, &data);
-    return 1;
-}
-
-void Sys_ReadDirClose(SysDirEnumHandle search)
-{
-    FindClose((HANDLE)search);
 }
 
 int Sys_chdir (const char *path)

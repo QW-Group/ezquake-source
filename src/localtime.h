@@ -46,7 +46,16 @@ void GetLocalTime(SYSTEMTIME *);
 
 
 int  GetFileLocalTime(char *, SYSTEMTIME *);
-void UnixtimeToWintime(SYSTEMTIME *, struct tm *);
+static inline void UnixtimeToWintime(SYSTEMTIME *wintime, struct tm* time)
+{
+    wintime->wYear      = time->tm_year + 1900;
+    wintime->wMonth     = time->tm_mon + 1;
+    wintime->wDay       = time->tm_mday;
+    wintime->wDayOfWeek = time->tm_wday;
+    wintime->wHour      = time->tm_hour;
+    wintime->wMinute    = time->tm_min;
+    wintime->wSecond    = time->tm_sec;
+}
 int  SYSTEMTIMEcmp(const SYSTEMTIME *, const SYSTEMTIME *);
 
 #endif // __LOCALTIME_H__

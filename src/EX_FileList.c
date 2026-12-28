@@ -43,6 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "hash.h"
 #include "fs.h"
 #include "vfs.h"
+#include <inttypes.h>
 
 
 // column width
@@ -206,17 +207,6 @@ void FL_SetDirsOption(filelist_t *fl, qbool show)
 	fl->show_dirs = show;
 }
 
-
-//
-// get current entry
-//
-filedesc_t * FL_GetCurrentEntry(filelist_t *fl)
-{
-	if (fl->num_entries <= 0)
-		return NULL;
-
-	return &fl->entries[fl->current_entry];
-}
 
 //
 // get current path
@@ -402,7 +392,7 @@ filelist_t * FL_CompareFunc_FileList;    // global
 int FL_CompareFunc(const void * p_d1, const void * p_d2)
 {
 	extern int  SYSTEMTIMEcmp(const SYSTEMTIME *, const SYSTEMTIME *);
-	int reverse = 0;
+	qbool reverse = false;
 	filelist_t *fl = FL_CompareFunc_FileList;
 	char *sort_string = file_browser_sort_mode.string;
 	const filedesc_t *d1 = (filedesc_t *)p_d1;
@@ -430,12 +420,12 @@ int FL_CompareFunc(const void * p_d1, const void * p_d2)
 
 	while (true)
 	{
-		long int d;  // difference
-		char c = *sort_string++;
+		int d;
+		unsigned char c = *sort_string++;
 
 		if (c & 128)
 		{
-			reverse = 1;
+			reverse = true;
 			c -= 128;
 		}
 
@@ -444,7 +434,7 @@ int FL_CompareFunc(const void * p_d1, const void * p_d2)
 			case '1':   // name
 				d = strcasecmp(d1->name, d2->name); break;
 			case '2':   // size
-				d = d1->size - d2->size;
+				d = (d1->size > d2->size) - (d1->size < d2->size);
 				break;
 			case '3':   // date / time
 				d = SYSTEMTIMEcmp(&(d1->time), &(d2->time));
@@ -457,11 +447,12 @@ int FL_CompareFunc(const void * p_d1, const void * p_d2)
 					break;
 				}
 			default:
-				d = d1 - d2;
+				return 0;
 		}
 
-		if (d)
-			return reverse ? -d : d;
+		if (d) {
+			return reverse ? (d < 0 ? 1 : -1) : d;
+		}
 	}
 }
 
@@ -492,28 +483,18 @@ void FL_SortDir (filelist_t *fl)
 // Find out if a given directory entry is a registered file type and
 // if so, returns the index of the file type. Otherwise -1 is returned.
 //
-static int FL_FindRegisteredType(filelist_t *fl, sys_dirent *ent)
+static int FL_FindRegisteredType(filelist_t *fl, const char *name)
 {
-	int i = 0;
-	int result = -1;
+	int i;
+	char ext[_MAX_EXT];
 
-	if (!ent->directory)
-	{
-		for (i=0; i < fl->num_filetypes; i++)
-		{
-			char ext[_MAX_EXT];
-
-			snprintf (ext, sizeof(ext), ".%s", COM_FileExtension (ent->fname));
-
-			if (!strcasecmp(fl->filetypes[i].extension, ext))
-			{
-				result = i;
-				break;
-			}
+	snprintf(ext, sizeof(ext), ".%s", COM_FileExtension(name));
+	for (i = 0; i < fl->num_filetypes; i++) {
+		if (!strcasecmp(fl->filetypes[i].extension, ext)) {
+			return i;
 		}
 	}
-
-	return result;
+	return -1;
 }
 
 //
@@ -637,7 +618,7 @@ void FL_ReadArchive (filelist_t *fl)
 		}
 
 		// Find registered type if it's not a directory.
-		f->type_index = FL_FindRegisteredType (fl, &ent);
+		f->type_index = ent.directory ? -1 : FL_FindRegisteredType(fl, ent.fname);
 
 		// We're not interested in this file type since it wasn't registered.
 		if (!ent.directory && f->type_index < 0)
@@ -695,130 +676,74 @@ finish:
 //
 void FL_ReadDir(filelist_t *fl)
 {
-	sys_dirent ent;
-	SysDirEnumHandle search;
-	int temp;
-	char  olddir[MAX_PATH+1];
+	sys_dir_t *dir;
+	const char *name;
+	int status;
 
 	fl->error = true;
 	fl->need_refresh = false;
 	fl->display_entry = 0;
-
-	// Save the current directory. (we want to restore this later)
-	if (Sys_getcwd(olddir, MAX_PATH+1) == NULL)
-	{
-		return;
-	}
-
-	// Change to the new dir.
-	if (!Sys_chdir(fl->current_dir))
-	{
-		// Set the current dir.
-		return;
-	}
-
 	fl->num_entries = 0;
 	fl->current_entry = 0;
-	fl->error = false;
-
-	// Get the first entry in the dir.
-	search = Sys_ReadDirFirst(&ent);
-	if (!search)
-	{
-		goto finish;
+	if (Sys_DirOpen(fl->current_dir, &dir) <= 0) {
+		return;
 	}
 
-	do
-	{
-		// Pointer to the current file entry.
+	while ((status = Sys_DirNext(dir, &name)) > 0) {
 		filedesc_t *f = &fl->entries[fl->num_entries];
-		memset (f, 0, sizeof(filedesc_t));
-		f->type_index = -1;
+		sys_dirinfo_t info;
+		qbool parent = !strcmp(name, "..");
 
-		// Skip current/above dir and hidden files.
-		if (!strcmp(ent.fname, ".") || ent.hidden)
-		{
-			goto skip;
+		if (!strcmp(name, ".") || (parent && !fl->show_dirup)) {
+			continue;
+		}
+		if (!Sys_DirInfo(dir, &info) || info.hidden || (info.directory && !fl->show_dirs)) {
+			continue;
 		}
 
-		// Skip the "up one level" option if setting says so
-		if (!strcmp(ent.fname, "..") && !fl->show_dirup)
-		{
-			goto skip;
-		}
-
-		// Skip directories, if settings say so
-		if (ent.directory && !fl->show_dirs)
-		{
-			goto skip;
-		}
-
-		// Find registered type if it's not a directory.
-		f->type_index = FL_FindRegisteredType (fl, &ent);
-
+		memset(f, 0, sizeof(*f));
+		f->type_index = info.directory ? -1 : FL_FindRegisteredType(fl, name);
 #ifdef WITH_ZIP
-		if (FS_IsArchive (ent.fname))
+		f->is_archive = FS_IsArchive(name);
+		if (!info.directory && !f->is_archive && f->type_index < 0) {
+#else
+		if (!info.directory && f->type_index < 0) {
+#endif
+			continue;
+		}
+
+		if (parent) {
+			strlcpy(f->name, "..", sizeof(f->name));
+		}
+		else {
+			char path[MAX_PATH + 1];
+
+			if (!FS_FormatOSPath(path, sizeof(path), "%s/%s", fl->current_dir, name) ||
+				!Sys_fullpath(f->name, path, sizeof(f->name))) {
+				continue;
+			}
+		}
+
+		f->is_directory = info.directory;
+		f->size = info.size;
+#ifdef _WIN32
+		Sys_DirLocalTime(dir, &f->time);
+#else
 		{
-			f->is_archive = true;
+			struct tm *modified = localtime(&info.mtime);
+			if (modified) {
+				UnixtimeToWintime(&f->time, modified);
+			}
 		}
 #endif
-
-		// We're not interested in this file type since it wasn't registered.
-		if (!ent.directory && f->type_index < 0
-#ifdef WITH_ZIP
-				// Or isn't a zip.
-				&& !f->is_archive
-#endif
-		   )
-		{
-			goto skip;
-		}
-
-		// We found a file that we're interested in so save the info about it
-		// in the file description structure.
-		{
-			f->is_directory = ent.directory;
-
-			if (!strcmp(ent.fname, ".."))
-			{
-				// Don't get the full path for the ".." (parent) dir, that's just confusing.
-				strlcpy (f->name, ent.fname, sizeof (f->name));
-			}
-			else
-			{
-				// Get full path for normal files/dirs.
-				Sys_fullpath(f->name, ent.fname, sizeof(f->name));
-			}
-
-			f->size = ent.size;
-			memcpy(&f->time, &ent.time, sizeof(f->time));
-		}
-
-		// Find friendly name.
 		FL_StripFileName(fl, f);
-
-		// Increase counter of how many files have been found.
-		fl->num_entries++;
-		if (fl->num_entries >= MAX_FILELIST_ENTRIES)
-		{
+		if (++fl->num_entries == MAX_FILELIST_ENTRIES) {
 			break;
 		}
-skip:
-		memset (&ent, 0, sizeof(ent));
-
-		// Get next filesystem entry
-		temp = Sys_ReadDirNext(search, &ent);
 	}
-	while (temp > 0);
-
-	// Close the handle for the directory.
-	Sys_ReadDirClose(search);
-
+	Sys_DirClose(dir);
+	fl->error = status < 0;
 	fl->need_resort = true;
-
-finish:
-	// Change the current dir back to what it was.
-	Sys_chdir (olddir);
 
 	// Re-sort the file list if needed.
 	if (fl->need_resort)
@@ -1251,15 +1176,20 @@ qbool FL_Key(filelist_t *fl, int key)
 
 	if (key == K_ENTER || key == K_MOUSE1)
 	{
+		char *path = FL_GetCurrentPath(fl);
+
+		if (!path)
+			return true;
+
 		if (FL_IsCurrentDir(fl))
 		{
-			FL_ChangeDir(fl, FL_GetCurrentPath(fl));
+			FL_ChangeDir(fl, path);
 			return true;
 		}
 #ifdef WITH_ZIP
 		else if (FL_IsCurrentArchive(fl))
 		{
-			FL_ChangeArchive(fl, FL_GetCurrentPath(fl));
+			FL_ChangeArchive(fl, path);
 			return true;
 		}
 #endif //WITH_ZIP
@@ -1345,7 +1275,9 @@ qbool FL_Key(filelist_t *fl, int key)
 	//
 	if ((key == 'd' || key == 'D') && keydown[K_ALT])
 	{
-		if (!strcmp(COM_FileExtension(FL_GetCurrentPath(fl)), "gz"))
+		const char *path = FL_GetCurrentPath(fl);
+
+		if (path && !strcmp(COM_FileExtension(path), "gz"))
 		{
 			FL_DecompressFile(fl);
 		}
@@ -1434,6 +1366,39 @@ static void Add_Column(char *line, int *pos, char *t, int w)
 	line[*pos] = ' ';
 }
 
+// The size column is four characters wide. Keep the exact byte count in the status line.
+static void FL_FormatSize(int64_t bytes, char *column, char *status, size_t capacity)
+{
+	const char *unit = "mgtpe";
+	int64_t value = bytes / 1024;
+
+	if (value <= 9999) {
+		snprintf(column, COL_SIZE + 1, "%4d", (int)value);
+	}
+	else {
+		int tenths;
+
+		while (value >= 1024 * 1024) {
+			value /= 1024;
+			++unit;
+		}
+		tenths = (int)(value * 10 / 1024);
+		value /= 1024;
+		if (value > 999) {
+			snprintf(column, COL_SIZE + 1, " <1%c", unit[1]);
+		}
+		else if (tenths < 100 && tenths % 10) {
+			snprintf(column, COL_SIZE + 1, "%d.%d%c", tenths / 10, tenths % 10, *unit);
+		}
+		else {
+			snprintf(column, COL_SIZE + 1, "%3d%c", (int)value, *unit);
+		}
+	}
+	if (status) {
+		snprintf(status, capacity, "%" PRId64 " %s", bytes, bytes == 1 ? "byte" : "bytes");
+	}
+}
+
 //
 // FileList drawing func
 //
@@ -1442,7 +1407,7 @@ void FL_Draw(filelist_t *fl, int x, int y, int w, int h)
 	int i;
 	int listsize, pos, interline, inter_up, inter_dn, rowh;
 	char line[1024];
-	char sname[MAX_PATH] = {0}, ssize[COL_SIZE+1] = {0}, sdate[COL_DATE+1] = {0}, stime[COL_TIME+1] = {0};
+	char sname[MAX_PATH] = {0}, ssize[32] = {0}, sdate[COL_DATE+1] = {0}, stime[COL_TIME+1] = {0};
 
 	// Check if it's time for us to reset the search.
 	// (FL_SEARCH_TIMEOUT seconds after the user entered the last char in the search term)
@@ -1556,20 +1521,24 @@ void FL_Draw(filelist_t *fl, int x, int y, int w, int h)
 
 	memcpy(line, "name", min(pos, 4));
 	line[w/8] = 0;
+	// Keep selectable entries visible if the directory read stopped early.
+	if (fl->error && fl->num_entries > 0) {
+		strlcpy(line, "incomplete listing", sizeof(line));
+	}
 	UI_Print_Center(x, y + rowh + inter_dn, w, line, true);
 	listsize--;
 
-	// Nothing to show.
 	if (fl->num_entries <= 0)
 	{
-		UI_Print_Center(x, y + 2 * rowh + inter_dn + 4, w, "directory empty", false);
-		return;
-	}
+		const char *message = "directory empty";
 
-	// Something went wrong when processing the directory.
-	if (fl->error)
-	{
-		UI_Print_Center(x, y + 2 * rowh + inter_dn + 4, w, "error reading directory", false);
+		if (fl->error) {
+			message = "error reading directory";
+			if ((int)strlen(message) > w / 8) {
+				message = "directory read error";
+			}
+		}
+		UI_Print_Center(x, y + 2 * rowh + inter_dn + 4, w, message, false);
 		return;
 	}
 
@@ -1593,7 +1562,6 @@ void FL_Draw(filelist_t *fl, int x, int y, int w, int h)
 	for (i = 0; i < listsize; i++)
 	{
 		filedesc_t *entry;
-		unsigned long dwsize;
 		char size[COL_SIZE+1], date[COL_DATE+1], time[COL_TIME+1];
 		char name[MAX_PATH];
 		int filenum = fl->display_entry + i;
@@ -1621,23 +1589,7 @@ void FL_Draw(filelist_t *fl, int x, int y, int w, int h)
 		}
 		else
 		{
-			dwsize = entry->size / 1024;
-			if (dwsize > 9999)
-			{
-				dwsize /= 1024;
-				dwsize = min(dwsize, 999);
-				snprintf(size, sizeof(size), "%3lum", dwsize);
-				if (filenum == fl->current_entry) {
-					snprintf(ssize, sizeof(ssize), "%lu mb", dwsize);
-				}
-			}
-			else
-			{
-				snprintf(size, sizeof(size), "%4lu", dwsize);
-				if (filenum == fl->current_entry) {
-					snprintf(ssize, sizeof(ssize), "%lu kb", dwsize);
-				}
-			}
+			FL_FormatSize(entry->size, size, filenum == fl->current_entry ? ssize : NULL, sizeof(ssize));
 		}
 
 		// Add the columns to the current row (starting from the right).
@@ -1825,7 +1777,21 @@ void FL_Draw(filelist_t *fl, int x, int y, int w, int h)
 		}
 		else
 		{
-			snprintf(line, sizeof(line), "%s \x8f modified: %s %s", ssize, sdate, stime);
+			int columns = w / 8;
+			int length = snprintf(line, sizeof(line), "%s \x8f modified: %s %s", ssize, sdate, stime);
+
+			// Keep the exact size even at the minimum width of 20 characters.
+			if (length > columns) {
+				length = snprintf(line, sizeof(line), "%s \x8f %s %s", ssize, sdate, stime);
+			}
+			if (length > columns) {
+				if (strlen(ssize) <= (size_t)columns) {
+					strlcpy(line, ssize, sizeof(line));
+				}
+				else {
+					snprintf(line, sizeof(line), "%" PRId64 "B", fl->entries[fl->current_entry].size);
+				}
+			}
 			UI_Print_Center(x, y + h - rowh - inter_up, w, line, false);
 		}
 	}

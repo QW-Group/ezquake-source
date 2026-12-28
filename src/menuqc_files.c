@@ -718,7 +718,12 @@ static qbool MenuQC_SearchAdd(menuqc_searchctx_t *ctx, const char *name, double 
 	found = &s->found[s->count++];
 	found->name = Q_strdup(name);
 	found->size = size;
+#ifdef _WIN32
+	// Preserve the unavailable timestamp for dates the CRT cannot format.
+	found->mtime = mtime > 0 ? mtime : 0;
+#else
 	found->mtime = mtime;
+#endif
 	s->bytes += bytes;
 	menuqc_search_memory += bytes;
 	if (ctx->seen) {

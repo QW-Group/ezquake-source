@@ -73,7 +73,7 @@ typedef struct filedesc_s
     
 	char            name[MAX_PATH+1];
     char            display[MAX_PATH+1];
-    unsigned long   size;
+    int64_t         size;
     SYSTEMTIME      time;
     int             type_index;
 }
@@ -187,12 +187,6 @@ void FL_SetDirsOption(filelist_t *fl, qbool show);
 // Get current directory.
 //
 char *FL_GetCurrentDir(filelist_t *);
-
-
-//
-// Get current entry.
-//
-filedesc_t * FL_GetCurrentEntry(filelist_t *);
 
 
 //
