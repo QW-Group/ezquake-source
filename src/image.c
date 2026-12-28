@@ -1341,6 +1341,11 @@ int Image_WriteTGA (char *filename, byte *pixels, size_t width, size_t height)
 	char name[MAX_PATH];
 	byte buffer[18] = { 0 };
 	vfsfile_t *outfile;
+	qbool ok;
+
+	if (!width || !height || width > UINT16_MAX || height > UINT16_MAX || width > PTRDIFF_MAX / 3 / height) {
+		return false;
+	}
 
 	buffer[2] = 2;          // uncompressed type
 	buffer[12] = width & 255;
@@ -1357,10 +1362,8 @@ int Image_WriteTGA (char *filename, byte *pixels, size_t width, size_t height)
 		}
 	}
 
-	VFS_WRITE(outfile, buffer, sizeof(buffer));
-	VFS_WRITE(outfile, pixels, (int)(width * height * 3));
-	VFS_CLOSE(outfile);
-	return true;
+	ok = VFS_WriteExact(outfile, buffer, sizeof(buffer)) && VFS_WriteExact(outfile, pixels, width * height * 3);
+	return VFS_CLOSE(outfile) && ok;
 }
 
 /*********************************** JPEG ************************************/

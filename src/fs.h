@@ -85,6 +85,7 @@ int				VFS_SEEK   (struct vfsfile_s *vf, int64_t pos, int whence);
 int				VFS_READ   (struct vfsfile_s *vf, void *buffer, int bytestoread, vfserrno_t *err);
 qbool			VFS_ReadExact(vfsfile_t *file, void *buffer, size_t size);
 int				VFS_WRITE  (struct vfsfile_s *vf, const void *buffer, int bytestowrite);
+qbool			VFS_WriteExact(vfsfile_t *file, const void *buffer, size_t size);
 char		   *VFS_GETS   (struct vfsfile_s *vf, char *buffer, int buflen);
 				// return null terminated string
 

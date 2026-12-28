@@ -103,10 +103,16 @@ static char *Sshot_SshotDirectory(void)
 
 int SCR_Screenshot(char *name, qbool movie_capture)
 {
-	scr_sshot_target_t* target_params = Q_malloc(sizeof(scr_sshot_target_t));
+	scr_sshot_target_t* target_params;
 	size_t width = renderer.ScreenshotWidth();
 	size_t height = renderer.ScreenshotHeight();
-	size_t buffer_size = width * height * 3;
+	size_t buffer_size;
+
+	if (!width || !height || width > INT_MAX || height > INT_MAX || width > PTRDIFF_MAX / 3 / height) {
+		return SSHOT_FAILED;
+	}
+	buffer_size = width * height * 3;
+	target_params = Q_malloc(sizeof(*target_params));
 
 	// name is fullpath now
 	//	name = (*name == '/') ? name + 1 : name;
@@ -134,7 +140,7 @@ int SCR_Screenshot(char *name, qbool movie_capture)
 
 int SCR_ScreenshotWrite(scr_sshot_target_t* target_params)
 {
-	int i, temp;
+	size_t i;
 	int success = SSHOT_FAILED;
 	int format = target_params->format;
 	byte* buffer = target_params->buffer;
@@ -166,7 +172,7 @@ int SCR_ScreenshotWrite(scr_sshot_target_t* target_params)
 	if (format == IMAGE_TGA) {
 		// swap rgb to bgr
 		for (i = 0; i < buffersize; i += 3) {
-			temp = buffer[i];
+			byte temp = buffer[i];
 			buffer[i] = buffer[i + 2];
 			buffer[i + 2] = temp;
 		}
