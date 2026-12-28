@@ -3779,22 +3779,22 @@
       "type": "string"
     },
     "demo_format": {
-      "default": "qwz",
-      "desc": "Specifies the demo file format used when recording demo with Match tools.",
+      "default": "qwd",
+      "desc": "Selects the format for client demos saved by easyrecord and match_auto_record.",
       "group-id": "7",
-      "remarks": "See qwdtools_dir, match_auto_record.",
+      "remarks": "The client records in QWD first. This setting does not affect playback.",
       "type": "enum",
       "values": [
         {
-          "description": "MultiView Demo, usually contains less frames per second.",
+          "description": "Convert to a MultiView Demo using QWDTools. See qwdtools_dir.",
           "name": "mvd"
         },
         {
-          "description": "Original QuakeWorld demo format.",
+          "description": "Keep the original QuakeWorld demo without conversion.",
           "name": "qwd"
         },
         {
-          "description": "Qizmo compressed demo.",
+          "description": "Compress to QWZ using libqwz. If the demo uses unsupported protocol extensions, the client keeps the QWD.",
           "name": "qwz"
         }
       ]

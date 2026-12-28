@@ -580,7 +580,8 @@
     "description": "Manually download a quake file from the server.\n\nExample:\ndownload skins/foo.pcx"
   },
   "easyrecord": {
-    "description": "This start recording demo and rename it like you have put with match_* settings."
+    "description": "Start recording a demo. If you omit the name, the match settings determine the filename. Client recordings use demo_format and default to QWD.",
+    "syntax": "[demoname]"
   },
   "echo": {
     "description": "This command will print text to your local console.",

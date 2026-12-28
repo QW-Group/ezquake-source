@@ -107,7 +107,7 @@ static void CL_DemoStartPlayback(const char* name);
 static qbool	qwz_packing = false;
 
 static void		OnChange_demo_format(cvar_t*, char*, qbool*);
-cvar_t			demo_format = {"demo_format", "qwz", 0, OnChange_demo_format};
+cvar_t			demo_format = {"demo_format", "qwd", 0, OnChange_demo_format};
 
 static char tempqwd_name[MAX_PATH] = { 0 };
 
@@ -2484,16 +2484,14 @@ void CL_Stop_f (void)
 	{
 		CL_AutoRecord_StopMatch();
 	}
-	else if (easyrecording)
-	{
-		CL_StopRecording();
-		CL_Demo_Compress(fulldemoname);
-		easyrecording = false;
-	}
 	else
 	{
 		CL_StopRecording();
-		Com_Printf ("Completed demo\n");
+		if (easyrecording && strcmp(demo_format.string, "qwd"))
+			CL_Demo_Compress(fulldemoname);
+		else
+			Com_Printf ("Completed demo\n");
+		easyrecording = false;
 	}
 }
 
