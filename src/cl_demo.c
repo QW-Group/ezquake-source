@@ -3409,7 +3409,7 @@ static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpa
 	{
 		size_t unpacked_length;
 		fs_zip_t *zip = FS_ZipOpen(archive_path, NULL);
-		void *unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip, inzip_path, &unpacked_length);
+		void *unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip, inzip_path, PTRDIFF_MAX, &unpacked_length);
 
 		FS_ZipClose(zip);
 		if (unpacked_bytes && CL_OpenUnpackedDemo(unpacked_bytes, unpacked_length)) {

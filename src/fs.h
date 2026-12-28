@@ -136,7 +136,7 @@ qbool FS_IsArchive(const char *path);
 // Borrow file until FS_ZipClose, or pass NULL to open name on disk.
 fs_zip_t *FS_ZipOpen(const char *name, vfsfile_t *file);
 void FS_ZipClose(fs_zip_t *zip);
-void *FS_ZipUnpackOneFileToMemory(fs_zip_t *zip, const char *filename_inzip, size_t *unpacked_length);
+void *FS_ZipUnpackOneFileToMemory(fs_zip_t *zip, const char *name, size_t limit, size_t *unpacked_length);
 
 // Return 1 for an entry, 0 at the end, or -1 on error.
 int FS_ZipGetFirst(fs_zip_t *zip, sys_dirent *ent);

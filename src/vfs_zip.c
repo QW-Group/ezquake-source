@@ -151,65 +151,48 @@ void FS_ZipClose(fs_zip_t *zip)
 	}
 }
 
-void *FS_ZipUnpackOneFileToMemory(fs_zip_t *zip, const char *filename_inzip, size_t *unpacked_length)
+void *FS_ZipUnpackOneFileToMemory(fs_zip_t *zip, const char *name, size_t limit, size_t *unpacked_length)
 {
-	unzFile zip_file = zip ? zip->handle : NULL;
-	unz_file_info	file_info;
-	byte*           extracted_file = NULL;
-	unsigned int    position = 0;
+	unz_file_info64 info;
+	size_t size, position = 0;
+	byte *data;
 
-	if (filename_inzip == NULL || zip_file == NULL) {
+	if (!zip || !name || unzLocateFile(zip->handle, name, 0) != UNZ_OK) {
+		return NULL;
+	}
+	if (unzGetCurrentFileInfo64(zip->handle, &info, NULL, 0, NULL, 0, NULL, 0) != UNZ_OK ||
+	    info.uncompressed_size > PTRDIFF_MAX || info.uncompressed_size > limit) {
 		return NULL;
 	}
 
-	// Locate the file.
-	if (unzLocateFile(zip_file, filename_inzip, 0) != UNZ_OK) {
+	size = (size_t)info.uncompressed_size;
+	data = Q_tryrealloc(NULL, size ? size : 1);
+	if (!data) {
+		return NULL;
+	}
+	if (unzOpenCurrentFile(zip->handle) != UNZ_OK) {
+		Q_free(data);
 		return NULL;
 	}
 
-	// unzLocateFile has set the current file
-	if (unzGetCurrentFileInfo(zip_file, &file_info, NULL, 0, NULL, 0, NULL, 0) != UNZ_OK) {
-		return NULL;
-	}
+	while (position < size) {
+		int wanted = (int)min(size - position, (size_t)INT_MAX);
+		int count = unzReadCurrentFile(zip->handle, data + position, wanted);
 
-	extracted_file = Q_malloc(file_info.uncompressed_size);
-	if (extracted_file == NULL) {
-		return NULL;
-	}
-	*unpacked_length = file_info.uncompressed_size;
-
-	//
-	// Extract the file.
-	//
-	{
-		int	bytes_read = 0;
-
-		if (unzOpenCurrentFile(zip_file) != UNZ_OK) {
-			Q_free(extracted_file);
-			return NULL;
+		if (count <= 0 || count > wanted) {
+			break;
 		}
-
-		do
-		{
-			if (position >= file_info.uncompressed_size) {
-				break;
-			}
-
-			// Read the decompressed data from the zip file.
-			bytes_read = unzReadCurrentFile(zip_file, extracted_file + position, file_info.uncompressed_size - position);
-
-			if (bytes_read > 0) {
-				position += bytes_read;
-			}
-		} while (bytes_read > 0);
-
-		//
-		// Close the zip file
-		//
-		unzCloseCurrentFile(zip_file);
+		position += count;
 	}
 
-	return extracted_file;
+	// Minizip reports CRC errors when closing the entry.
+	if (unzCloseCurrentFile(zip->handle) != UNZ_OK || position != size) {
+		Q_free(data);
+		return NULL;
+	}
+
+	*unpacked_length = size;
+	return data;
 }
 
 static int FS_ZipReadEntry(unzFile zip, sys_dirent *ent, int status)
