@@ -523,8 +523,13 @@ void Image_MipReduce (const byte *in, byte *out, int *width, int *height, int bp
 #define WITH_APNG
 #endif
 
+typedef struct {
+	vfsfile_t *file;
+	qbool failed;
+} png_output_t;
+
 #ifdef WITH_APNG
-static vfsfile_t* apng_fp;
+static png_output_t apng_output;
 static png_structp apng_ptr;
 static png_infop apng_info_ptr;
 static int apng_framenumber;
@@ -540,9 +545,11 @@ static void PNG_IO_user_read_data(png_structp png_ptr, png_bytep data, png_size_
 }
 
 static void PNG_IO_user_write_data(png_structp png_ptr, png_bytep data, png_size_t length) {
-	vfsfile_t *v = (vfsfile_t *) png_get_io_ptr(png_ptr);
+	png_output_t *output = png_get_io_ptr(png_ptr);
 
-	VFS_WRITE(v, data, (int)length);
+	if (!output->failed && !VFS_WriteExact(output->file, data, length)) {
+		output->failed = true;
+	}
 }
 
 #ifdef WITH_APNG
@@ -886,39 +893,31 @@ int Image_WritePNG(char *filename, int compression, byte *pixels, size_t width, 
 {
 	char name[MAX_PATH];
 	int i, bpp = 3, pngformat;
-	vfsfile_t *fp;
+	png_output_t output = { 0 };
 
 	png_structp png_ptr;
 	png_infop info_ptr;
 	png_byte **rowpointers;
 	snprintf (name, sizeof(name), "%s", filename);
 
-	if (!(fp = FS_OpenVFS(name, "wb", FS_NONE_OS))) {
+	if (!(output.file = FS_OpenVFS(name, "wb", FS_NONE_OS))) {
 		FS_CreatePath (name);
-		if (!(fp = FS_OpenVFS(name, "wb", FS_NONE_OS)))
+		if (!(output.file = FS_OpenVFS(name, "wb", FS_NONE_OS)))
 			return false;
 	}
 
 	if (!(png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL))) {
-		VFS_CLOSE(fp);
+		VFS_CLOSE(output.file);
 		return false;
 	}
 
 	if (!(info_ptr = png_create_info_struct(png_ptr))) {
 		png_destroy_write_struct(&png_ptr, (png_infopp) NULL);
-		VFS_CLOSE(fp);
+		VFS_CLOSE(output.file);
 		return false;
 	}
 
-#if 0
-	if (setjmp(png_ptr->jmpbuf)) {
-		png_destroy_write_struct(&png_ptr, &info_ptr);
-		VFS_CLOSE(fp);
-		return false;
-	}
-#endif
-
-    png_set_write_fn(png_ptr, fp, PNG_IO_user_write_data, PNG_IO_user_flush_data);
+	png_set_write_fn(png_ptr, &output, PNG_IO_user_write_data, PNG_IO_user_flush_data);
 	png_set_compression_level(png_ptr, bound(Z_NO_COMPRESSION, compression, Z_BEST_COMPRESSION));
 
 	pngformat = (bpp == 4) ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB;
@@ -935,8 +934,7 @@ int Image_WritePNG(char *filename, int compression, byte *pixels, size_t width, 
 	png_write_end(png_ptr, info_ptr);
 	Q_free(rowpointers);
 	png_destroy_write_struct(&png_ptr, &info_ptr);
-	VFS_CLOSE(fp);
-	return true;
+	return VFS_CLOSE(output.file) && !output.failed;
 }
 
 #ifdef WITH_APNG
@@ -949,27 +947,28 @@ qbool Image_OpenAPNG(char* filename, int compression, int width, int height, int
 
 	width = abs(width);
 
-	if (!(apng_fp = FS_OpenVFS(name, "wb", FS_NONE_OS))) {
+	apng_output.failed = false;
+	if (!(apng_output.file = FS_OpenVFS(name, "wb", FS_NONE_OS))) {
 		FS_CreatePath(name);
-		if (!(apng_fp = FS_OpenVFS(name, "wb", FS_NONE_OS))) {
+		if (!(apng_output.file = FS_OpenVFS(name, "wb", FS_NONE_OS))) {
 			return false;
 		}
 	}
 
 	if (!(apng_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL))) {
-		VFS_CLOSE(apng_fp);
-		apng_fp = NULL;
+		VFS_CLOSE(apng_output.file);
+		apng_output.file = NULL;
 		return false;
 	}
 
 	if (!(apng_info_ptr = png_create_info_struct(apng_ptr))) {
 		png_destroy_write_struct(&apng_ptr, (png_infopp)NULL);
-		VFS_CLOSE(apng_fp);
-		apng_fp = NULL;
+		VFS_CLOSE(apng_output.file);
+		apng_output.file = NULL;
 		return false;
 	}
 
-	png_set_write_fn(apng_ptr, apng_fp, PNG_IO_user_write_data, PNG_IO_user_flush_data);
+	png_set_write_fn(apng_ptr, &apng_output, PNG_IO_user_write_data, PNG_IO_user_flush_data);
 	png_set_compression_level(apng_ptr, bound(Z_NO_COMPRESSION, compression, Z_BEST_COMPRESSION));
 	pngformat = (bpp == 4) ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB;
 	png_set_IHDR(apng_ptr, apng_info_ptr, width, height, 8, pngformat, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
@@ -984,14 +983,22 @@ qbool Image_OpenAPNG(char* filename, int compression, int width, int height, int
 	}
 
 	apng_framenumber = 0;
+	if (apng_output.failed) {
+		Image_CloseAPNG();
+		return false;
+	}
 	apng_compression = compression;
 	return true;
 }
 
 qbool Image_WriteAPNGFrame(byte* pixels, size_t width, size_t height, int fps)
 {
-	png_byte **rowpointers = (png_byte **)Q_malloc(height * sizeof(*rowpointers));
+	png_byte **rowpointers;
 	int i, bpp = 3;
+
+	if (!apng_output.file || apng_output.failed) {
+		return false;
+	}
 
 	// Write fcTL chunk
 	{
@@ -1020,9 +1027,13 @@ qbool Image_WriteAPNGFrame(byte* pixels, size_t width, size_t height, int fps)
 
 		png_write_chunk(apng_ptr, header, (png_const_bytep)&fcTL_chunk, 26);
 
+		if (apng_output.failed) {
+			return false;
+		}
 		++apng_framenumber;
 	}
 
+	rowpointers = Q_malloc(height * sizeof(*rowpointers));
 	for (i = 0; i < height; i++) {
 		rowpointers[i] = pixels + (height - i - 1) * width * bpp;
 	}
@@ -1057,30 +1068,39 @@ qbool Image_WriteAPNGFrame(byte* pixels, size_t width, size_t height, int fps)
 		byte IDAT[4] = { 'I', 'D', 'A', 'T' };
 
 		png_write_flush(apng_ptr);
-		png_set_write_fn(apng_ptr, apng_fp, PNG_IO_user_write_data_apng, PNG_IO_user_flush_data);
+		png_set_write_fn(apng_ptr, NULL, PNG_IO_user_write_data_apng, PNG_IO_user_flush_data);
 		apng_data_length = 0;
 		png_write_image(apng_ptr, rowpointers);
 		png_write_flush(apng_ptr);
-		png_set_write_fn(apng_ptr, apng_fp, PNG_IO_user_write_data, PNG_IO_user_flush_data);
+		png_set_write_fn(apng_ptr, &apng_output, PNG_IO_user_write_data, PNG_IO_user_flush_data);
 
 		// Skip first four bytes, contains our sequence number
 		png_write_chunk(apng_ptr, IDAT, apng_data + 4, apng_data_length - 4);
 	}
 
+	Q_free(rowpointers);
 	apng_data_length = 0;
-	return true;
+	return !apng_output.failed;
 }
 
 qbool Image_CloseAPNG(void)
 {
-	png_write_end(apng_ptr, apng_info_ptr);
+	qbool ok;
+
+	if (!apng_output.file) {
+		return false;
+	}
+	// libpng requires an IDAT chunk before png_write_end.
+	if (apng_framenumber && !apng_output.failed) {
+		png_write_end(apng_ptr, apng_info_ptr);
+	}
 	png_destroy_write_struct(&apng_ptr, &apng_info_ptr);
-	VFS_CLOSE(apng_fp);
-	apng_fp = NULL;
+	ok = VFS_CLOSE(apng_output.file);
+	apng_output.file = NULL;
 	Q_free(apng_data);
 	apng_data_limit = apng_data_length = 0;
 
-	return true;
+	return ok && apng_framenumber && !apng_output.failed;
 }
 #endif // WITH_APNG
 #endif // WITH_PNG

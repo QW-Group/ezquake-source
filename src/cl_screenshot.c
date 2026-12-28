@@ -123,7 +123,8 @@ int SCR_Screenshot(char *name, qbool movie_capture)
 	target_params->height = height;
 
 	target_params->buffer = Movie_TempBuffer(width, height);
-	target_params->movie_capture = movie_capture;
+	// A queued screenshot may finish after a different capture has started.
+	target_params->apng_frame = movie_capture && Movie_AnimatedPNG();
 	if (!target_params->buffer) {
 		target_params->buffer = Q_malloc(buffer_size);
 		target_params->freeMemory = true;
@@ -131,7 +132,7 @@ int SCR_Screenshot(char *name, qbool movie_capture)
 
 	renderer.Screenshot(target_params->buffer, buffer_size);
 
-	if (movie_capture && Movie_BackgroundCapture(target_params)) {
+	if (movie_capture && !target_params->apng_frame && Movie_BackgroundCapture(target_params)) {
 		return SSHOT_SUCCESS;
 	}
 
@@ -149,10 +150,10 @@ int SCR_ScreenshotWrite(scr_sshot_target_t* target_params)
 
 #ifdef WITH_PNG
 	if (format == IMAGE_PNG) {
-		if (target_params->movie_capture && Movie_AnimatedPNG()) {
+		if (target_params->apng_frame) {
 			extern cvar_t movie_fps;
 
-			Image_WriteAPNGFrame(buffer, target_params->width, target_params->height, movie_fps.integer);
+			success = Image_WriteAPNGFrame(buffer, target_params->width, target_params->height, movie_fps.integer) ? SSHOT_SUCCESS : SSHOT_FAILED;
 		}
 		else {
 			success = Image_WritePNG(name, image_png_compression_level.value, buffer, target_params->width, target_params->height) ? SSHOT_SUCCESS : SSHOT_FAILED;
