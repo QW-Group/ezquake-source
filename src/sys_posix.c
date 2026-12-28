@@ -58,7 +58,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "server.h"
-#include <pcre2.h>
 
 
 // BSD only defines FNDELAY:
@@ -229,131 +228,63 @@ int Sys_rmdir(const char *path)
 	return rmdir(path);
 }
 
-int Sys_FileSizeTime(char *path, int *time1)
+struct sys_dir_s {
+	DIR *handle;
+	const char *name;
+};
+
+int Sys_DirOpen(const char *path, sys_dir_t **out)
 {
-	struct stat buf;
-	if (stat(path, &buf) == -1)
-	{
-		*time1 = -1;
-		return 0;
+	DIR *handle = opendir(path);
+
+	*out = NULL;
+	if (!handle) {
+		return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
 	}
-	else
-	{
-		*time1 = buf.st_mtime;
-		return buf.st_size;
-	}
+	*out = Q_malloc(sizeof(**out));
+	(*out)->handle = handle;
+	return 1;
 }
 
-/*
-================
-Sys_listdir
-================
-*/
-
-static dir_t Sys_ListDir(const char *path, const char *ext, int sort_type, qbool read_metadata)
+int Sys_DirNext(sys_dir_t *dir, const char **name)
 {
-	static file_t list[MAX_DIRFILES]; // FIXME: thread un-safe.
-	dir_t dir;
-	char pathname[MAX_OSPATH];
-	DIR *d;
-	DIR *testdir; //bliP: list dir
-	struct dirent *oneentry;
-	qbool all;
+	struct dirent *entry;
 
-	PCRE2_SIZE error_offset;
-	pcre2_code *preg = NULL;
-	pcre2_match_data *match_data = NULL;
-	int error;
-
-	memset(list, 0, sizeof(list));
-	memset(&dir, 0, sizeof(dir));
-
-	dir.files = list;
-	all = !strncmp(ext, ".*", 3);
-	if (!all)
-		if (!(preg = pcre2_compile((PCRE2_SPTR)ext, PCRE2_ZERO_TERMINATED, PCRE2_CASELESS, &error, &error_offset, NULL)))
-		{
-			PCRE2_UCHAR error_str[256];
-			pcre2_get_error_message(error, error_str, sizeof(error_str));
-			Con_Printf("Sys_listdir: pcre2_compile(%s) error: %s at offset %d\n",
-			           ext, error_str, error_offset);
-			pcre2_code_free(preg);
-			return dir;
-		}
-
-	if (!(d = opendir(path)))
-	{
-		if (!all) {
-			pcre2_code_free(preg);
-		}
-		return dir;
+	errno = 0;
+	entry = readdir(dir->handle);
+	if (!entry) {
+		return errno ? -1 : 0;
 	}
-	while ((oneentry = readdir(d)))
-	{
-		if (!strncmp(oneentry->d_name, ".", 2) || !strncmp(oneentry->d_name, "..", 3))
-			continue;
-		if (!all)
-		{
-			match_data = pcre2_match_data_create_from_pattern(preg, NULL);
-			error = pcre2_match(preg, (PCRE2_SPTR)oneentry->d_name,
-				strlen(oneentry->d_name), 0, 0, match_data, NULL);
-			pcre2_match_data_free(match_data);
-			if (error < 0) {
-				if (error != PCRE2_ERROR_NOMATCH) {
-					Con_Printf("Sys_listdir: pcre2_match(%s, %s) error code: %d\n",
-						ext, oneentry->d_name, error);
-				}
-				continue;
-			}
-		}
-		if (read_metadata) {
-			snprintf(pathname, sizeof(pathname), "%s/%s", path, oneentry->d_name);
-			if ((testdir = opendir(pathname))) {
-				dir.numdirs++;
-				list[dir.numfiles].isdir = true;
-				closedir(testdir);
-			}
-			else {
-				dir.size +=
-					(list[dir.numfiles].size = Sys_FileSizeTime(pathname, &list[dir.numfiles].time));
-			}
-		}
-		strlcpy (list[dir.numfiles].name, oneentry->d_name, MAX_DEMO_NAME);
-
-		if (++dir.numfiles == MAX_DIRFILES - 1)
-			break;
-	}
-	closedir(d);
-	if (!all) {
-		pcre2_code_free(preg);
-	}
-
-	switch (sort_type)
-	{
-	case SORT_NO: break;
-#ifndef CLIENTONLY
-	case SORT_BY_DATE:
-		qsort((void *)list, dir.numfiles, sizeof(file_t), Sys_compare_by_date);
-		break;
-	case SORT_BY_NAME:
-		qsort((void *)list, dir.numfiles, sizeof(file_t), Sys_compare_by_name);
-		break;
-#endif
-	}
-
-	return dir;
+	*name = dir->name = entry->d_name;
+	return 1;
 }
 
-dir_t Sys_listdir(const char *path, const char *ext, int sort_type)
+qbool Sys_DirInfo(sys_dir_t *dir, sys_dirinfo_t *info)
 {
-	return Sys_ListDir(path, ext, sort_type, true);
+	struct stat st;
+
+	if (fstatat(dirfd(dir->handle), dir->name, &st, 0)) {
+		return false;
+	}
+	info->directory = S_ISDIR(st.st_mode);
+	info->hidden = false;
+	info->mtime = st.st_mtime;
+	info->size = info->directory ? 0 : st.st_size;
+	return info->size >= 0;
 }
 
-dir_t Sys_listdir_no_metadata(const char *path, const char *ext)
+qbool Sys_DirIsSymlink(sys_dir_t *dir)
 {
-	return Sys_ListDir(path, ext, SORT_NO, false);
+	struct stat st;
+
+	return !fstatat(dirfd(dir->handle), dir->name, &st, AT_SYMLINK_NOFOLLOW) && S_ISLNK(st.st_mode);
 }
 
+void Sys_DirClose(sys_dir_t *dir)
+{
+	closedir(dir->handle);
+	Q_free(dir);
+}
 
 int Sys_chdir(const char *path)
 {

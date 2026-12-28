@@ -78,6 +78,29 @@ SDL_Thread *Sys_CreateThread(int (*func)(void *), void *data);
 
 #define MAX_PATH_LENGTH 1024
 
+// A name belongs to its iterator until the next call to Next or Close.
+// Request metadata separately so name-only searches need no stat calls.
+typedef struct sys_dir_s sys_dir_t;
+typedef struct {
+	int64_t size;
+	time_t mtime;
+	qbool directory;
+	qbool hidden;
+} sys_dirinfo_t;
+
+// Open: 1 on success, 0 if the path is missing or not a directory, -1 on error.
+// Next: 1 for an entry, 0 at the end, -1 on error. Includes dot entries.
+int Sys_DirOpen(const char *path, sys_dir_t **out);
+int Sys_DirNext(sys_dir_t *dir, const char **name);
+qbool Sys_DirInfo(sys_dir_t *dir, sys_dirinfo_t *info);
+#ifdef _WIN32
+// FindFirstFile already reports the link itself.
+#define Sys_DirIsSymlink(dir) false
+#else
+qbool Sys_DirIsSymlink(sys_dir_t *dir);
+#endif
+void Sys_DirClose(sys_dir_t *dir);
+
 typedef struct sys_dirent_s
 {
     int directory;
@@ -214,7 +237,7 @@ void Sys_CheckQWProtocolHandler(void);
 typedef struct
 {
 	char	name[MAX_DEMO_NAME];
-	int	size;
+	int64_t size;
 	int	time;
 	qbool	isdir; //bliP: list dir
 } file_t;
@@ -225,6 +248,9 @@ typedef struct
 	int64_t size; // summed over all files, which can exceed 2 GB
 	int	numfiles;
 	int	numdirs;
+	qbool matched; // Includes names too long to store in files.
+	qbool names_incomplete; // Some matching names could not be reported.
+	qbool incomplete; // Some names or their metadata are missing.
 } dir_t;
 
 #ifdef _WIN32

@@ -2462,11 +2462,11 @@ static qbool SV_DemoNameTaken(const char *name)
 			ports[i] = Q_atoi(dir.files[i].name);
 		for (i = 0; i < count && !taken; i++) {
 			const char *path = va("%s/" DEMO_STAGING_DIR "/%d/%.*s", SV_DemoDirPath(), ports[i], sub, name);
-			taken = Sys_listdir_no_metadata(path, pattern).numfiles != 0;
+			taken = Sys_listdir_no_metadata(path, pattern).matched;
 		}
 		Q_free(ports);
 	}
-	return taken || Sys_listdir_no_metadata(va("%s/%.*s", SV_DemoDirPath(), sub, name), pattern).numfiles != 0;
+	return taken || Sys_listdir_no_metadata(va("%s/%.*s", SV_DemoDirPath(), sub, name), pattern).matched;
 }
 
 void SV_MVDEasyRecord_f (void)

@@ -24,7 +24,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <fcntl.h>
 #include <io.h>
 #include <sys/stat.h>
-#include <pcre2.h>
 #include <shlobj.h>
 
 uint64_t Sys_TimestampMilliseconds(void)
@@ -187,114 +186,102 @@ int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void 
 	return go;
 }
 
-#ifndef CLIENTONLY
-/*
-================
-Sys_listdir
-================
-*/
-dir_t Sys_listdir (const char *path, const char *ext, int sort_type)
+struct sys_dir_s {
+	HANDLE handle;
+	WIN32_FIND_DATAA data;
+	qbool first;
+};
+
+int Sys_DirOpen(const char *path, sys_dir_t **out)
 {
-	static file_t	list[MAX_DIRFILES];
-	dir_t	dir;
-	HANDLE	h;
-	WIN32_FIND_DATA fd;
-	char	pathname[MAX_DEMO_NAME];
-	qbool all;
+	char pattern[MAX_PATH], absolute[MAX_PATH];
+	DWORD length;
+	size_t len = strlen(path);
+	const char *last;
+	HANDLE handle;
+	WIN32_FIND_DATAA data;
 
-	PCRE2_SIZE	error_offset;
-	pcre2_code	*preg = NULL;
-	pcre2_match_data *match_data = NULL;
-	int error;
-
-	memset(list, 0, sizeof(list));
-	memset(&dir, 0, sizeof(dir));
-
-	dir.files = list;
-	all = !strncmp(ext, ".*", 3);
-	if (!all) {
-		if (!(preg = pcre2_compile((PCRE2_SPTR)ext, PCRE2_ZERO_TERMINATED, PCRE2_CASELESS, &error, &error_offset, NULL))) {
-			Con_Printf("Sys_listdir: pcre2_compile(%s) error: %d at offset %d\n",
-				ext, error, error_offset);
-			return dir;
-		}
+	*out = NULL;
+	if (!len) {
+		return 0;
 	}
-
-	snprintf(pathname, sizeof(pathname), "%s/*.*", path);
-	if ((h = FindFirstFile (pathname , &fd)) == INVALID_HANDLE_VALUE)
-	{
-		if (!all) {
-			pcre2_code_free(preg);
-		}
-		return dir;
+	// A backslash byte can also end a multibyte character.
+	last = CharPrevExA((WORD)GetACP(), path, path + len, 0);
+	if (!FS_FormatOSPath(pattern, sizeof(pattern), "%s%s", path,
+		*last == '/' || *last == '\\' ? "*" : "/*")) {
+		return -1;
 	}
-
-	do
-	{
-		if (!strncmp(fd.cFileName, ".", 2) || !strncmp(fd.cFileName, "..", 3))
-			continue;
-		if (!all)
-		{
-			match_data = pcre2_match_data_create_from_pattern(preg, NULL);
-			error = pcre2_match(preg, (PCRE2_SPTR)fd.cFileName,
-				strlen(fd.cFileName), 0, 0, match_data, NULL);
-			pcre2_match_data_free(match_data);
-			if (error < 0) {
-				if (error != PCRE2_ERROR_NOMATCH) {
-					Con_Printf("Sys_listdir: pcre2_match(%s, %s) error code: %d\n",
-						ext, fd.cFileName, error);
-				}
-				continue;
+	// Win32 may report a missing directory for a search mask that is
+	// too long once resolved against the current directory.
+	length = GetFullPathNameA(pattern, sizeof(absolute), absolute, NULL);
+	if (!length || length >= sizeof(absolute)) {
+		return -1;
+	}
+	handle = FindFirstFileA(absolute, &data);
+	if (handle == INVALID_HANDLE_VALUE) {
+		DWORD error = GetLastError();
+		if (error == ERROR_FILE_NOT_FOUND) {
+			DWORD attributes = GetFileAttributesA(path);
+			if (attributes == INVALID_FILE_ATTRIBUTES) {
+				error = GetLastError();
+			}
+			else if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+				// Empty directory. Next will immediately report EOF.
+				error = ERROR_SUCCESS;
 			}
 		}
-
-		if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-			//bliP: list dir
-			dir.numdirs++;
-			list[dir.numfiles].isdir = true;
-			list[dir.numfiles].size = list[dir.numfiles].time = 0;
+		if (error != ERROR_SUCCESS) {
+			return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_DIRECTORY ? 0 : -1;
 		}
-		else {
-			ULARGE_INTEGER modified;
-
-			modified.LowPart = fd.ftLastWriteTime.dwLowDateTime;
-			modified.HighPart = fd.ftLastWriteTime.dwHighDateTime;
-			list[dir.numfiles].isdir = false;
-			// FILETIME counts 100 ns intervals since 1601. The demo list uses Unix seconds.
-			list[dir.numfiles].time = (int)((int64_t)(modified.QuadPart / 10000000) - 11644473600LL);
-			dir.size += (list[dir.numfiles].size = fd.nFileSizeLow);
-		}
-		strlcpy (list[dir.numfiles].name, fd.cFileName, sizeof(list[0].name));
-
-		if (++dir.numfiles == MAX_DIRFILES - 1) {
-			break;
-		}
-	} while (FindNextFile(h, &fd));
-
-	FindClose (h);
-	if (!all) {
-		pcre2_code_free(preg);
 	}
 
-	switch (sort_type)
-	{
-	case SORT_NO: break;
-	case SORT_BY_DATE:
-		qsort((void *)list, dir.numfiles, sizeof(file_t), Sys_compare_by_date);
-		break;
-	case SORT_BY_NAME:
-		qsort((void *)list, dir.numfiles, sizeof(file_t), Sys_compare_by_name);
-		break;
+	*out = Q_malloc(sizeof(**out));
+	(*out)->handle = handle;
+	(*out)->first = handle != INVALID_HANDLE_VALUE;
+	if ((*out)->first) {
+		(*out)->data = data;
 	}
-	return dir;
+	return 1;
 }
 
-dir_t Sys_listdir_no_metadata(const char *path, const char *ext)
+int Sys_DirNext(sys_dir_t *dir, const char **name)
 {
-	// FindFirstFile/FindNextFile already return metadata along with each name.
-	return Sys_listdir(path, ext, SORT_NO);
+	if (dir->handle == INVALID_HANDLE_VALUE) {
+		return 0;
+	}
+	if (!dir->first && !FindNextFileA(dir->handle, &dir->data)) {
+		return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+	}
+	dir->first = false;
+	*name = dir->data.cFileName;
+	return 1;
 }
-#endif
+
+qbool Sys_DirInfo(sys_dir_t *dir, sys_dirinfo_t *info)
+{
+	const WIN32_FIND_DATAA *data = &dir->data;
+	uint64_t length = ((uint64_t)data->nFileSizeHigh << 32) | data->nFileSizeLow;
+	ULARGE_INTEGER modified;
+
+	modified.LowPart = data->ftLastWriteTime.dwLowDateTime;
+	modified.HighPart = data->ftLastWriteTime.dwHighDateTime;
+	info->mtime = (time_t)((int64_t)(modified.QuadPart / 10000000) - 11644473600LL);
+	info->directory = (data->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+	info->hidden = (data->dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0;
+	if (!info->directory && length > INT64_MAX) {
+		return false;
+	}
+	info->size = info->directory ? 0 : (int64_t)length;
+	return true;
+}
+
+void Sys_DirClose(sys_dir_t *dir)
+{
+	if (dir->handle != INVALID_HANDLE_VALUE) {
+		FindClose(dir->handle);
+	}
+	Q_free(dir);
+}
 
 static void MakeDirent(sys_dirent *ent, WIN32_FIND_DATA *data)
 {

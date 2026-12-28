@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifndef CLIENTONLY
 #include "qwsvdef.h"
+#include <inttypes.h>
 #ifndef SERVERONLY
 #include "config_manager.h"
 #include "menuqc.h"
@@ -572,10 +573,14 @@ void SV_ListFiles_f (void)
 
 	Con_Printf("Content of %s/*.*\n", dirname);
 	dir = Sys_listdir(va("%s", dirname), ".*", SORT_BY_NAME);
+	if (dir.incomplete) {
+		Con_Printf("Directory listing is incomplete\n");
+	}
 	list = dir.files;
 	if (!list->name[0])
 	{
-		Con_Printf("No files\n");
+		if (!dir.incomplete)
+			Con_Printf("No files\n");
 		return;
 	}
 
@@ -596,14 +601,14 @@ void SV_ListFiles_f (void)
 	{
 		if (!strstr(list->name, key) || list->isdir)
 			continue;
-		if ((int)list->size / 1024 > 0)
+		if (list->size >= 1024)
 			Con_Printf("%s %.0fKB (%.2fMB)\n", list->name,
-			           (float)list->size / 1024, (float)list->size / 1024 / 1024);
+			           (double)list->size / 1024, (double)list->size / 1024 / 1024);
 		else
-			Con_Printf("%s %dB\n", list->name, list->size);
+			Con_Printf("%s %" PRId64 "B\n", list->name, list->size);
 	}
 	Con_Printf("Total: %d files, %.0fKB (%.2fMB)\n", dir.numfiles,
-	           (float)dir.size / 1024, (float)dir.size / 1024 / 1024);
+	           (double)dir.size / 1024, (double)dir.size / 1024 / 1024);
 }
 
 /*==================
@@ -682,11 +687,15 @@ void SV_RemoveFile_f (void)
 	{
 		dir_t dir;
 		file_t *list;
+		int failed = 0;
 
 		// remove all files with specified token
 		filename++;
 
-		dir = Sys_listdir(va("%s", dirname), ".*", SORT_BY_NAME);
+		dir = Sys_listdir(dirname, ".*", SORT_BY_NAME);
+		if (dir.names_incomplete) {
+			Con_Printf("Directory listing is incomplete\n");
+		}
 		list = dir.files;
 		for (i = 0; list->name[0]; list++)
 		{
@@ -697,11 +706,15 @@ void SV_RemoveFile_f (void)
 					Con_Printf("Removing %s...\n", list->name);
 					i++;
 				}
+				else
+					failed++;
 			}
 		}
 		if (i)
 			Con_Printf("%d files removed\n", i);
-		else
+		if (failed)
+			Con_Printf("Failed to remove %d file%s\n", failed, failed == 1 ? "" : "s");
+		else if (!i && !dir.names_incomplete)
 			Con_Printf("No matching found\n");
 	}
 	else // 1 file

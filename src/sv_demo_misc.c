@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifndef CLIENTONLY
 #include "qwsvdef.h"
+#include <inttypes.h>
 #ifdef PCRE2_CODE_UNIT_WIDTH
 #include <pcre2.h>
 #endif
@@ -185,6 +186,10 @@ qbool SV_DirSizeCheck (void)
 	if ((int)sv_demoMaxDirSize.value)
 	{
 		dir = Sys_listdir(SV_DemoDirPath(), ".*", SORT_NO/*BY_DATE*/);
+		if (dir.incomplete) {
+			Con_Printf("Cannot determine demo directory size, recording refused\n");
+			return false;
+		}
 		if ((float)dir.size > sv_demoMaxDirSize.value * 1024)
 		{
 			if ((int)sv_demoClearOld.value <= 0)
@@ -392,7 +397,7 @@ void SV_DemoList (qbool use_regex)
 	Con_Printf("Listing content of %s/%s\n", SV_DemoDirPath(), sv_demoRegexp.string);
 	dir = Sys_listdir(SV_DemoDirPath(), sv_demoRegexp.string, SORT_BY_DATE);
 	list = dir.files;
-	if (!list->name[0])
+	if (!list->name[0] && !dir.incomplete)
 	{
 		Con_Printf("no demos\n");
 	}
@@ -467,7 +472,7 @@ void SV_DemoList (qbool use_regex)
 	{
 		i = files[j];
 
-		Con_Printf("%4d: %s (%dk)\n", i, list[i - 1].name, list[i - 1].size / 1024);
+		Con_Printf("%4d: %s (%" PRId64 "k)\n", i, list[i - 1].name, list[i - 1].size / 1024);
 	}
 
 	for (d = demo.dest; d; d = d->nextdest)
@@ -476,7 +481,11 @@ void SV_DemoList (qbool use_regex)
 			Con_Printf("*rec: %s (%dk)\n", d->name, d->totalsize / 1024);
 	}
 
-	Con_Printf("\ndirectory size: %.1fMB\n", (float)dir.size / (1024 * 1024));
+	if (dir.incomplete) {
+		Con_Printf("\nDemo list is incomplete, directory size unknown\n");
+		return;
+	}
+	Con_Printf("\ndirectory size: %.1fMB\n", (double)dir.size / (1024 * 1024));
 	if ((int)sv_demoMaxDirSize.value)
 	{
 		free_space = (sv_demoMaxDirSize.value * 1024 - dir.size) / (1024 * 1024);
@@ -761,26 +770,38 @@ void SV_MVDRemove_f (void)
 	{
 		dir_t dir;
 		file_t *list;
+		int failed = 0;
 
 		// Keep the token independent of the command parser.
 		strlcpy(name, ptr + 1, sizeof(name));
 
 		dir = Sys_listdir(SV_DemoDirPath(), sv_demoRegexp.string, SORT_BY_DATE);
+		if (dir.names_incomplete) {
+			Con_Printf("Demo list is incomplete\n");
+		}
 		list = dir.files;
-		for (i = 0;list->name[0]; list++)
+		for (i = 0; list->name[0]; list++)
 		{
-			if (strstr(list->name, name) && SV_RemoveDemo(list->name, REMOVE_WILDCARD))
+			if (!strstr(list->name, name))
+				continue;
+			if (SV_RemoveDemo(list->name, REMOVE_WILDCARD))
 			{
 				Con_Printf("removing %s...\n", list->name);
 				i++;
 			}
+			else
+				failed++;
 		}
 
 		if (i)
 		{
 			Con_Printf("%d demos removed\n", i);
 		}
-		else
+		if (failed)
+		{
+			Con_Printf("Failed to remove %d demo%s\n", failed, failed == 1 ? "" : "s");
+		}
+		else if (!i && !dir.names_incomplete)
 		{
 			Con_Printf("no match found\n");
 		}
