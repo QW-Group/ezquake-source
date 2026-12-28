@@ -79,9 +79,9 @@ typedef struct {
 
 // Size and times of an open file, the times in seconds as time() gives them
 typedef struct {
-	long long size;
-	long long mtime;
-	long long ctime; // last status change, or the creation time on Windows
+	int64_t size;
+	int64_t mtime;
+	int64_t ctime; // last status change, or the creation time on Windows
 } vfsosstate_t;
 
 vfsfile_t *FS_OpenTemp(void);

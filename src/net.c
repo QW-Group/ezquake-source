@@ -27,6 +27,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define __APPLE_USE_RFC_3542 // IPV6_RECVPKTINFO
 #endif
 
+#include <inttypes.h>
+
 #ifdef SERVERONLY
 #include "qwsvdef.h"
 #else
@@ -1226,7 +1228,7 @@ qbool NET_SendUDPPacket (netsrc_t netsrc, int length, void *data, netadr_t to)
 		if (err == EWOULDBLOCK || err == ECONNREFUSED || err == EADDRNOTAVAIL)
 			; // nothing
 		else
-			Con_Printf ("NET_SendPacket: UDP send: (%i): %s %llu\n", err, strerror(err), (unsigned long long)socket);
+			Con_Printf ("NET_SendPacket: UDP send: (%i): %s %" PRIu64 "\n", err, strerror(err), (uint64_t)socket);
 		return false;
 	}
 

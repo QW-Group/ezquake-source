@@ -1293,11 +1293,12 @@ static void FS_OverrideDirectories(unsigned int mask, fs_override_dirs_t *list)
 // so new that another change could leave it with the same times.
 static void FS_LocateLooseFile(vfsfile_t *file, const char *dir, const char *filename, fs_location_t *location)
 {
-	long long newest = (long long)time(NULL) - 2;
+	int64_t newest = (int64_t)time(NULL) - 2;
 	vfsosstate_t state;
 
 	if (!VFSOS_GetState(file, &state) || state.mtime > newest || state.ctime > newest ||
-		!FS_FormatOSPath(location->id, sizeof(location->id), "file %lld %lld %lld %s/%s", state.mtime, state.ctime, state.size, dir, filename)) {
+		!FS_FormatOSPath(location->id, sizeof(location->id), "file %" PRId64 " %" PRId64 " %" PRId64 " %s/%s",
+			state.mtime, state.ctime, state.size, dir, filename)) {
 		location->id[0] = '\0';
 	}
 }
@@ -1307,10 +1308,10 @@ static void FS_LocateArchiveEntry(const flocation_t *loc, fs_location_t *locatio
 {
 	const char *archive = FS_SearchPathName(loc->search);
 	struct stat st;
-	long long mtime = stat(archive, &st) == 0 ? (long long)st.st_mtime : 0;
+	int64_t mtime = stat(archive, &st) == 0 ? (int64_t)st.st_mtime : 0;
 
-	if (!FS_FormatOSPath(location->id, sizeof(location->id), "pack %u %lld %d %lld %s",
-			loc->search->mount, mtime, loc->index, (long long)loc->len, archive)) {
+	if (!FS_FormatOSPath(location->id, sizeof(location->id), "pack %u %" PRId64 " %d %" PRId64 " %s",
+			loc->search->mount, mtime, loc->index, loc->len, archive)) {
 		location->id[0] = '\0';
 	}
 }
