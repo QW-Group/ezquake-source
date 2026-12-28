@@ -148,9 +148,9 @@ int FS_ZipUnpackCloseFile (unzFile zip_file);
 
 void *FS_ZipUnpackOneFileToMemory(unzFile zip_file, const char *filename_inzip, size_t *unpacked_length);
 
-int FS_ZipGetFirst (unzFile zip_file, sys_dirent *ent);
-
-int FS_ZipGetNextFile (unzFile zip_file, sys_dirent *ent);
+// Return 1 for an entry, 0 at the end, or -1 on error.
+int FS_ZipGetFirst(unzFile zip, sys_dirent *ent);
+int FS_ZipGetNextFile(unzFile zip, sys_dirent *ent);
 
 #endif // WITH_ZIP
 

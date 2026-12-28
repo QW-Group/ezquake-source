@@ -3962,9 +3962,8 @@ static void CL_StartDemoCommand(void)
 	// Save the name the user specified.
 	real_name = Cmd_Argv(1);
 
-	// Leave room for the extension when trying alternate demo formats.
-	if (strlen (real_name) > MAX_OSPATH - 4) {
-		Com_Printf ("Path is too long (%d characters, max is %d)\n", strlen (real_name), MAX_OSPATH - 4);
+	if (strlen(real_name) > MAX_PLAYDEMO_PATH) {
+		Com_Printf("Path is too long (%zu characters, max is %d)\n", strlen(real_name), MAX_PLAYDEMO_PATH);
 		key_dest = failure_dest;
 		return;
 	}

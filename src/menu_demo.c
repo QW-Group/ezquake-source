@@ -465,8 +465,16 @@ void Menu_Demo_Draw (void)
 
 static void Demo_AddDemoToPlaylist(const char* display_name, const char* path)
 {
+	if (!path) {
+		return;
+	}
 	if (demo_playlist_num >= DEMO_PLAYLIST_MAX) {
 		Com_Printf("Playlist is full, cannot add \"%s\" to it. Max allowed demos in playlist is %d\n", display_name, DEMO_PLAYLIST_MAX);
+		return;
+	}
+
+	if (strlen(path) > MAX_PLAYDEMO_PATH) {
+		Com_Printf("Demo path too long for playdemo: %s\n", path);
 		return;
 	}
 
@@ -515,38 +523,25 @@ void Demo_AddDirToPlaylist (char *dir_path)
 #ifdef WITH_ZIP
 void Demo_AddZipToPlaylist(const char *zip_path)
 {
-	unz_global_info global_info;
-	unzFile         zip_file;
-	char            filename[MAX_PATH_LENGTH];
-	unz_file_info   file_info;
-	char            full_queued_path[MAX_PATH_LENGTH];
+	unzFile zip = FS_ZipUnpackOpenFile(zip_path);
+	sys_dirent ent;
+	int status;
 
-	// Unpack the files to a temp path.
-	zip_file = FS_ZipUnpackOpenFile(zip_path);
+	if (!zip) {
+		return;
+	}
 
-	// Get the number of files in the zip archive.
-	if (unzGetGlobalInfo(zip_file, &global_info) == UNZ_OK) {
-		int i;
+	for (status = FS_ZipGetFirst(zip, &ent); status > 0; status = FS_ZipGetNextFile(zip, &ent)) {
+		char path[MAX_PATH];
 
-		for (i = 0; i < global_info.number_entry; ++i) {
-			if (i && unzGoToNextFile(zip_file) != UNZ_OK) {
-				break;
-			}
-
-			if (unzGetCurrentFileInfo(zip_file, &file_info, filename, sizeof(filename), NULL, 0, NULL, 0) != UNZ_OK) {
-				break;
-			}
-
-			if (!CL_DemoExtensionMatch(filename)) {
-				continue;
-			}
-
-			strlcpy(full_queued_path, zip_path, sizeof(full_queued_path));
-			strlcat(full_queued_path, "/", sizeof(full_queued_path));
-			strlcat(full_queued_path, filename, sizeof(full_queued_path));
-			Demo_AddDemoToPlaylist(COM_SkipPath(filename), filename);
+		if (demo_playlist_num >= DEMO_PLAYLIST_MAX) {
+			break;
+		}
+		if (CL_DemoExtensionMatch(ent.fname) && FS_FormatOSPath(path, sizeof(path), "%s/%s", zip_path, ent.fname)) {
+			Demo_AddDemoToPlaylist(COM_SkipPath(ent.fname), path);
 		}
 	}
+	FS_ZipUnpackCloseFile(zip);
 }
 #endif // WITH_ZIP
 

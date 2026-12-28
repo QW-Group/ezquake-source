@@ -1809,92 +1809,42 @@ int FS_ZipUnpackCloseFile (unzFile zip_file)
 	return unzClose (zip_file);
 }
 
-//
-// Creates a directory entry from a unzip fileinfo struct.
-//
-static void FS_ZipMakeDirent (sys_dirent *ent, char *filename_inzip, unz_file_info *unzip_fileinfo)
+static int FS_ZipReadEntry(unzFile zip, sys_dirent *ent, int status)
 {
-	// Save the name.
-    strlcpy(ent->fname, filename_inzip, sizeof(ent->fname));
-    ent->fname[MAX_PATH_LENGTH-1] = 0;
+	while (status == UNZ_OK) {
+		unz_file_info64 info;
 
-	ent->size = unzip_fileinfo->uncompressed_size;
+		if (unzGetCurrentFileInfo64(zip, &info, ent->fname, sizeof(ent->fname), NULL, 0, NULL, 0) != UNZ_OK) {
+			return -1;
+		}
+		// minizip may fill the entire buffer without a terminator.
+		if (info.size_filename >= sizeof(ent->fname) || info.uncompressed_size > INT64_MAX) {
+			status = unzGoToNextFile(zip);
+			continue;
+		}
 
-    // Get the filetime.
-	ent->time.wYear = unzip_fileinfo->tmu_date.tm_year;
-	ent->time.wMonth = unzip_fileinfo->tmu_date.tm_mon + 1;
-	ent->time.wDay = unzip_fileinfo->tmu_date.tm_mday;
-	ent->time.wHour = unzip_fileinfo->tmu_date.tm_hour;
-	ent->time.wMinute = unzip_fileinfo->tmu_date.tm_min;
-
-	// FIXME: There is no directory structure inside of zip files, but the files are named as if there is.
-	// that is, if the file is in the root it will be named "file" in the zip file info. If it's in a directory
-	// it will be named "dir/file". So we could find out if it's a directory or not by checking the filename here.
-	ent->directory = 0;
-	ent->hidden = 0;
+		ent->fname[info.size_filename] = '\0';
+		ent->size = (int64_t)info.uncompressed_size;
+		ent->directory = ent->hidden = false;
+		memset(&ent->time, 0, sizeof(ent->time));
+		ent->time.wYear = info.tmu_date.tm_year;
+		ent->time.wMonth = info.tmu_date.tm_mon + 1;
+		ent->time.wDay = info.tmu_date.tm_mday;
+		ent->time.wHour = info.tmu_date.tm_hour;
+		ent->time.wMinute = info.tmu_date.tm_min;
+		return 1;
+	}
+	return status == UNZ_END_OF_LIST_OF_FILE ? 0 : -1;
 }
 
-// Gets the details about the file and save them in the sys_dirent struct.
-static int FS_ZipGetDetails (unzFile zip_file, sys_dirent *ent)
+int FS_ZipGetFirst(unzFile zip, sys_dirent *ent)
 {
-	int error = UNZ_OK;
-	char filename_inzip[MAX_PATH_LENGTH];
-	unz_file_info unzip_fileinfo;
-
-	error = unzGetCurrentFileInfo (zip_file,
-		&unzip_fileinfo,						// File info.
-		filename_inzip, sizeof(filename_inzip), // The files name will be copied to this.
-		NULL, 0, NULL, 0);						// Extras + comment stuff. We don't care about this.
-
-	if (error != UNZ_OK)
-	{
-		return error;
-	}
-
-	// Populate the directory entry object.
-	FS_ZipMakeDirent (ent, filename_inzip, &unzip_fileinfo);
-
-	return error;
+	return FS_ZipReadEntry(zip, ent, unzGoToFirstFile(zip));
 }
 
-int FS_ZipGetFirst (unzFile zip_file, sys_dirent *ent)
+int FS_ZipGetNextFile(unzFile zip, sys_dirent *ent)
 {
-	int error = UNZ_OK;
-
-	// Go to the first file in the zip.
-	if ((error = unzGoToFirstFile (zip_file)) != UNZ_OK)
-	{
-		return error;
-	}
-
-	// Get details.
-	if ((error = FS_ZipGetDetails(zip_file, ent)) != UNZ_OK)
-	{
-		return error;
-	}
-
-	return 1;
-}
-
-int FS_ZipGetNextFile (unzFile zip_file, sys_dirent *ent)
-{
-	int error = UNZ_OK;
-
-	// Get the next file.
-	error = unzGoToNextFile (zip_file);
-
-	if (error == UNZ_END_OF_LIST_OF_FILE || error != UNZ_OK)
-	{
-		return error;
-	}
-
-	// Get details.
-	if ((error = FS_ZipGetDetails(zip_file, ent)) != UNZ_OK)
-	{
-		return error;
-	}
-
-	return 1;
+	return FS_ZipReadEntry(zip, ent, unzGoToNextFile(zip));
 }
 
 #endif // WITH_ZIP
