@@ -124,7 +124,7 @@ cvar_t	sv_kicktop = {"sv_kicktop", "1"};
 
 cvar_t	sv_allowlastscores = {"sv_allowlastscores", "1"};
 
-cvar_t	sv_maxlogsize = {"sv_maxlogsize", "0"};
+cvar_t	sv_maxlogsize = {"sv_maxlogsize", "0", 0, SV_SizeLimitOnChange};
 //bliP: 24/9 ->
 void OnChange_logdir_var (cvar_t *var, char *string, qbool *cancel);
 cvar_t  sv_logdir = {"sv_logdir", ".", 0, OnChange_logdir_var};
@@ -4712,10 +4712,10 @@ void SV_Write_Log(int sv_log, int level, char *msg)
 	}
 	else
 	{
+		int64_t limit = SV_SizeLimit(&sv_maxlogsize);
+
 		fflush(logs[sv_log].sv_logfile);
-		if ((int)sv_maxlogsize.value &&
-		        (FS_FileLength(logs[sv_log].sv_logfile) > (int)sv_maxlogsize.value))
-		{
+		if (limit && FS_FileLength(logs[sv_log].sv_logfile) > limit) {
 			SV_Logfile(sv_log, true);
 		}
 	}
