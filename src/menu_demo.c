@@ -523,7 +523,7 @@ void Demo_AddDirToPlaylist (char *dir_path)
 #ifdef WITH_ZIP
 void Demo_AddZipToPlaylist(const char *zip_path)
 {
-	unzFile zip = FS_ZipUnpackOpenFile(zip_path);
+	fs_zip_t *zip = FS_ZipOpen(zip_path, NULL);
 	sys_dirent ent;
 	int status;
 
@@ -541,7 +541,7 @@ void Demo_AddZipToPlaylist(const char *zip_path)
 			Demo_AddDemoToPlaylist(COM_SkipPath(ent.fname), path);
 		}
 	}
-	FS_ZipUnpackCloseFile(zip);
+	FS_ZipClose(zip);
 }
 #endif // WITH_ZIP
 

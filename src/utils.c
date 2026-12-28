@@ -1267,51 +1267,6 @@ qbool Utils_RegExpMatch(char *regexp, char *matchstring)
 	return false;
 }
 
-qbool Utils_RegExpGetGroup(char *regexp, char *matchstring, const char **resultstring, size_t *resultlength, int group)
-{
-	pcre2_code *re = NULL;
-	int error;
-	PCRE2_SIZE error_offset = 0;
-	int match = 0;
-	pcre2_match_data *match_data;
-
-	re = pcre2_compile(
-			(PCRE2_SPTR)regexp,	// The pattern.
-			PCRE2_ZERO_TERMINATED,
-			PCRE2_CASELESS,		// Case insensitive.
-			&error,				// Error message.
-			&error_offset,		// Error offset.
-			NULL);				// use default character tables.
-
-	if (!re)
-		return false;
-
-	match_data = pcre2_match_data_create_from_pattern(re, NULL);
-	if (re && (match = pcre2_match(re, (PCRE2_SPTR)matchstring, strlen(matchstring), 0, 0, match_data, NULL)) >= 0) {
-		PCRE2_SIZE substring_length = 0;
-		error = pcre2_substring_get_bynumber (match_data, group, (PCRE2_UCHAR8**)resultstring, &substring_length);
-
-		if (resultlength != NULL) {
-			(*resultlength) = substring_length;
-		}
-
-		pcre2_match_data_free (match_data);
-		if (re) {
-			pcre2_code_free(re);
-		}
-
-		return (error != PCRE2_ERROR_NOSUBSTRING && error != PCRE2_ERROR_NOMEMORY);
-	}
-
-	pcre2_match_data_free (match_data);
-	if (re) {
-		pcre2_code_free(re);
-	}
-
-	return false;
-}
-
-
 // QW262 -->
 // regexp match support for group operations in scripts
 int			wildcard_level = 0;
@@ -1488,12 +1443,5 @@ qbool Util_GetNextWordwrapString(const char *input, char *target, int start_inde
 	}
 
 	return retval;
-}
-
-void Utils_RegExpFreeSubstring(char* substring)
-{
-	if (substring) {
-		pcre2_substring_free((PCRE2_UCHAR8*)substring);
-	}
 }
 

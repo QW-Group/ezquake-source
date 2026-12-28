@@ -3349,14 +3349,29 @@ static qbool CL_OpenUnpackedDemo(void *data, size_t length)
 	return true;
 }
 
+static const char *CL_ZipDemoPath(const char *path, char *archive, size_t size)
+{
+	const char *p;
+
+	for (p = path; *p; ++p) {
+		if ((*p == '/' || *p == '\\') && p - path >= 4 && !strncasecmp(p - 4, ".zip", 4)) {
+			size_t length = p - path;
+			if (length >= size) {
+				return NULL;
+			}
+			memcpy(archive, path, length);
+			archive[length] = '\0';
+			return p + 1;
+		}
+	}
+	return NULL;
+}
+
 // Open a compressed demo and return its unpacked name on success.
 static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpacked_path_length)
 {
-	//
-	// Check if the demo is in a zip file and if so, try to extract it before playing.
-	//
 	char archive_path[MAX_PATH];
-	char inzip_path[MAX_PATH];
+	const char *inzip_path;
 
 	//
 	// Is it a GZip file?
@@ -3386,28 +3401,17 @@ static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpa
 		return false;
 	}
 
-	//
-	// Check if the path is in the format "c:\quake\bla\demo.zip\some_demo.mvd" and split it up.
-	//
-	if (FS_ZipBreakupArchivePath("zip", play_path, archive_path, sizeof(archive_path), inzip_path, sizeof(inzip_path)) < 0) {
+	inzip_path = CL_ZipDemoPath(play_path, archive_path, sizeof(archive_path));
+	if (!inzip_path) {
 		return false;
 	}
 
-	//
-	// Extract the ZIP file.
-	//
 	{
-		void* unpacked_bytes = NULL;
-		size_t unpacked_length = 0;
-		// Open the zip file.
-		unzFile zip_file = FS_ZipUnpackOpenFile(archive_path);
+		size_t unpacked_length;
+		fs_zip_t *zip = FS_ZipOpen(archive_path, NULL);
+		void *unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip, inzip_path, &unpacked_length);
 
-		// Try extracting the zip file.
-		unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip_file, inzip_path, &unpacked_length);
-
-		// Close the zip file.
-		FS_ZipUnpackCloseFile(zip_file);
-
+		FS_ZipClose(zip);
 		if (unpacked_bytes && CL_OpenUnpackedDemo(unpacked_bytes, unpacked_length)) {
 			strlcpy(unpacked_path, COM_SkipPath(inzip_path), unpacked_path_length);
 			return true;

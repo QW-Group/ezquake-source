@@ -539,7 +539,7 @@ static void FL_FindHighlightEntry (filelist_t *fl)
 void FL_ReadArchive(filelist_t *fl)
 {
 	SYSTEMTIME archive_time = fl->entries[fl->current_entry].time;
-	unzFile zip;
+	fs_zip_t *zip;
 	sys_dirent ent;
 	int status;
 
@@ -549,7 +549,7 @@ void FL_ReadArchive(filelist_t *fl)
 	fl->num_entries = 0;
 	fl->current_entry = 0;
 
-	if (!fl->current_archive[0] || !(zip = FS_ZipUnpackOpenFile(fl->current_archive))) {
+	if (!fl->current_archive[0] || !(zip = FS_ZipOpen(fl->current_archive, NULL))) {
 		return;
 	}
 
@@ -586,7 +586,7 @@ void FL_ReadArchive(filelist_t *fl)
 			break;
 		}
 	}
-	FS_ZipUnpackCloseFile(zip);
+	FS_ZipClose(zip);
 	fl->error = status < 0;
 	fl->need_resort = true;
 	FL_SortDir(fl);

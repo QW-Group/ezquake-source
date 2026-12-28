@@ -30,7 +30,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "qwsvdef.h"
 #else
 #include "quakedef.h"
-#include "utils.h"
 #include "fmod.h"
 #include "r_texture.h"
 #include "rulesets.h"
@@ -42,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "fs.h"
 #include "vfs.h"
 #include <inttypes.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <time.h>
 #ifdef _WIN32
@@ -1688,166 +1688,6 @@ void* FS_GZipUnpackToMemory(char* source_path, size_t* unpacked_length)
 }
 
 #endif // WITH_ZLIB
-
-#if defined(WITH_ZIP) && !defined(SERVERONLY)
-
-void *FS_ZipUnpackOneFileToMemory(unzFile zip_file, const char *filename_inzip, size_t *unpacked_length)
-{
-	unz_file_info	file_info;
-	byte*           extracted_file = NULL;
-	unsigned int    position = 0;
-
-	if (filename_inzip == NULL || zip_file == NULL) {
-		return NULL;
-	}
-
-	// Locate the file.
-	if (unzLocateFile(zip_file, filename_inzip, 0) != UNZ_OK) {
-		return NULL;
-	}
-
-	// unzLocateFile has set the current file
-	if (unzGetCurrentFileInfo(zip_file, &file_info, NULL, 0, NULL, 0, NULL, 0) != UNZ_OK) {
-		return NULL;
-	}
-
-	extracted_file = Q_malloc(file_info.uncompressed_size);
-	if (extracted_file == NULL) {
-		return NULL;
-	}
-	*unpacked_length = file_info.uncompressed_size;
-
-	//
-	// Extract the file.
-	//
-	{
-		int	bytes_read = 0;
-
-		if (unzOpenCurrentFile(zip_file) != UNZ_OK) {
-			Q_free(extracted_file);
-			return NULL;
-		}
-
-		do
-		{
-			if (position >= file_info.uncompressed_size) {
-				break;
-			}
-
-			// Read the decompressed data from the zip file.
-			bytes_read = unzReadCurrentFile(zip_file, extracted_file + position, file_info.uncompressed_size - position);
-
-			if (bytes_read > 0) {
-				position += bytes_read;
-			}
-		} while (bytes_read > 0);
-
-		//
-		// Close the zip file
-		//
-		unzCloseCurrentFile(zip_file);
-	}
-
-	return extracted_file;
-}
-
-int FS_ZipBreakupArchivePath (char *archive_extension,			// The extension of the archive type we're looking fore "zip" for example.
-							   char *path,						// The path that should be broken up into parts.
-							   char *archive_path,				// The buffer that should contain the archive path after the breakup.
-							   int archive_path_size,			// The size of the archive path buffer.
-							   char *inzip_path,				// The buffer that should contain the inzip path after the breakup.
-							   int inzip_path_size)				// The size of the inzip path buffer.
-{
-	char *archive_path_found = NULL;
-	char *inzip_path_found = NULL;
-	char regexp[MAX_PATH];
-	size_t result_length = 0;
-
-	snprintf(regexp, sizeof(regexp), "(.*?\\.%s)(\\\\|/)(.*)", archive_extension);
-
-	// Get the archive path.
-	if (Utils_RegExpGetGroup (regexp, path, (const char **) &archive_path_found, &result_length, 1))
-	{
-		strlcpy (archive_path, archive_path_found, archive_path_size);
-
-		// Get the path of the demo in the zip.
-		if (Utils_RegExpGetGroup (regexp, path, (const char **) &inzip_path_found, &result_length, 3))
-		{
-			strlcpy (inzip_path, inzip_path_found, inzip_path_size);
-			Utils_RegExpFreeSubstring(archive_path_found);
-			Utils_RegExpFreeSubstring(inzip_path_found);
-			return 1;
-		}
-	}
-
-	Utils_RegExpFreeSubstring(archive_path_found);
-	Utils_RegExpFreeSubstring(inzip_path_found);
-
-	return -1;
-}
-
-//
-// Does the given path point to a zip file?
-//
-qbool FS_IsArchive (const char *zip_path)
-{
-	return (!strcasecmp(COM_FileExtension (zip_path), "zip"));
-}
-
-unzFile FS_ZipUnpackOpenFile (const char *zip_path)
-{
-	return unzOpen (zip_path);
-}
-
-int FS_ZipUnpackCloseFile (unzFile zip_file)
-{
-	if (zip_file == NULL)
-	{
-		return UNZ_OK;
-	}
-
-	return unzClose (zip_file);
-}
-
-static int FS_ZipReadEntry(unzFile zip, sys_dirent *ent, int status)
-{
-	while (status == UNZ_OK) {
-		unz_file_info64 info;
-
-		if (unzGetCurrentFileInfo64(zip, &info, ent->fname, sizeof(ent->fname), NULL, 0, NULL, 0) != UNZ_OK) {
-			return -1;
-		}
-		// minizip may fill the entire buffer without a terminator.
-		if (info.size_filename >= sizeof(ent->fname) || info.uncompressed_size > INT64_MAX) {
-			status = unzGoToNextFile(zip);
-			continue;
-		}
-
-		ent->fname[info.size_filename] = '\0';
-		ent->size = (int64_t)info.uncompressed_size;
-		ent->directory = ent->hidden = false;
-		memset(&ent->time, 0, sizeof(ent->time));
-		ent->time.wYear = info.tmu_date.tm_year;
-		ent->time.wMonth = info.tmu_date.tm_mon + 1;
-		ent->time.wDay = info.tmu_date.tm_mday;
-		ent->time.wHour = info.tmu_date.tm_hour;
-		ent->time.wMinute = info.tmu_date.tm_min;
-		return 1;
-	}
-	return status == UNZ_END_OF_LIST_OF_FILE ? 0 : -1;
-}
-
-int FS_ZipGetFirst(unzFile zip, sys_dirent *ent)
-{
-	return FS_ZipReadEntry(zip, ent, unzGoToFirstFile(zip));
-}
-
-int FS_ZipGetNextFile(unzFile zip, sys_dirent *ent)
-{
-	return FS_ZipReadEntry(zip, ent, unzGoToNextFile(zip));
-}
-
-#endif // WITH_ZIP
 
 //============================================================================
 

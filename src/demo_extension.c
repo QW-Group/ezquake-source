@@ -21,11 +21,12 @@
 #include "demo_extension.h"
 #include "demo_extension_voice.h"
 #include "fs.h"
+#include <limits.h>
 
 #define DEMO_EXTENSION_AUTOEXEC "autoexec.cfg"
 
 #ifdef WITH_ZIP
-static unzFile demo_extension_zip;
+static fs_zip_t *demo_extension_zip;
 #endif
 
 void DemoExtension_Init(void)
@@ -79,105 +80,6 @@ qbool DemoExtension_LoadFile(const char *path, byte **data, int *len)
 #endif
 }
 
-#ifdef WITH_ZIP
-static void *DemoExtension_ZipOpenFile(void *file, const char *filename, int mode)
-{
-	(void)filename;
-
-	if ((mode & ZLIB_FILEFUNC_MODE_READWRITEFILTER) != ZLIB_FILEFUNC_MODE_READ) {
-		return NULL;
-	}
-
-	return file;
-}
-
-static unsigned long DemoExtension_ZipReadFile(void *file, void *stream, void *buf,
-	unsigned long size)
-{
-	int n;
-
-	(void)file;
-	if (size > INT_MAX) {
-		return 0;
-	}
-
-	n = VFS_READ((vfsfile_t *)stream, buf, (int)size, NULL);
-	return n > 0 ? (unsigned long)n : 0;
-}
-
-static unsigned long DemoExtension_ZipWriteFile(void *file, void *stream,
-	const void *buf, unsigned long size)
-{
-	(void)file;
-	(void)stream;
-	(void)buf;
-	(void)size;
-	return 0;
-}
-
-static long DemoExtension_ZipTellFile(void *file, void *stream)
-{
-	int64_t pos;
-
-	(void)file;
-	pos = VFS_TELL((vfsfile_t *)stream);
-	return pos < 0 || pos > LONG_MAX ? -1 : (long)pos;
-}
-
-static long DemoExtension_ZipSeekFile(void *file, void *stream, unsigned long offset,
-	int origin)
-{
-	int whence;
-
-	(void)file;
-	switch (origin) {
-	case ZLIB_FILEFUNC_SEEK_CUR:
-		whence = SEEK_CUR;
-		break;
-	case ZLIB_FILEFUNC_SEEK_END:
-		whence = SEEK_END;
-		break;
-	case ZLIB_FILEFUNC_SEEK_SET:
-		whence = SEEK_SET;
-		break;
-	default:
-		return -1;
-	}
-
-	return offset > INT64_MAX ? -1 : VFS_SEEK((vfsfile_t *)stream, (int64_t)offset, whence);
-}
-
-static int DemoExtension_ZipCloseFile(void *file, void *stream)
-{
-	(void)file;
-	(void)stream;
-	return 0;
-}
-
-static int DemoExtension_ZipErrorFile(void *file, void *stream)
-{
-	(void)file;
-	(void)stream;
-	return 0;
-}
-
-static unzFile DemoExtension_OpenZip(vfsfile_t *file, const char *name)
-{
-	zlib_filefunc_def funcs;
-
-	funcs.zopen_file = DemoExtension_ZipOpenFile;
-	funcs.zread_file = DemoExtension_ZipReadFile;
-	funcs.zwrite_file = DemoExtension_ZipWriteFile;
-	funcs.ztell_file = DemoExtension_ZipTellFile;
-	funcs.zseek_file = DemoExtension_ZipSeekFile;
-	funcs.zclose_file = DemoExtension_ZipCloseFile;
-	funcs.zerror_file = DemoExtension_ZipErrorFile;
-	funcs.opaque = file;
-
-	return unzOpen2(name, &funcs);
-}
-#endif
-
 static qbool DemoExtension_ExecConfig(vfsfile_t *file, const char *name,
 	const char *config)
 {
@@ -186,13 +88,13 @@ static qbool DemoExtension_ExecConfig(vfsfile_t *file, const char *name,
 	byte *cfg;
 	char *text;
 	qbool loaded = false;
-	unzFile zip;
+	fs_zip_t *zip;
 
 	if (!file) {
 		return false;
 	}
 
-	zip = DemoExtension_OpenZip(file, name);
+	zip = FS_ZipOpen(name, file);
 	if (!zip) {
 		return false;
 	}
@@ -203,7 +105,7 @@ static qbool DemoExtension_ExecConfig(vfsfile_t *file, const char *name,
 		if (!text) {
 			Q_free(cfg);
 			demo_extension_zip = NULL;
-			FS_ZipUnpackCloseFile(zip);
+			FS_ZipClose(zip);
 			return false;
 		}
 		memcpy(text, cfg, cfg_len);
@@ -220,7 +122,7 @@ static qbool DemoExtension_ExecConfig(vfsfile_t *file, const char *name,
 	}
 	demo_extension_zip = NULL;
 
-	FS_ZipUnpackCloseFile(zip);
+	FS_ZipClose(zip);
 	return loaded;
 #else
 	return false;

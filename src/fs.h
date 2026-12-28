@@ -24,9 +24,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #ifdef WITH_ZLIB
 #include "zlib.h"
 #endif
-#ifdef WITH_ZIP
-#include "unzip.h"
-#endif
 
 void FS_InitModuleFS (void);
 
@@ -133,24 +130,17 @@ void* FS_GZipUnpackToMemory(char* source_path, size_t* unpacked_length);
 #endif // WITH_ZLIB
 
 #if defined(WITH_ZIP) && !defined(SERVERONLY)
-qbool FS_IsArchive (const char *path);
+typedef struct fs_zip_s fs_zip_t;
 
-int FS_ZipBreakupArchivePath (char *archive_extension,			// The extension of the archive type we're looking fore "zip" for example.
-							   char *path,						// The path that should be broken up into parts.
-							   char *archive_path,				// The buffer that should contain the archive path after the breakup.
-							   int archive_path_size,			// The size of the archive path buffer.
-							   char *inzip_path,				// The buffer that should contain the inzip path after the breakup.
-							   int inzip_path_size);			// The size of the inzip path buffer.
-
-unzFile FS_ZipUnpackOpenFile (const char *zip_path);
-
-int FS_ZipUnpackCloseFile (unzFile zip_file);
-
-void *FS_ZipUnpackOneFileToMemory(unzFile zip_file, const char *filename_inzip, size_t *unpacked_length);
+qbool FS_IsArchive(const char *path);
+// Borrow file until FS_ZipClose, or pass NULL to open name on disk.
+fs_zip_t *FS_ZipOpen(const char *name, vfsfile_t *file);
+void FS_ZipClose(fs_zip_t *zip);
+void *FS_ZipUnpackOneFileToMemory(fs_zip_t *zip, const char *filename_inzip, size_t *unpacked_length);
 
 // Return 1 for an entry, 0 at the end, or -1 on error.
-int FS_ZipGetFirst(unzFile zip, sys_dirent *ent);
-int FS_ZipGetNextFile(unzFile zip, sys_dirent *ent);
+int FS_ZipGetFirst(fs_zip_t *zip, sys_dirent *ent);
+int FS_ZipGetNextFile(fs_zip_t *zip, sys_dirent *ent);
 
 #endif // WITH_ZIP
 
