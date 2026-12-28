@@ -116,6 +116,8 @@ static struct {
 static sb_source_id_t sb_next_source_id;
 static uint64_t sb_next_load_revision, sb_standalone_revision;
 static sb_route_table_t sb_routes;
+// Per-destination choices belong to one published table, never to the shared ping tree.
+static sb_proxy_route_t **sb_proxy_routes;
 static void SB_IgnoreProxyChanged(cvar_t *var, char *value, qbool *cancel);
 static void SB_MasterCacheChanged(cvar_t *var, char *value, qbool *cancel)
 {
@@ -929,10 +931,22 @@ static qbool SB_StartupRoutesMatch(const sb_route_table_t *table)
 	return true;
 }
 
+static void SB_ClearRoutes(void)
+{
+	size_t i;
+
+	if (sb_proxy_routes) {
+		for (i = 0; i < sb_routes.job->count; ++i)
+			Q_free(sb_proxy_routes[i]);
+		Q_free(sb_proxy_routes);
+	}
+	SB_RouteTableFree(&sb_routes);
+}
+
 static void SB_ValidateStartupRoutes(void)
 {
 	if (sb_routes.result && !sb_routes.id && !SB_SelectedCachePending() && !SB_StartupRoutesMatch(&sb_routes)) {
-		SB_RouteTableFree(&sb_routes);
+		SB_ClearRoutes();
 		++sb_view.ping_revision;
 	}
 }
@@ -943,7 +957,7 @@ static void SB_DropStartupRoutes(void)
 		SB_RouteWorkerInvalidate(UINT64_MAX, false);
 	sb_startup_routes_pending = false;
 	if (!sb_routes.id)
-		SB_RouteTableFree(&sb_routes);
+		SB_ClearRoutes();
 }
 
 static void SB_RecordRefreshCompletion(void)
@@ -1002,7 +1016,7 @@ static sb_list_result_t SB_CommitList(const sb_addresses_t *list, sb_browser_row
 	// Startup routes are matched by address once all selected caches arrive.
 	if (sb_routes.result && (!sb_findroutes.integer ||
 	    (sb_routes.id ? changed : !restoring_cache && sb_inforetries.integer > 0)))
-		SB_RouteTableFree(&sb_routes);
+		SB_ClearRoutes();
 	SB_SetListOrigin(origin);
 	SB_PublishRows(rows, list->count, status, keep_ping || (sb_inforetries.integer <= 0 && !changed));
 	if (status != SB_POLLING || !list->count)
@@ -2329,7 +2343,7 @@ void SB_BackendShutdown(void)
 {
 	SB_UDPShutdown();
 	SB_RouteWorkerShutdown();
-	SB_RouteTableFree(&sb_routes);
+	SB_ClearRoutes();
 	SB_LoadShutdown();
 	if (sb_completion_event) {
 		SDL_QuitSubSystem(SDL_INIT_EVENTS);
@@ -2918,7 +2932,7 @@ void SB_BackendCancel(void)
 		if (sb_startup_routes_pending)
 			SB_RouteWorkerInvalidate(UINT64_MAX, false);
 		sb_startup_routes_pending = false;
-		SB_RouteTableFree(&sb_routes);
+		SB_ClearRoutes();
 		++sb_view.ping_revision;
 		if (sb_view.source_pending) {
 			SB_ScheduleLoads(SB_LOAD_CANCEL);
@@ -2949,7 +2963,7 @@ static void SB_IgnoreProxyChanged(cvar_t *var, char *value, qbool *cancel)
 		sb_startup_routes_pending = false;
 	}
 	sb_route_id = 0;
-	SB_RouteTableFree(&sb_routes);
+	SB_ClearRoutes();
 	++sb_view.ping_revision;
 }
 
@@ -2964,7 +2978,7 @@ static void SB_TakeRoutes(void)
 		sb_route_id = 0;
 		SB_RecordRefreshCompletion();
 		if (table.result) {
-			SB_RouteTableFree(&sb_routes);
+			SB_ClearRoutes();
 			sb_routes = table;
 			++sb_view.ping_revision;
 			Com_Printf("Ping tree has been created\n");
@@ -2987,44 +3001,113 @@ qbool SB_BackendRoutePending(void)
 uint32_t SB_BackendRoutePing(size_t row)
 {
 	if (sb_findroutes.integer && sb_routes.result && row < sb_view.count && row < sb_routes.job->count &&
-	    (sb_routes.id || !SB_CompareAddresses(&sb_view.rows[row].address, &sb_routes.job->targets[row].address)))
+	    (sb_routes.id || !SB_CompareAddresses(&sb_view.rows[row].address, &sb_routes.job->targets[row].address))) {
+		if (sb_proxy_routes && sb_proxy_routes[row])
+			return sb_proxy_routes[row]->rtt;
 		return sb_routes.result->routes[row + 1].rtt;
+	}
 	return SB_ROUTE_RTT_UNKNOWN;
+}
+
+static sb_proxy_route_t *SB_ProxyRoute(const netadr_t *address)
+{
+	const sb_route_target_t *target;
+	const sb_route_entry_t *routes;
+	sb_proxy_route_t *route;
+	size_t index, node, count = 0;
+
+	if (!sb_findroutes.integer || !sb_routes.result)
+		return NULL;
+	target = SB_RouteFindTarget(sb_routes.job, address);
+	if (!target)
+		return NULL;
+	index = target - sb_routes.job->targets;
+	if (sb_proxy_routes && sb_proxy_routes[index])
+		return sb_proxy_routes[index];
+
+	routes = sb_routes.result->routes;
+	if (routes[index + 1].previous == SB_ROUTE_NO_NODE)
+		return NULL;
+	for (node = routes[index + 1].previous; node; node = routes[node].previous)
+		++count;
+	if (!sb_proxy_routes)
+		sb_proxy_routes = Q_calloc(sb_routes.job->count, sizeof(*sb_proxy_routes));
+	route = Q_malloc(sizeof(*route) + count * sizeof(*route->hops));
+	route->id = sb_routes.id;
+	route->destination = index + 1;
+	route->count = count;
+	route->rtt = routes[index + 1].rtt;
+	for (node = routes[index + 1].previous; node; node = routes[node].previous)
+		route->hops[--count] = (sb_proxy_hop_t){ node, routes[node].rtt, true };
+	sb_proxy_routes[index] = route;
+	return route;
+}
+
+const sb_proxy_route_t *SB_BackendProxyRoute(const netadr_t *address)
+{
+	return SB_ProxyRoute(address);
+}
+
+static uint32_t SB_ProxyPing(size_t from, size_t to, uint32_t rtt)
+{
+	uint32_t leg = SB_RouteLegPing(&sb_routes, from, to);
+
+	if (leg >= SB_ROUTE_RTT_UNKNOWN - rtt)
+		return SB_ROUTE_RTT_UNKNOWN;
+	return rtt + leg;
+}
+
+qbool SB_BackendToggleHop(const netadr_t *address, uint64_t id, size_t hop)
+{
+	sb_proxy_route_t *route = SB_ProxyRoute(address);
+	size_t i, from = 0;
+	uint32_t rtt = 0;
+
+	if (!route || !id || route->id != id || hop >= route->count || SB_BackendRoutePending())
+		return false;
+	route->hops[hop].enabled = !route->hops[hop].enabled;
+	for (i = 0; i < route->count; ++i) {
+		sb_proxy_hop_t *step = &route->hops[i];
+
+		step->rtt = SB_ROUTE_RTT_UNKNOWN;
+		if (step->enabled) {
+			rtt = SB_ProxyPing(from, step->node, rtt);
+			step->rtt = rtt;
+			from = step->node;
+		}
+	}
+	route->rtt = SB_ProxyPing(from, route->destination, rtt);
+	++sb_view.ping_revision;
+	return true;
 }
 
 qbool SB_BackendPublishedRoute(const netadr_t *address, char *path, size_t capacity, uint32_t *rtt)
 {
-	const sb_route_target_t *target;
-	const sb_route_entry_t *route;
-	size_t current, length = 0;
+	const sb_proxy_route_t *route = SB_ProxyRoute(address);
+	size_t i, length = 0;
 
 	if (!capacity)
 		return false;
 	path[0] = 0;
-	if (!sb_findroutes.integer || !sb_routes.result)
+	if (!route)
 		return false;
-	target = SB_RouteFindTarget(sb_routes.job, address);
-	if (!target)
-		return false;
+	for (i = 0; i < route->count; ++i) {
+		const sb_proxy_hop_t *hop = &route->hops[i];
+		const char *proxy;
+		size_t proxy_len;
 
-	route = &sb_routes.result->routes[target - sb_routes.job->targets + 1];
-	current = route->previous;
-	if (current == SB_ROUTE_NO_NODE)
-		return false;
-	while (current) {
-		const char *proxy = NET_AdrToString(sb_routes.job->targets[current - 1].address);
-		size_t proxy_len = strlen(proxy), prefix = proxy_len + (length != 0);
-
-		if (prefix + length >= capacity) {
+		if (!hop->enabled)
+			continue;
+		proxy = NET_AdrToString(sb_routes.job->targets[hop->node - 1].address);
+		proxy_len = strlen(proxy);
+		if (length + (length != 0) + proxy_len >= capacity) {
 			path[0] = 0;
 			return false;
 		}
-		memmove(path + prefix, path, length + 1);
-		memcpy(path, proxy, proxy_len);
 		if (length)
-			path[proxy_len] = '@';
-		length += prefix;
-		current = sb_routes.result->routes[current].previous;
+			path[length++] = '@';
+		memcpy(path + length, proxy, proxy_len + 1);
+		length += proxy_len;
 	}
 	if (rtt)
 		*rtt = route->rtt;
@@ -3039,7 +3122,7 @@ static void SB_TakeStartupRoutes(void)
 		return;
 	sb_startup_routes_pending = false;
 	if (table.result && SB_StartupRoutesMatch(&table)) {
-		SB_RouteTableFree(&sb_routes);
+		SB_ClearRoutes();
 		sb_routes = table;
 		++sb_view.ping_revision;
 	} else {

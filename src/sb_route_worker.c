@@ -23,8 +23,10 @@ typedef struct {
 	qbool failed;
 } sb_route_builder_t;
 
-// Only the route worker owns these arrays, also after publishing the table.
-typedef struct {
+// An edited route can use edges outside the shortest-path tree. Share the
+// immutable graph with the browser until both readers release it.
+typedef struct sb_route_history_s {
+	SDL_AtomicInt references;
 	uint64_t revision;
 	size_t count;
 	sb_route_node_t *nodes;
@@ -177,10 +179,12 @@ static void SB_ProxyQueryRun(sb_proxy_query_t *query)
 
 static void SB_RouteHistoryFree(sb_route_history_t *history)
 {
+	if (!history || !SDL_AtomicDecRef(&history->references))
+		return;
 	free(history->measurements);
 	free(history->nodes);
 	free(history->edges);
-	*history = (sb_route_history_t){ 0 };
+	free(history);
 }
 
 static void SB_RouteCarryMeasurements(sb_route_builder_t *builder, sb_pingstatus_result_t *measurements,
@@ -190,7 +194,7 @@ static void SB_RouteCarryMeasurements(sb_route_builder_t *builder, sb_pingstatus
 	double now = SB_PingstatusNow();
 	size_t i, j;
 
-	if (previous->revision != job->history_revision || previous->count != job->count)
+	if (!previous || previous->revision != job->history_revision || previous->count != job->count)
 		return;
 	// Both ends of every edge are indices into this exact address set.
 	for (i = 0; i < job->count; ++i) {
@@ -257,8 +261,28 @@ static sb_route_result_t *SB_RouteFinish(const sb_route_builder_t *builder, sb_r
 	return result;
 }
 
+uint32_t SB_RouteLegPing(const sb_route_table_t *table, size_t from, size_t to)
+{
+	const sb_route_history_t *history = table->history;
+	const sb_route_node_t *node;
+	size_t i;
+	uint32_t best = SB_ROUTE_RTT_UNKNOWN;
+
+	if (!history || from > history->count || to > history->count)
+		return best;
+	node = &history->nodes[from];
+	for (i = 0; i < node->edge_count; ++i) {
+		const sb_route_edge_t *edge = &history->edges[node->first_edge + i];
+
+		if (edge->to == to && edge->rtt < best)
+			best = edge->rtt;
+	}
+	return best;
+}
+
 void SB_RouteTableFree(sb_route_table_t *table)
 {
+	SB_RouteHistoryFree(table->history);
 	free(table->job);
 	free(table->result);
 	*table = (sb_route_table_t){ 0 };
@@ -315,11 +339,11 @@ static sb_route_table_t SB_RouteLoadCache(const char *filter)
 
 static int SB_RouteWorker(void *unused)
 {
-	sb_route_history_t previous = { 0 };
+	sb_route_history_t *previous = NULL;
 	qbool proxy_notify = false;
 
 	for (;;) {
-		sb_route_history_t candidate = { 0 };
+		sb_route_history_t *candidate;
 		sb_route_builder_t builder = { 0 };
 		sb_route_table_t table = { 0 };
 		sb_proxy_query_t *query = NULL;
@@ -340,7 +364,7 @@ static int SB_RouteWorker(void *unused)
 		}
 		if (sb_route_worker.stopping) {
 			SDL_UnlockMutex(sb_route_worker.exchange);
-			SB_RouteHistoryFree(&previous);
+			SB_RouteHistoryFree(previous);
 			return 0;
 		}
 		table.job = sb_route_worker.pending;
@@ -372,23 +396,34 @@ static int SB_RouteWorker(void *unused)
 			if (table.job->targets[i].rtt >= 0)
 				SB_RouteLink(&builder, 0, i + 1, table.job->targets[i].rtt);
 		}
-		candidate.measurements = calloc(table.job->count, sizeof(*candidate.measurements));
-		if (candidate.measurements && !builder.failed &&
+		candidate = calloc(1, sizeof(*candidate));
+		if (candidate) {
+			SDL_SetAtomicInt(&candidate->references, 1);
+			candidate->measurements = calloc(table.job->count, sizeof(*candidate->measurements));
+		}
+		if (candidate && candidate->measurements && !builder.failed &&
 		    SB_PingstatusCollect(table.job->targets, table.job->count, table.job->query_interval,
-		                         SB_RouteBuildCancelled, SB_RouteRecord, &builder, candidate.measurements)) {
-			SB_RouteCarryMeasurements(&builder, candidate.measurements, &previous);
+		                         SB_RouteBuildCancelled, SB_RouteRecord, &builder, candidate->measurements)) {
+			SB_RouteCarryMeasurements(&builder, candidate->measurements, previous);
 			if (!builder.failed)
-				table.result = SB_RouteFinish(&builder, &candidate, temporary, sizeof(temporary));
+				table.result = SB_RouteFinish(&builder, candidate, temporary, sizeof(temporary));
 		}
 		free(builder.links);
 
+		if (table.result) {
+			SDL_AtomicIncRef(&candidate->references);
+			table.history = candidate;
+		}
 		completion = SB_RoutePublish(table, temporary[0] ? temporary : NULL);
-		if (completion)
-			SB_RouteHistoryFree(&previous);
-		if (completion && candidate.count <= SB_ROUTE_CACHE_MAX_TARGETS && builder.count <= SB_ROUTE_CACHE_MAX_EDGES)
-			previous = candidate;
-		else
-			SB_RouteHistoryFree(&candidate);
+		if (completion) {
+			SB_RouteHistoryFree(previous);
+			previous = NULL;
+			if (candidate->count <= SB_ROUTE_CACHE_MAX_TARGETS && builder.count <= SB_ROUTE_CACHE_MAX_EDGES) {
+				previous = candidate;
+				candidate = NULL;
+			}
+		}
+		SB_RouteHistoryFree(candidate);
 		if (temporary[0])
 			Sys_remove(temporary);
 		// Retry a full SDL queue while this result still needs delivery.
