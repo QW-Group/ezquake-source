@@ -369,23 +369,27 @@ static void MenuQC_FileClose(menuqc_file_t *f)
 static qbool MenuQC_FileLoad(menuqc_file_t *f, vfsfile_t *vf)
 {
 	int64_t size = VFS_GETLEN(vf);
-	vfserrno_t err;
-	int got = 0;
+	char *buf;
+	qbool ok;
 
 	if (size < 0 || (uint64_t)size >= MENUQC_FILE_MEMORY - menuqc_file_memory) {
 		VFS_CLOSE(vf);
 		MenuQC_LimitMessage("MenuQC: open files are limited to %d MB together, %s not opened\n", MENUQC_FILE_MEMORY >> 20, f->name);
 		return false;
 	}
-	f->cap = (size_t)size + 1;
-	f->buf = Q_malloc(f->cap);
-	menuqc_file_memory += f->cap;
-	if (size) {
-		got = VFS_READ(vf, f->buf, (int)size, &err);
-	}
-	f->len = got > 0 ? (size_t)got : 0;
-	f->buf[f->len] = 0;
+	buf = Q_malloc((size_t)size + 1);
+	ok = VFS_ReadExact(vf, buf, (size_t)size);
 	VFS_CLOSE(vf);
+	if (!ok) {
+		Q_free(buf);
+		return false;
+	}
+
+	f->buf = buf;
+	f->len = (size_t)size;
+	f->buf[f->len] = 0;
+	f->cap = f->len + 1;
+	menuqc_file_memory += f->cap;
 	return true;
 }
 
