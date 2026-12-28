@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 
+#include <limits.h>
 #include <time.h>
 #include "quakedef.h"
 #include "movie.h"
@@ -42,6 +43,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_part_script.h"
 #include "sha3.h"
 #include "menuqc.h"
+#include "qwz.h"
 #ifndef CLIENTONLY
 #include "server.h"
 #endif
@@ -85,10 +87,7 @@ unsigned char stream_buffer[1024 * 256];  // Playback buffer (qtv only).
 int     stream_buffer_cnt = 0;            // How many bytes we've have in playback buffer.
 qbool   stream_buffer_eof = false;        // Have we reached the end of the playback buffer?
 
-//
-// Vars related to QIZMO compressed demos.
-// (Only available in Win32 since we need to use an external app)
-//
+// QWDTools still uses the original Qizmo process helpers.
 typedef enum {
 	qizmo_not_running,
 	qizmo_still_active,
@@ -97,25 +96,20 @@ typedef enum {
 	qizmo_terminated_failure
 } qizmo_status_t;
 
+typedef int (*qwz_fn_t)(const void *, size_t, qwz_buffer_t *);
+
 static void CL_Demo_RemoveQWD(void);
 static void CL_Demo_GetCompressedName(char* cdemo_name);
 static void CL_Demo_RemoveCompressed(void);
-static void StopQWZPlayback(void);
-static void PlayQWZDemo(const char* name);
 static qbool CL_Demo_Compress(char* qwdname);
 static void CL_DemoStartPlayback(const char* name);
 
-static qbool	qwz_unpacking = false;
-static qbool	qwz_playback = false;
 static qbool	qwz_packing = false;
-
-#define QWZ_DECOMPRESSION_TIMEOUT_MS	10000
 
 static void		OnChange_demo_format(cvar_t*, char*, qbool*);
 cvar_t			demo_format = {"demo_format", "qwz", 0, OnChange_demo_format};
 
-static char tempqwd_name[MAX_PATH] = { 0 }; // This file must be deleted after playback is finished.
-static char tempqwz_name[MAX_PATH] = { 0 };
+static char tempqwd_name[MAX_PATH] = { 0 };
 
 static vfsfile_t *CL_Open_Demo_File(const char *name, qbool searchpaks, char **fullpath);
 static void OnChange_demo_dir(cvar_t *var, char *string, qbool *cancel);
@@ -2147,11 +2141,6 @@ qbool CL_GetDemoMessage (void)
 	byte c;
 	byte message_type;
 
-	// Don't try to play while QWZ is being unpacked.
-	if (qwz_unpacking) {
-		return false;
-	}
-
 	// Demo paused, don't read anything.
 	if (cl.paused & PAUSED_DEMO) {
 		pb_ensure();	// Make sure we keep the QTV connection alive by reading from the socket.
@@ -2950,7 +2939,6 @@ void CL_AutoRecord_SaveMatch(void)
 		error = rename(tempname, fullsavedname);
 	}
 
-	// If the file type is not QWD we need to conver it using external apps.
 	if (!strcmp(demo_format.string, "qwz") || !strcmp(demo_format.string, "mvd")) {
 		Com_Printf("Converting QWD to %s format.\n", demo_format.string);
 
@@ -2967,12 +2955,111 @@ void CL_AutoRecord_SaveMatch(void)
 	}
 }
 
+static qbool CL_ConvertQWZ(vfsfile_t *file, qwz_fn_t convert, qwz_buffer_t *out)
+{
+	size_t size = VFS_GETLEN(file);
+	byte *data;
+	int status;
+
+	if (!size || size > INT_MAX) {
+		Com_Printf("Invalid demo size for QWZ conversion.\n");
+		return false;
+	}
+
+	data = Q_tryrealloc(NULL, size);
+	if (!data || VFS_READ(file, data, (int)size, NULL) != (int)size) {
+		Q_free(data);
+		Com_Printf("Could not read the demo for QWZ conversion.\n");
+		return false;
+	}
+
+	status = convert(data, size, out);
+	Q_free(data);
+
+	if (status != QWZ_OK) {
+		Com_Printf("Couldn't %s QWZ: %s\n",
+			convert == qwz_encode ? "encode" : "decode",
+			qwz_strerror(status));
+		return false;
+	}
+
+	return true;
+}
+
+static vfsfile_t *CL_DecodeQWZ(vfsfile_t *file)
+{
+	qwz_buffer_t qwd;
+	byte *data;
+	size_t size;
+
+	if (!CL_ConvertQWZ(file, qwz_decode, &qwd)) {
+		return NULL;
+	}
+
+	// FSMMAP takes ownership and releases its buffer with Q_free.
+	size = qwd.size;
+	data = Q_tryrealloc(NULL, size);
+	if (data) {
+		memcpy(data, qwd.data, size);
+	}
+	qwz_free(&qwd);
+	return data ? FSMMAP_OpenVFS(data, size) : NULL;
+}
+
+static qbool CL_WriteQWZ(char *path, const qwz_buffer_t *qwz)
+{
+	FILE *file = Sys_FOpenExclusive(path);
+	size_t written;
+
+	if (!file) {
+		Com_Printf("Couldn't create %s\n", path);
+		return false;
+	}
+
+	written = fwrite(qwz->data, 1, qwz->size, file);
+	if (fclose(file) != 0 || written != qwz->size) {
+		Sys_remove(path);
+		Com_Printf("Couldn't write %s\n", path);
+		return false;
+	}
+
+	return true;
+}
+
+static qbool CL_EncodeQWZ(char *qwd, char *path)
+{
+	qwz_buffer_t qwz;
+	vfsfile_t *file;
+	qbool ok;
+
+	file = FS_OpenVFS(qwd, "rb", FS_NONE_OS);
+	if (!file) {
+		Com_Printf("Couldn't open %s\n", qwd);
+		return false;
+	}
+
+	ok = CL_ConvertQWZ(file, qwz_encode, &qwz);
+	VFS_CLOSE(file);
+	if (!ok) {
+		return false;
+	}
+
+	ok = CL_WriteQWZ(path, &qwz);
+	qwz_free(&qwz);
+	if (!ok) {
+		return false;
+	}
+
+	Com_Printf("Demo saved to %s\n", path);
+	Sys_remove(qwd);
+	return true;
+}
+
 //=============================================================================
-//							QIZMO COMPRESSION
+//							QWDTOOLS COMPRESSION
 //=============================================================================
 
 #ifdef _WIN32
-#define QIZMO_EXECUTABLE_NAME       "qizmo.exe"
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools.exe"
 static HANDLE hQizmoProcess = NULL;
 static HANDLE hQizmoThread = NULL;
@@ -3000,7 +3087,6 @@ qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path)
 		return false;
 	}
 
-	// Might not actually be Qizmo (could be demotools)...
 	hQizmoProcess = pi.hProcess;
 	hQizmoThread = pi.hThread;
 
@@ -3035,7 +3121,6 @@ qizmo_status_t Sys_QizmoStatus(void)
 	return qizmo_terminated_failure;
 }
 #elif defined(__linux__)
-#define QIZMO_EXECUTABLE_NAME       "qizmo"
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools"
 
 static pid_t qizmo_process_id = 0;
@@ -3056,7 +3141,6 @@ static qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path
 	}
 
 	if (child == 0) {
-		// child process: change to qizmo dir so it can find compress.dat
 		if (chdir(path) != 0) {
 			_exit(EXIT_FAILURE);
 		}
@@ -3108,7 +3192,6 @@ qizmo_status_t Sys_QizmoStatus(void)
 }
 #else
 // Other operating systems - not supported yet
-#define QIZMO_EXECUTABLE_NAME       "qizmo"
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools"
 
 qbool Sys_QizmoRunning(void)
@@ -3132,21 +3215,14 @@ static qbool CL_CompressExternally(const char* qwdname)
 {
 	char cmdline[MAX_OSPATH];
 	char workingDirectory[MAX_OSPATH];
-	extern cvar_t qizmo_dir, qwdtools_dir;
+	extern cvar_t qwdtools_dir;
 	const char* appname = NULL;
 	const char* shortname = NULL;
 	const char* parameters = NULL;
 	const char* path = NULL;
 	char outputpath[MAX_OSPATH];
 
-	if (!strcmp(demo_format.string, "qwz")) {
-		appname = QIZMO_EXECUTABLE_NAME;
-		shortname = "qizmo";
-		parameters = "-q -C";
-		path = qizmo_dir.string;
-		outputpath[0] = 0;
-	}
-	else if (!strcmp(demo_format.string, "mvd")) {
+	if (!strcmp(demo_format.string, "mvd")) {
 		appname = QWDTOOLS_EXECUTABLE_NAME;
 		shortname = "qwdtools";
 		parameters = "-c -o * -od";
@@ -3161,21 +3237,6 @@ static qbool CL_CompressExternally(const char* qwdname)
 	strlcpy(workingDirectory, va("%s/%s", com_basedir, path), sizeof(workingDirectory));
 	strlcpy(cmdline, va("\"%s/%s/%s\" %s \"%s\" \"%s\"", com_basedir, path, appname, parameters, outputpath, qwdname), sizeof(cmdline));
 	Com_Printf("&cf00%s&r: %s\n", shortname, cmdline);
-
-	return Sys_LaunchExternalDemoProcess(cmdline, workingDirectory);
-}
-
-// Qizmo only
-static qbool CL_DecompressExternally(const char* qwz_name)
-{
-	char cmdline[MAX_OSPATH];
-	char workingDirectory[MAX_OSPATH];
-	extern cvar_t qizmo_dir;
-
-	strlcpy(workingDirectory, va("%s/%s", com_basedir, qizmo_dir.string), sizeof(workingDirectory));
-	strlcpy(cmdline, va("%s/%s/%s -q -u -3 -D \"%s\"", com_basedir, qizmo_dir.string, QIZMO_EXECUTABLE_NAME, qwz_name), sizeof(cmdline));
-
-	Com_Printf("&cf00qizmo&r: %s\n", cmdline);
 
 	return Sys_LaunchExternalDemoProcess(cmdline, workingDirectory);
 }
@@ -3214,21 +3275,6 @@ static void CL_Demo_RemoveCompressed(void)
 //
 //
 //
-static void StopQWZPlayback (void)
-{
-	if (!Sys_QizmoRunning() && tempqwd_name[0]) {
-		if (Sys_remove(tempqwd_name) != 0) {
-			Com_Printf("Error: Couldn't delete %s\n", tempqwd_name);
-		}
-		tempqwd_name[0] = 0;
-	}
-	qwz_playback = false;
-	qwz_unpacking = false;
-}
-
-//
-//
-//
 void CL_CheckQizmoCompletion(void)
 {
 	qizmo_status_t state = Sys_QizmoStatus();
@@ -3239,13 +3285,7 @@ void CL_CheckQizmoCompletion(void)
 
 	if (state == qizmo_terminated_unexpected) {
 		Com_Printf ("WARNING: CL_CheckQizmoCompletion: unexpected termination\n");
-		if (qwz_unpacking) {
-			qwz_unpacking = false;
-			qwz_playback = false;
-			cls.demoplayback = cls.timedemo = false;
-			StopQWZPlayback();
-		}
-		else if (qwz_packing) {
+		if (qwz_packing) {
 			qwz_packing = false;
 			CL_Demo_RemoveCompressed();
 		}
@@ -3256,39 +3296,7 @@ void CL_CheckQizmoCompletion(void)
 		return;
 	}
 
-	if (!qwz_packing && !qwz_unpacking) {
-		StopQWZPlayback();
-		return;
-	}
-
-	if (qwz_unpacking) {
-		byte* data = NULL;
-		int length = 0;
-
-		qwz_unpacking = false;
-
-		Sys_remove(tempqwz_name);
-		tempqwz_name[0] = 0;
-
-		data = FS_LoadOSPathHeapFile(tempqwd_name, &length);
-		if (data == NULL) {
-			Com_Printf("Error: Couldn't open %s\n", tempqwd_name);
-			qwz_playback = false;
-			cls.demoplayback = cls.timedemo = false;
-			tempqwd_name[0] = 0;
-			return;
-		}
-
-		playbackfile = FSMMAP_OpenVFS(data, length);
-		Com_Printf("Decompression complete...\n");
-
-		CL_DemoStartPlayback(tempqwd_name);
-
-		Sys_remove(tempqwd_name);
-		tempqwd_name[0] = 0;
-		qwz_playback = false;
-	}
-	else if (qwz_packing) {
+	if (qwz_packing) {
 		FILE* tempfile;
 		int64_t length;
 		char newname[255];
@@ -3310,77 +3318,23 @@ void CL_CheckQizmoCompletion(void)
 //
 //
 //
-static void PlayQWZDemo(const char* name)
-{
-	char qwz_name[MAX_PATH], *p;
-
-	if (Sys_QizmoRunning()) {
-		Com_Printf ("Cannot unpack -- Qizmo still running!\n");
-		return;
-	}
-
-	//
-	char* initialName = NULL;
-	memset(tempqwz_name, 0, sizeof(tempqwz_name));
-	if (playbackfile) {
-		if (!COM_WriteToUniqueTempFileVFS(qwz_name, sizeof(qwz_name), ".qwz", playbackfile)) {
-			Com_Printf("Error: Couldn't write %s to a temporary file\n", COM_SkipPath(name));
-			VFS_CLOSE(playbackfile);
-			playbackfile = NULL;
-			return;
-		}
-
-		// Store the temporary path here so we can delete it when decompression is finished
-		strlcpy(tempqwz_name, qwz_name, sizeof(tempqwz_name));
-	}
-	else {
-		// Try opening direct from disk
-		if (!(playbackfile = CL_Open_Demo_File(name, false, &initialName))) {
-			Com_Printf("Error: Couldn't open %s\n", name);
-			return;
-		}
-
-		// Convert to system path
-		Sys_fullpath(qwz_name, initialName, sizeof(qwz_name));
-	}
-
-	VFS_CLOSE(playbackfile);
-	playbackfile = NULL;
-
-	strlcpy(tempqwd_name, qwz_name, sizeof(tempqwd_name) - 4);
-
-	// the way Qizmo does it, sigh
-	if (!(p = strstr(tempqwd_name, ".qwz"))) {
-		p = strstr(tempqwd_name, ".QWZ");
-	}
-	if (!p) {
-		p = tempqwd_name + strlen(tempqwd_name);
-	}
-	strcpy(p, ".qwd");
-
-	// If .qwd already exists, just play it.
-	if ((playbackfile = FS_OpenVFS(tempqwd_name, "rb", FS_NONE_OS))) {
-		return;
-	}
-
-	Com_Printf("Unpacking %s...\n", COM_SkipPath(name));
-
-	// Start Qizmo to unpack the demo.
-	if (!CL_DecompressExternally(qwz_name)) {
-		return;
-	}
-
-	qwz_unpacking = true;
-	qwz_playback = true;
-}
-
-//
-//
-//
 static qbool CL_Demo_Compress(char* qwdname)
 {
+	char path[MAX_PATH];
+
+	if (strlen(qwdname) >= sizeof(path) ||
+		strcasecmp(COM_FileExtension(qwdname), "qwd")) {
+		return false;
+	}
+
+	if (!strcmp(demo_format.string, "qwz")) {
+		COM_StripExtension(qwdname, path, sizeof(path));
+		strlcat(path, ".qwz", sizeof(path));
+		return CL_EncodeQWZ(qwdname, path);
+	}
+
 	if (Sys_QizmoRunning()) {
-		Com_Printf("Cannot compress -- Qizmo still running!\n");
+		Com_Printf("Cannot compress -- QWDTools still running!\n");
 		return false;
 	}
 
@@ -3552,13 +3506,6 @@ void CL_StopPlayback(void)
 	cls.qtv_svversion = 0;
 	cls.qtv_ezquake_ext = 0;
 	cls.qtv_donotbuffer = false;
-
-	// Stop Qizmo demo playback.
-	#ifdef WIN32
-	if (qwz_playback) {
-		StopQWZPlayback();
-	}
-	#endif
 
 	//
 	// Stop timedemo and show the result.
@@ -4014,7 +3961,6 @@ static void CL_StartDemoCommand(void)
 	// Disconnect any current game.
 	Host_EndGame();
 
-	// VFS-FIXME: This will affect playing qwz inside a zip
 #ifdef WITH_ZIP
 	//
 	// Unpack the demo if it's zipped or gzipped. And get the path to the unpacked demo file.
@@ -4027,28 +3973,16 @@ static void CL_StartDemoCommand(void)
 	strlcpy(name, real_name, sizeof(name));
 
 	//
-	// Decompress QWZ demos to QWD before playing it (using an external app).
+	// Decompress QWZ demos to QWD before playback.
 	//
 	if (strlen(name) > 4 && !strcasecmp(COM_FileExtension(name), "qwz"))
 	{
-		int length = 0;
-		byte* data;
+		vfsfile_t *file = playbackfile ? playbackfile :
+			CL_Open_Demo_File(name, true, NULL);
 
-		PlayQWZDemo(Cmd_Argv(1));
-
-		// We failed to extract the QWZ demo.
-		if (!playbackfile && !qwz_playback) {
-			key_dest = failure_dest;
-			return;
-		}
-
-		data = FS_LoadOSPathHeapFile(tempqwd_name, &length);
-		if (data) {
-			playbackfile = FSMMAP_OpenVFS(data, length);
-		}
-		else if (qwz_playback) {
-			Com_Printf("Decompression in progress...\n");
-			return;
+		if (file) {
+			playbackfile = CL_DecodeQWZ(file);
+			VFS_CLOSE(file);
 		}
 	}
 	else if (!playbackfile) {
