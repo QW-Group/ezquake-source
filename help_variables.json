@@ -19895,7 +19895,7 @@
     "sv_demoClearOld": {
       "desc": "Number of oldest files to select per cleanup batch when the demo directory exceeds sv_demoMaxDirSize.",
       "group-id": "43",
-      "remarks": "Zero disables cleanup. The batch size is capped at 100 and doubles when sv_demotxt is enabled. Cleanup stops when the directory fits the quota or after 10 batches or 1000 files per recording attempt, whichever comes first. If the directory is still over quota, recording is refused. Warning! Cleanup can delete unrelated files of any type, oldest first. Use a dedicated demo directory.",
+      "remarks": "The default is 5 on a dedicated server and 0 on the built-in server. Zero disables cleanup. Values are capped at 100 and doubled when sv_demotxt is enabled. With dedicated server defaults, cleanup can remove up to 10 files per batch and 100 per recording attempt. Cleanup stops once the directory fits the quota. If it still exceeds the quota after 10 batches or 1000 files, recording is refused. Warning! Cleanup deletes the oldest files regardless of type, including client demos. Use a separate directory for server recordings.",
       "type": "integer"
     },
     "sv_demoDir": {
@@ -19913,8 +19913,10 @@
       "type": ""
     },
     "sv_demoMaxDirSize": {
+      "desc": "Demo directory quota in KiB, checked before each recording.",
       "group-id": "43",
-      "type": ""
+      "remarks": "The default is 524288 KiB (512 MiB). Zero disables the quota. If the directory exceeds the quota, sv_demoClearOld controls automatic cleanup.",
+      "type": "integer"
     },
     "sv_demoMaxSize": {
       "group-id": "43",

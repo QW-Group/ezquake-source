@@ -49,8 +49,13 @@ cvar_t qtv_stream_max_queue_size = {"qtv_stream_max_queue_size", "16384", CVAR_N
 
 cvar_t  sv_demoUseCache     = {"sv_demoUseCache",   "0"};
 cvar_t  sv_demoCacheSize    = {"sv_demoCacheSize",  "0", CVAR_ROM};
-cvar_t  sv_demoMaxDirSize   = {"sv_demoMaxDirSize", "102400", 0, SV_SizeLimitOnChange};
+cvar_t  sv_demoMaxDirSize   = {"sv_demoMaxDirSize", "524288", 0, SV_SizeLimitOnChange};
+#ifdef SERVERONLY
+cvar_t  sv_demoClearOld     = {"sv_demoClearOld",   "5", 0, SV_DemoClearOldOnChange};
+#else
+// The client may store its own recordings in the server demo directory.
 cvar_t  sv_demoClearOld     = {"sv_demoClearOld",   "0", 0, SV_DemoClearOldOnChange};
+#endif
 cvar_t  sv_demoDir          = {"sv_demoDir",        "demos", 0, sv_demoDir_OnChange};
 cvar_t  sv_demoDirAlt       = {"sv_demoDirAlt",     "", 0, sv_demoDir_OnChange };
 cvar_t  sv_demofps          = {"sv_demofps",        "77"};
