@@ -18,6 +18,8 @@
  *             
  */
 
+#include <limits.h>
+
 #ifdef SERVERONLY
 #include "qwsvdef.h"
 #else
@@ -29,7 +31,6 @@
 #include "fs.h"
 #include "vfs.h"
 
-// on disk
 typedef struct pack_s
 {
 	char    filename[MAX_OSPATH];
@@ -43,17 +44,18 @@ typedef struct pack_s
 	packfile_t  *files;
 } pack_t;
 
+// PACK stores unsigned little-endian offsets and lengths on disk.
 typedef struct
 {
-	char    name[56];
-	int     filepos, filelen;
+	char     name[56];
+	uint32_t filepos, filelen;
 } dpackfile_t;
 
 typedef struct
 {
-	char    id[4];
-	int     dirofs;
-	int     dirlen;
+	char     id[4];
+	uint32_t dirofs;
+	uint32_t dirlen;
 } dpackheader_t;
 
 typedef struct {
@@ -295,14 +297,19 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 	header.dirofs = LittleLong (header.dirofs);
 	header.dirlen = LittleLong (header.dirlen);
 	packlen = VFS_GETLEN(packhandle);
-	if (header.dirofs < 0 || header.dirlen < 0 || header.dirofs > packlen ||
+	if (packlen < 0 || header.dirofs > packlen ||
 		header.dirlen > packlen - header.dirofs || VFS_SEEK(packhandle, header.dirofs, SEEK_SET)) {
 		Con_Printf("%s: corrupt pak file, its directory is outside the file\n", desc);
 		return NULL;
 	}
 
 	numpackfiles = header.dirlen / sizeof(dpackfile_t);
-	newfiles = (packfile_t*)Q_malloc (numpackfiles * sizeof(packfile_t));
+	// Keep the index within the same byte limit as ZIP, independent of the data size.
+	if ((size_t)numpackfiles > INT_MAX / sizeof(*newfiles)) {
+		Con_Printf("%s: pak file index is too large\n", desc);
+		return NULL;
+	}
+	newfiles = Q_malloc(numpackfiles * sizeof(*newfiles));
 	pack = (pack_t *)Q_calloc(1, sizeof (pack_t));
 
 // parse the directory
@@ -313,11 +320,9 @@ static void *FSPAK_LoadPackFile (vfsfile_t *file, const char *desc)
 		// a name that fills its 56 bytes isn't NUL-terminated
 		memcpy(newfiles[i].name, info.name, sizeof(info.name));
 		newfiles[i].name[sizeof(info.name)] = 0;
-		newfiles[i].filepos = LittleLong(info.filepos);
-		newfiles[i].filelen = LittleLong(info.filelen);
-		// readers allocate an entry's length and read it from its position
-		if (newfiles[i].filepos < 0 || newfiles[i].filelen < 0 || newfiles[i].filelen > packlen ||
-			newfiles[i].filepos > packlen - newfiles[i].filelen) {
+		newfiles[i].filepos = (uint32_t)LittleLong(info.filepos);
+		newfiles[i].filelen = (uint32_t)LittleLong(info.filelen);
+		if (newfiles[i].filepos > packlen || newfiles[i].filelen > packlen - newfiles[i].filepos) {
 			break;
 		}
 	}

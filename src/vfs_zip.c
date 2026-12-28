@@ -298,8 +298,9 @@ static vfsfile_t *FSZIP_OpenVFS(void *handle, flocation_t *loc, char *mode)
 	vfsz = Q_calloc(1, sizeof(vfszip_t));
 
 	vfsz->parent = zip;
-	vfsz->startpos = zip->files[loc->index].filepos;
-	vfsz->length = zip->files[loc->index].filelen;
+	// FSZIP_Open only indexes offsets and lengths that fit in int.
+	vfsz->startpos = (int)zip->files[loc->index].filepos;
+	vfsz->length = (int)zip->files[loc->index].filelen;
 
 	vfsz->funcs.ReadBytes  = VFSZIP_ReadBytes;
 	vfsz->funcs.Seek       = VFSZIP_Seek;
@@ -478,13 +479,13 @@ static void *FSZIP_Open(vfsfile_t *raw, const char *desc, qbool through_vfs, qbo
 			if (!accept || accept(pf->name, (unsigned long)file_info.uncompressed_size)) {
 				ZPOS64_T offset;
 
-				pf->filelen = (int)file_info.uncompressed_size;
+				pf->filelen = (int64_t)file_info.uncompressed_size;
 				// The offset is relative to the archive, excluding any prefix.
 				offset = unzGetOffset64(zip->handle);
 				if (offset > INT_MAX) {
 					goto fail;
 				}
-				pf->filepos = (int)offset;
+				pf->filepos = (int64_t)offset;
 				zip->numfiles++;
 			}
 		}

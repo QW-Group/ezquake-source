@@ -99,7 +99,7 @@ extern searchpathfuncs_t osfilefuncs;
 typedef struct
 {
 	char	name[MAX_QPATH];
-	int		filepos, filelen;
+	int64_t	filepos, filelen;
 } packfile_t;
 
 extern searchpathfuncs_t packfilefuncs;
