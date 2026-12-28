@@ -178,6 +178,7 @@ extern func_t mod_ChatMessage;
 extern func_t mod_SpectatorConnect, mod_SpectatorDisconnect, mod_SpectatorThink;
 extern func_t GE_ClientCommand, GE_PausedTic, GE_ShouldPause;
 extern func_t mod_ParseClientCommand;
+extern func_t mod_RunClientCommand;
 
 extern int fofs_items2; // ZQ_ITEMS2 extension
 extern int fofs_vw_index;	// ZQ_VWEP
@@ -248,6 +249,8 @@ void PR1_GameClientConnect(int spec);
 void PR1_GamePutClientInServer(int spec);
 void PR1_GameClientPreThink(int spec);
 void PR1_GameClientPostThink(int spec);
+void PR1_FindNamedGlobals(void);
+void PR1_GameClientRunCommand(void);
 qbool PR1_ClientSay(int isTeamSay, char *message);
 void PR1_PausedTic(float duration);
 qbool PR1_ClientCmd(void);
@@ -260,6 +263,7 @@ qbool PR1_ParseClientCmd(const char *text);
 #define PR1_UserInfoChanged(after) (0) // PR1 does not really have it,
                                   // we have mod_UserInfo_Changed but it is slightly different.
 #define PR1_LoadEnts ED_LoadFromFile
+#define PR1_HasClientRunCommand() (mod_RunClientCommand != 0)
 #define PR1_EdictThink PR_ExecuteProgram
 #define PR1_EdictTouch PR_ExecuteProgram
 #define PR1_EdictBlocked PR_ExecuteProgram
@@ -284,8 +288,8 @@ qbool PR1_ParseClientCmd(const char *text);
 	#define PR_GamePutClientInServer PR1_GamePutClientInServer
 	#define PR_GameClientPreThink PR1_GameClientPreThink
 	#define PR_GameClientPostThink PR1_GameClientPostThink
-	#define PR_HasClientRunCommand() (false)
-	#define PR_GameClientRunCommand(spec, sequence)
+	#define PR_HasClientRunCommand PR1_HasClientRunCommand
+	#define PR_GameClientRunCommand(spec, sequence) PR1_GameClientRunCommand()
 	#define PR_ClientSay PR1_ClientSay
 	#define PR_PausedTic PR1_PausedTic
 	#define PR_ClientCmd PR1_ClientCmd

@@ -1430,6 +1430,29 @@ int PR_GetClientInput(usercmd_t *ucmd)
 	return Q_rint(boundf(0, *client_input.timelength * 1000, MAX_INPUT_MSEC));
 }
 
+void PR1_FindNamedGlobals(void)
+{
+	extern ddef_t *ED_FindGlobal(char *name);
+	ddef_t *def;
+	int i;
+
+	if (!progs) {
+		return;
+	}
+
+	for (i = 0; i < ARRAY_LEN(named_globals); i++) {
+		def = ED_FindGlobal(named_globals[i].name);
+		if (def && (def->type & ~DEF_SAVEGLOBAL) == named_globals[i].type) {
+			*named_globals[i].pointer = &pr_globals[def->ofs];
+		}
+	}
+}
+
+void PR1_GameClientRunCommand(void)
+{
+	PR_ExecuteProgram(mod_RunClientCommand);
+}
+
 //=============================================================================
 
 qbool PR1_ClientSay(int isTeamSay, char *message)
