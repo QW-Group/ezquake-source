@@ -18291,23 +18291,34 @@
     },
     "scr_conback": {
       "default": "1",
-      "desc": "Allows display of map preview as a console background.",
+      "desc": "Choose the console background.",
       "group-id": "5",
       "type": "enum",
       "values": [
         {
-          "description": "Never display map preview.",
+          "description": "Use the console picture.",
           "name": "0"
         },
         {
-          "description": "Display map preview on level loading process.",
+          "description": "Show the map preview while loading and the console picture otherwise.",
           "name": "1"
         },
         {
-          "description": "Always display map preview as a console background.",
+          "description": "Show the map preview whenever available.",
           "name": "2"
+        },
+        {
+          "description": "Use a solid color set by scr_concolor. The default is black.",
+          "name": "3"
         }
       ]
+    },
+    "scr_concolor": {
+      "default": "0 0 0",
+      "desc": "Console background color when scr_conback is 3.",
+      "group-id": "5",
+      "remarks": "Use three RGB values from 0 to 255, for example \"16 24 32\". scr_conalpha controls opacity during play. The loading background is opaque.",
+      "type": "string"
     },
     "scr_conpicture": {
       "default": "conback",
