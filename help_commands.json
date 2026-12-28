@@ -1108,7 +1108,7 @@
     "description": "Prints a list of the macros and their meaning for autorecording and autoscreenshots."
   },
   "match_save": {
-    "description": "If you are using 'match_auto_record 1' then a temp demo will be recorded to c:\\quake\\ezquake\\temp\\_!_temp_!_.qwd each time a map starts.\nThis temp demo will be overwritten when the next match starts.\nIf you want to keep the temp demo, use the \"match_save\" command. This will move the demo to the same folder and filename that easyrecord would have used."
+    "description": "With match_auto_record 1, use match_save after the match to keep the recording. The demo uses the directory selected at the start of the match and the same naming rules as easyrecord.\nThe next recording normally replaces the temporary demo. If saving fails, fix the problem and run match_save again. The client also retries before the next automatic recording and skips that recording if the save still fails."
   },
   "menu_cmd": {
     "arguments": [
