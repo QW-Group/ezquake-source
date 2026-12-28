@@ -98,18 +98,11 @@ typedef enum {
 
 typedef int (*qwz_fn_t)(const void *, size_t, qwz_buffer_t *);
 
-static void CL_Demo_RemoveQWD(void);
-static void CL_Demo_GetCompressedName(char* cdemo_name);
-static void CL_Demo_RemoveCompressed(void);
 static qbool CL_Demo_Compress(char* qwdname);
 static void CL_DemoStartPlayback(const char* name);
 
-static qbool	qwz_packing = false;
-
 static void		OnChange_demo_format(cvar_t*, char*, qbool*);
 cvar_t			demo_format = {"demo_format", "qwd", 0, OnChange_demo_format};
-
-static char tempqwd_name[MAX_PATH] = { 0 };
 
 static vfsfile_t *CL_Open_Demo_File(const char *name, qbool searchpaks, char **fullpath);
 static void OnChange_demo_dir(cvar_t *var, char *string, qbool *cancel);
@@ -2948,8 +2941,6 @@ void CL_AutoRecord_SaveMatch(void)
 		if (CL_Demo_Compress(fullsavedname)) {
 			return;
 		}
-
-		qwz_packing = false;
 	}
 
 	if (!error) {
@@ -3245,83 +3236,36 @@ static qbool CL_CompressExternally(const char* qwdname)
 	return Sys_LaunchExternalDemoProcess(cmdline, workingDirectory);
 }
 
-//
-//
-//
-static void CL_Demo_RemoveQWD(void)
-{
-	Sys_remove(tempqwd_name);
-}
+static char tempqwd_name[MAX_PATH];
 
-//
-// cdemo_name is assumed to be 255 chars long
-//
-static void CL_Demo_GetCompressedName(char* cdemo_name)
-{
-	size_t namelen = strlen(tempqwd_name);
-
-	if (strlen(demo_format.string) && namelen) {
-		strlcpy(cdemo_name, tempqwd_name, 255);
-		strlcpy(cdemo_name + namelen - 3, demo_format.string, 255 - namelen + 3);
-	}
-}
-
-//
-//
-//
-static void CL_Demo_RemoveCompressed(void)
-{
-	char cdemo_name[255];
-	CL_Demo_GetCompressedName(cdemo_name);
-	Sys_remove(cdemo_name);
-}
-
-//
-//
-//
 void CL_CheckQizmoCompletion(void)
 {
 	qizmo_status_t state = Sys_QizmoStatus();
+	char mvdname[MAX_PATH];
+	FILE *file;
 
-	if (state == qizmo_not_running) {
+	if (state == qizmo_not_running || state == qizmo_still_active) {
 		return;
 	}
 
-	if (state == qizmo_terminated_unexpected) {
-		Com_Printf ("WARNING: CL_CheckQizmoCompletion: unexpected termination\n");
-		if (qwz_packing) {
-			qwz_packing = false;
-			CL_Demo_RemoveCompressed();
-		}
-		return;
-	}
-
-	if (state == qizmo_still_active) {
-		return;
-	}
-
-	if (qwz_packing) {
-		FILE* tempfile;
-		int64_t length;
-		char newname[255];
-
-		CL_Demo_GetCompressedName(newname);
-		qwz_packing = false;
-
-		length = FS_FileOpenRead(newname, &tempfile);
-		if (tempfile && fclose(tempfile) != EOF && length > 0) {
-			Com_Printf("Demo saved to %s\n", newname + strlen(com_basedir));
-			CL_Demo_RemoveQWD();
-		}
-		else {
-			Com_Printf("Compression failed, demo saved as QWD.\n");
+	// QWDTools always writes MVD, even if demo_format changed while it ran.
+	if (state == qizmo_terminated_ok) {
+		COM_StripExtension(tempqwd_name, mvdname, sizeof(mvdname));
+		strlcat(mvdname, ".mvd", sizeof(mvdname));
+		file = Sys_FOpenRegular(mvdname);
+		if (file) {
+			int64_t length = FS_FileLength(file);
+			if (fclose(file) == 0 && length > 0) {
+				Com_Printf("Demo saved to %s\n", mvdname);
+				Sys_remove(tempqwd_name);
+				return;
+			}
 		}
 	}
+
+	Com_Printf("Conversion failed, demo saved as QWD.\n");
 }
 
-//
-//
-//
 static qbool CL_Demo_Compress(char* qwdname)
 {
 	char path[MAX_PATH];
@@ -3348,7 +3292,6 @@ static qbool CL_Demo_Compress(char* qwdname)
 	}
 
 	strlcpy(tempqwd_name, qwdname, sizeof(tempqwd_name));
-	qwz_packing = true;
 	return true;
 }
 
