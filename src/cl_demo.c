@@ -579,6 +579,20 @@ static void CL_WriteDemoStaticEntity(sizebuf_t *buf, const entity_t *ent, int mo
 	}
 }
 
+static qbool CL_HasDemoBaseline(int entity, const entity_state_t *state)
+{
+	entity_state_t empty;
+
+	if (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
+		return CL_RD_Baseline(entity) != NULL;
+	}
+
+	// CL_ClearState sets the entity number even for unused baselines.
+	memset(&empty, 0, sizeof(empty));
+	empty.number = state->number;
+	return memcmp(state, &empty, sizeof(empty)) != 0;
+}
+
 static void CL_WriteDemoBaseline(sizebuf_t *buf, int entity, const entity_state_t *state)
 {
 	int j;
@@ -749,7 +763,7 @@ static void CL_WriteStartupData (void)
 	char first[MAX_FULLSERVERINFO_STRING];
 	int n, i, j, seq = 1;
 	entity_t *ent;
-	entity_state_t *es, blankes;
+	const entity_state_t *es;
 	player_info_t *player;
 
 	//
@@ -903,15 +917,10 @@ static void CL_WriteStartupData (void)
 	//
 	// Write entity baselines.
 	//
-	memset(&blankes, 0, sizeof(blankes));
 	for (i = 0; i < CL_MAX_EDICTS; i++)
 	{
 		es = &cl_entities[i].baseline;
-
-		//
-		// If the entity state isn't blank write it to the buffer.
-		//
-		if ((cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) ? CL_RD_Baseline(i) != NULL : memcmp(es, &blankes, sizeof(blankes)) != 0)
+		if (CL_HasDemoBaseline(i, es))
 		{
 			CL_WriteDemoBaseline(&buf, i, es);
 
@@ -1131,7 +1140,7 @@ static void CL_WriteMVDStartupData(sizebuf_t *entities)
 	unsigned char buf_data[MAX_MSGLEN * 4];
 	char first[MAX_FULLSERVERINFO_STRING];
 	player_info_t *player;
-	entity_state_t *es, blankes;
+	const entity_state_t *es;
 	entity_t *ent;
 	int i, j, n;
 	char *s;
@@ -1315,15 +1324,10 @@ static void CL_WriteMVDStartupData(sizebuf_t *entities)
 	//
 	// Write entity baselines.
 	//
-	memset(&blankes, 0, sizeof(blankes));
-
 	for (i = 0; i < CL_MAX_EDICTS; i++)
 	{
 		es = &cl_entities[i].baseline;
-
-		// CL_ClearState sets the entity number even for unused baselines.
-		blankes.number = es->number;
-		if ((cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) ? CL_RD_Baseline(i) != NULL : memcmp(es, &blankes, sizeof(blankes)) != 0)
+		if (CL_HasDemoBaseline(i, es))
 		{
 			CL_WriteDemoBaseline(&buf, i, es);
 
