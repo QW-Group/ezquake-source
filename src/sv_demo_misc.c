@@ -169,6 +169,35 @@ char *SV_CleanName (unsigned char *name)
 	return text;
 }
 
+// The quota includes non-demo files and is independent of the demo list limits.
+static int64_t SV_DemoDirectorySize(void)
+{
+	sys_dir_t *dir;
+	const char *name;
+	int64_t size = 0;
+	int status = Sys_DirOpen(SV_DemoDirPath(), &dir);
+
+	if (status <= 0) {
+		return status; // A missing directory is empty before the first recording.
+	}
+	while ((status = Sys_DirNext(dir, &name)) > 0) {
+		sys_dirinfo_t info;
+
+		if (!strcmp(name, ".") || !strcmp(name, "..")) {
+			continue;
+		}
+		if (!Sys_DirInfo(dir, &info) || info.size > INT64_MAX - size) {
+			status = -1;
+			break;
+		}
+		if (!info.directory) {
+			size += info.size;
+		}
+	}
+	Sys_DirClose(dir);
+	return status < 0 ? -1 : size;
+}
+
 /*
 ====================
 SV_DirSizeCheck
@@ -178,24 +207,35 @@ Deletes sv_demoClearOld files from demo dir if out of space
 */
 qbool SV_DirSizeCheck (void)
 {
-	dir_t	dir;
 	file_t	*list;
 	int	n;
 	char path[MAX_OSPATH + MAX_DEMO_NAME];
 
-	if ((int)sv_demoMaxDirSize.value)
+	int64_t limit = SV_SizeLimit(&sv_demoMaxDirSize);
+
+	if (limit)
 	{
-		dir = Sys_listdir(SV_DemoDirPath(), ".*", SORT_NO/*BY_DATE*/);
-		if (dir.incomplete) {
+		int64_t size = SV_DemoDirectorySize();
+		if (size < 0) {
 			Con_Printf("Cannot determine demo directory size, recording refused\n");
 			return false;
 		}
-		if ((float)dir.size > sv_demoMaxDirSize.value * 1024)
+		if (size > limit)
 		{
+			dir_t dir;
+
 			if ((int)sv_demoClearOld.value <= 0)
 			{
 				Con_Printf("Insufficient directory space, increase sv_demoMaxDirSize\n");
 				return false;
+			}
+			dir = Sys_listdir(SV_DemoDirPath(), ".*", SORT_NO);
+			if (dir.incomplete) {
+				Con_Printf("Demo directory list is incomplete, cleanup skipped and recording refused\n");
+				return false;
+			}
+			if (dir.size <= limit) {
+				return true;
 			}
 			list = dir.files;
 			n = (int) sv_demoClearOld.value;
@@ -377,7 +417,7 @@ void SV_DemoList (qbool use_regex)
 	mvddest_t *d;
 	dir_t	dir;
 	file_t	*list;
-	float	free_space;
+	int64_t size, limit;
 	int		i, j, n;
 	int		files[MAX_DIRFILES + 1];
 
@@ -478,20 +518,23 @@ void SV_DemoList (qbool use_regex)
 	for (d = demo.dest; d; d = d->nextdest)
 	{
 		if (d->record_path)
-			Con_Printf("*rec: %s (%dk)\n", d->name, d->totalsize / 1024);
+			Con_Printf("*rec: %s (%" PRId64 "k)\n", d->name, d->totalsize / 1024);
 	}
 
 	if (dir.incomplete) {
-		Con_Printf("\nDemo list is incomplete, directory size unknown\n");
+		Con_Printf("\nDemo list is incomplete\n");
+	}
+
+	size = SV_DemoDirectorySize();
+	if (size < 0) {
+		Con_Printf("\nDemo directory size unknown\n");
 		return;
 	}
-	Con_Printf("\ndirectory size: %.1fMB\n", (double)dir.size / (1024 * 1024));
-	if ((int)sv_demoMaxDirSize.value)
-	{
-		free_space = (sv_demoMaxDirSize.value * 1024 - dir.size) / (1024 * 1024);
-		if (free_space < 0)
-			free_space = 0;
-		Con_Printf("space available: %.1fMB\n", free_space);
+	Con_Printf("\ndirectory size: %.1fMB\n", (double)size / (1024 * 1024));
+	limit = SV_SizeLimit(&sv_demoMaxDirSize);
+	if (limit) {
+		int64_t free_space = limit > size ? limit - size : 0;
+		Con_Printf("space available: %.1fMB\n", (double)free_space / (1024 * 1024));
 	}
 }
 

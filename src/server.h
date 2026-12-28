@@ -610,7 +610,7 @@ typedef struct mvddest_s
 	int cachesize; // allocated cache bytes
 	int maxcachesize; // allowed queued bytes
 
-	unsigned int totalsize;
+	int64_t totalsize;
 
 // { used by QTV
 	qbool			reverse;
@@ -1208,6 +1208,9 @@ void DestFlush(qbool complete);
 int DemoWriteDest (void *data, int len, mvddest_t *d);
 
 extern demo_t	demo; // server demo struct
+
+int64_t SV_SizeLimit(const cvar_t *var);
+void SV_SizeLimitOnChange(cvar_t *var, char *value, qbool *cancel);
 
 extern cvar_t	sv_demoUseCache;
 extern cvar_t	sv_demoCacheSize;

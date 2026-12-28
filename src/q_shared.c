@@ -34,7 +34,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 int Q_atoi (const char *str)
 {
-	int val, sign, c;
+	// Preserve the low bits of large cvar values without signed overflow.
+	unsigned int val;
+	int sign, c;
 
 	if (!str) return 0;
 
