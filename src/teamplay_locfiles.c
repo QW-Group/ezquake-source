@@ -275,7 +275,7 @@ qbool TP_SaveLocFile(char *path, qbool quiet)
 	// Try writing the buffer containing the locs to file.
 	if (!FS_WriteFile(locname, buf, strlen(buf))) {
 		if (!quiet) {
-			Com_Printf("TP_SaveLocFile: Could not open %s for writing\n", locname);
+			Com_Printf("TP_SaveLocFile: Could not save %s\n", locname);
 		}
 
 		// Make sure we free our buffer.

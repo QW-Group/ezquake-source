@@ -197,7 +197,7 @@ static int64_t VFSTCP_GetLen (struct vfsfile_s *file)
 	return 0;
 }
 
-static void VFSTCP_Close (struct vfsfile_s *file)
+static qbool VFSTCP_Close (struct vfsfile_s *file)
 {
 	tcpfile_t *tmp, *prev;
 
@@ -223,6 +223,7 @@ static void VFSTCP_Close (struct vfsfile_s *file)
 		Com_Printf("VFSTCP: Close: not found in list\n");
 
 	Q_free(file);
+	return true;
 }
 
 void VFS_TICK(void)

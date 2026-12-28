@@ -206,18 +206,19 @@ void FS_Path_f (void)
 static qbool FS_WriteFileRelative(const char *filename, const void *data, int len, int relativeto)
 {
 	vfsfile_t *f;
+	qbool ok;
 
+	if (len < 0) {
+		return false;
+	}
 	FS_CreatePathRelative(filename, relativeto);
 	f = FS_OpenVFS(filename, "wb", relativeto);
-	if (f)
-	{
-		VFS_WRITE(f, data, len);
-		VFS_CLOSE(f);
-	} else {
+	if (!f) {
 		return false;
 	}
 
-	return true;
+	ok = VFS_WriteExact(f, data, len);
+	return VFS_CLOSE(f) && ok;
 }
 
 
@@ -1012,10 +1013,10 @@ static void VFS_CHECKCALL(void *fld, const char *emsg) {
 		Sys_Error("%s", emsg);
 }
 
-void VFS_CLOSE (struct vfsfile_s *vf) {
+qbool VFS_CLOSE (struct vfsfile_s *vf) {
 	assert(vf);
 	VFS_CHECKCALL(vf->Close, "VFS_CLOSE");
-	vf->Close(vf);
+	return vf->Close(vf);
 }
 
 // Calculate a position within a bounded stream without overflowing on addition.
@@ -1099,6 +1100,23 @@ int VFS_WRITE (struct vfsfile_s *vf, const void *buffer, int bytestowrite) {
 	assert(vf);
 	VFS_CHECKCALL(vf->WriteBytes, "VFS_WRITE");
 	return vf->WriteBytes(vf, buffer, bytestowrite);
+}
+
+// A short file write is an error. Retrying could hide a stream failure.
+qbool VFS_WriteExact(vfsfile_t *file, const void *buffer, size_t size)
+{
+	const byte *in = buffer;
+
+	while (size) {
+		int wanted = (int)min(size, (size_t)INT_MAX);
+
+		if (VFS_WRITE(file, in, wanted) != wanted) {
+			return false;
+		}
+		in += wanted;
+		size -= wanted;
+	}
+	return true;
 }
 
 // return null terminated string

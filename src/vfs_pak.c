@@ -127,12 +127,13 @@ static int64_t VFSPAK_GetLen (struct vfsfile_s *vfs)
 }
 
 static void FSPAK_ClosePath(void *handle);
-static void VFSPAK_Close(vfsfile_t *vfs)
+static qbool VFSPAK_Close(vfsfile_t *vfs)
 {
 	vfspack_t *vfsp = (vfspack_t*)vfs;
 	FSPAK_ClosePath(vfsp->parentpak);	// tell the parent that we don't need it open any 
 										// more (reference counts)
 	Q_free(vfsp);
+	return true;
 }
 
 static vfsfile_t *FSPAK_OpenVFS(void *handle, flocation_t *loc, char *mode)

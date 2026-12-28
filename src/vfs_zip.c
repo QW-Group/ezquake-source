@@ -271,18 +271,20 @@ static int64_t VFSZIP_GetLen (struct vfsfile_s *file)
 }
 
 static void FSZIP_ClosePath(void *handle);
-static void VFSZIP_Close (struct vfsfile_s *file)
+static qbool VFSZIP_Close (struct vfsfile_s *file)
 {
 	vfszip_t *vfsz = (vfszip_t*)file;
+	qbool ok = true;
 
 	if (vfsz->parent->currentfile == file)
 		vfsz->parent->currentfile = NULL;	//make it not us
 
 	if (vfsz->defer)
-		VFS_CLOSE(vfsz->defer);
+		ok = VFS_CLOSE(vfsz->defer);
 
 	FSZIP_ClosePath(vfsz->parent);
 	Q_free(vfsz);
+	return ok;
 }
 
 static vfsfile_t *FSZIP_OpenVFS(void *handle, flocation_t *loc, char *mode)

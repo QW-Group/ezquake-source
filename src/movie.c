@@ -157,8 +157,10 @@ static void Movie_Start(double _time)
 
 void Movie_Stop(qbool restarting)
 {
-	if (Movie_AnimatedPNG()) {
-		Image_CloseAPNG();
+	qbool apng_failed = Movie_AnimatedPNG() && !Image_CloseAPNG();
+
+	if (apng_failed) {
+		Com_Printf("Could not save APNG capture.\n");
 	}
 #ifdef _WIN32
 	if (movie_is_avi) { //joe: capturing to avi
@@ -170,8 +172,10 @@ void Movie_Stop(qbool restarting)
 		S_StopAllSounds();
 		Movie_BackgroundShutdown();
 
-		Com_Printf("Captured %d frames (%.2fs).\n", movie_frame_count, (float) (cls.realtime - movie_start_time));
-		Com_Printf("  Time: %5.1f seconds\n", Sys_DoubleTime() - movie_real_start_time);
+		if (!apng_failed) {
+			Com_Printf("Captured %d frames (%.2fs).\n", movie_frame_count, (float) (cls.realtime - movie_start_time));
+			Com_Printf("  Time: %5.1f seconds\n", Sys_DoubleTime() - movie_real_start_time);
+		}
 	}
 #endif
 	WAVCaptureStop ();
@@ -241,6 +245,13 @@ void Movie_Demo_Capture_f(void)
 		extern int glwidth, glheight;
 #ifndef _WIN32
 		time_t t;
+#endif
+
+		if (glwidth <= 0 || glheight <= 0) {
+			Com_Printf("Cannot start APNG capture before the first frame.\n");
+			return;
+		}
+#ifndef _WIN32
 		t = time(NULL);
 		localtime_r(&t, &movie_start_date);
 
@@ -259,6 +270,7 @@ void Movie_Demo_Capture_f(void)
 		capturing_apng = Image_OpenAPNG(fname, image_png_compression_level.integer, glwidth, glheight, apng_expected_frames);
 
 		if (!capturing_apng) {
+			Com_Printf("Could not start APNG capture, saving individual frames.\n");
 			Movie_BackgroundInitialise();
 		}
 	}
@@ -641,8 +653,8 @@ void Movie_BackgroundShutdown(void)
 		Q_free(threads[i].buffer);
 	}
 
+	background_threads = 0;
 	Q_free(tempBuffer);
-
 }
 
 byte* Movie_TempBuffer(size_t width, size_t height)

@@ -76,11 +76,16 @@ static int64_t VFSOS_GetSize (struct vfsfile_s *file)
 	return FS_FileLength(intfile->handle);
 }
 
-static void VFSOS_Close(vfsfile_t *file)
+static qbool VFSOS_Close(vfsfile_t *file)
 {
 	vfsosfile_t *intfile = (vfsosfile_t*)file;
-	fclose(intfile->handle);
+	qbool ok = !ferror(intfile->handle);
+
+	if (fclose(intfile->handle) != 0) {
+		ok = false;
+	}
 	Q_free(file);
+	return ok;
 }
 
 vfsfile_t *FS_OpenTemp(void)

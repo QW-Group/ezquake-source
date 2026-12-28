@@ -57,7 +57,7 @@ typedef struct vfsfile_s {
 	int (*Seek) (struct vfsfile_s *file, int64_t pos, int whence);	// Returns 0 on success, -1 otherwise
 	int64_t (*Tell) (struct vfsfile_s *file);
 	int64_t (*GetLen) (struct vfsfile_s *file);	// Could give some lag
-	void (*Close) (struct vfsfile_s *file);
+	qbool (*Close) (struct vfsfile_s *file);
 	qbool seekingisabadplan;
 	qbool copyprotected;							// File found was in a pak
 } vfsfile_t;
@@ -77,7 +77,7 @@ typedef struct {
 } fs_location_t;
 
 // mostly analogs for stdio functions
-void 			VFS_CLOSE  (struct vfsfile_s *vf);
+qbool			VFS_CLOSE  (struct vfsfile_s *vf); // Always releases the file, even on failure.
 int64_t			VFS_TELL   (struct vfsfile_s *vf);
 int64_t			VFS_GETLEN (struct vfsfile_s *vf);
 int				VFS_SingleReadSize(vfsfile_t *vf);
@@ -85,6 +85,7 @@ int				VFS_SEEK   (struct vfsfile_s *vf, int64_t pos, int whence);
 int				VFS_READ   (struct vfsfile_s *vf, void *buffer, int bytestoread, vfserrno_t *err);
 qbool			VFS_ReadExact(vfsfile_t *file, void *buffer, size_t size);
 int				VFS_WRITE  (struct vfsfile_s *vf, const void *buffer, int bytestowrite);
+qbool			VFS_WriteExact(vfsfile_t *file, const void *buffer, size_t size);
 char		   *VFS_GETS   (struct vfsfile_s *vf, char *buffer, int buflen);
 				// return null terminated string
 

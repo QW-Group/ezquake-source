@@ -118,12 +118,13 @@ static int64_t VFSMMAP_GetLen(vfsfile_t *file)
 	return intfile->len;
 }
 
-static void VFSMMAP_Close(vfsfile_t *file) 
+static qbool VFSMMAP_Close(vfsfile_t *file)
 {
 	vfsmmapfile_t *intfile = (vfsmmapfile_t *)file;
 
 	Q_free(intfile->handle);
 	Q_free(intfile);
+	return true;
 }
 
 vfsfile_t *FSMMAP_OpenVFS(void *buf, size_t buf_len) 
