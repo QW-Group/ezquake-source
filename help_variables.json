@@ -19893,8 +19893,10 @@
       "type": "string"
     },
     "sv_demoClearOld": {
+      "desc": "Number of oldest files to select per cleanup batch when the demo directory exceeds sv_demoMaxDirSize.",
       "group-id": "43",
-      "type": ""
+      "remarks": "Zero disables cleanup. The batch size is capped at 100 and doubles when sv_demotxt is enabled. Cleanup stops when the directory fits the quota or after 10 batches or 1000 files per recording attempt, whichever comes first. If the directory is still over quota, recording is refused. Warning! Cleanup can delete unrelated files of any type, oldest first. Use a dedicated demo directory.",
+      "type": "integer"
     },
     "sv_demoDir": {
       "desc": "Directory for completed server demos.",

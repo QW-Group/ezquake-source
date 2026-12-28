@@ -1215,6 +1215,7 @@ void SV_SizeLimitOnChange(cvar_t *var, char *value, qbool *cancel);
 extern cvar_t	sv_demoUseCache;
 extern cvar_t	sv_demoCacheSize;
 extern cvar_t	sv_demoMaxDirSize;
+#define MAX_DEMO_CLEAR_OLD 100
 extern cvar_t	sv_demoClearOld;
 extern cvar_t	sv_demoDir;
 extern cvar_t	sv_demoDirAlt;

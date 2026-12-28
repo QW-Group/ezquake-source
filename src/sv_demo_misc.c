@@ -169,8 +169,48 @@ char *SV_CleanName (unsigned char *name)
 	return text;
 }
 
+typedef struct {
+	char *path;
+	int64_t size;
+	time_t mtime;
+} demo_cleanup_file_t;
+
+typedef struct {
+	int count, limit;
+	demo_cleanup_file_t files[2 * MAX_DEMO_CLEAR_OLD];
+} demo_cleanup_t;
+
+// Keep only the oldest files, in removal order. Leave equal dates in scan order.
+static void SV_ConsiderDemoCleanup(demo_cleanup_t *cleanup, const char *name, const sys_dirinfo_t *info)
+{
+	demo_cleanup_file_t *files = cleanup->files;
+	char path[MAX_OSPATH * 7];
+	int i = cleanup->count;
+
+	if (!cleanup->limit || (i == cleanup->limit && info->mtime >= files[i - 1].mtime)) {
+		return;
+	}
+	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
+		return;
+	}
+	if (i == cleanup->limit) {
+		--i;
+		Q_free(files[i].path);
+	}
+	else {
+		++cleanup->count;
+	}
+	while (i > 0 && info->mtime < files[i - 1].mtime) {
+		files[i] = files[i - 1];
+		--i;
+	}
+	files[i].path = Q_strdup(path);
+	files[i].size = info->size;
+	files[i].mtime = info->mtime;
+}
+
 // The quota includes non-demo files and is independent of the demo list limits.
-static int64_t SV_DemoDirectorySize(void)
+static int64_t SV_DemoDirectorySize(demo_cleanup_t *cleanup)
 {
 	sys_dir_t *dir;
 	const char *name;
@@ -190,72 +230,87 @@ static int64_t SV_DemoDirectorySize(void)
 			status = -1;
 			break;
 		}
-		if (!info.directory) {
-			size += info.size;
+		if (info.directory) {
+			continue;
+		}
+		size += info.size;
+		if (cleanup) {
+			SV_ConsiderDemoCleanup(cleanup, name, &info);
 		}
 	}
 	Sys_DirClose(dir);
 	return status < 0 ? -1 : size;
 }
 
-/*
-====================
-SV_DirSizeCheck
-
-Deletes sv_demoClearOld files from demo dir if out of space
-====================
-*/
-qbool SV_DirSizeCheck (void)
+qbool SV_DirSizeCheck(void)
 {
-	file_t	*list;
-	int	n;
-	char path[MAX_OSPATH + MAX_DEMO_NAME];
-
 	int64_t limit = SV_SizeLimit(&sv_demoMaxDirSize);
+	enum { MAX_CLEANUP_BATCHES = 10, MAX_CLEANUP_FILES = 1000 };
+	demo_cleanup_t cleanup = { 0 };
+	int batch_size = 0, removed = 0, batches = 0;
+	int64_t size;
+	qbool capped, failed = false;
 
-	if (limit)
-	{
-		int64_t size = SV_DemoDirectorySize();
-		if (size < 0) {
-			Con_Printf("Cannot determine demo directory size, recording refused\n");
-			return false;
+	if (!limit) {
+		return true;
+	}
+	if (sv_demoClearOld.value >= 1) {
+		// Registration can bypass OnChange for a pre-existing cvar.
+		batch_size = (int)min(sv_demoClearOld.value, MAX_DEMO_CLEAR_OLD);
+		if ((int)sv_demotxt.value) {
+			batch_size *= 2;
 		}
-		if (size > limit)
-		{
-			dir_t dir;
+	}
 
-			if ((int)sv_demoClearOld.value <= 0)
-			{
-				Con_Printf("Insufficient directory space, increase sv_demoMaxDirSize\n");
-				return false;
-			}
-			dir = Sys_listdir(SV_DemoDirPath(), ".*", SORT_NO);
-			if (dir.incomplete) {
-				Con_Printf("Demo directory list is incomplete, cleanup skipped and recording refused\n");
-				return false;
-			}
-			if (dir.size <= limit) {
-				return true;
-			}
-			list = dir.files;
-			n = (int) sv_demoClearOld.value;
-			Con_Printf("Clearing %d old demos\n", n);
-			// HACK!!! HACK!!! HACK!!!
-			if ((int)sv_demotxt.value) // if our server record demos and txts, then to remove
-				n <<= 1;  // 50 demos, we have to remove 50 demos and 50 txts = 50*2 = 100 files
+	for (;;) {
+		int i, count;
 
-			qsort((void *)list, dir.numfiles, sizeof(file_t), Sys_compare_by_date);
-			for (; list->name[0] && n > 0; list++)
-			{
-				if (list->isdir || !SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, list->name))
-					continue;
-				Sys_remove(path);
-				n--;
-			}
+		// Recheck actual usage and select the next batch in the same scan.
+		capped = batches == MAX_CLEANUP_BATCHES || removed == MAX_CLEANUP_FILES;
+		cleanup.limit = capped ? 0 : min(batch_size, MAX_CLEANUP_FILES - removed);
+		cleanup.count = 0;
+		size = SV_DemoDirectorySize(cleanup.limit ? &cleanup : NULL);
+		for (count = 0; count < cleanup.count && size > limit; ++count) {
+			demo_cleanup_file_t *file = &cleanup.files[count];
 
-			// force cache rebuild.
-			FS_FlushFSHash();
+			if (Sys_remove(file->path) != 0) {
+				Con_Printf("Cannot remove %s, recording refused\n", file->path);
+				failed = true;
+				break;
+			}
+			size -= file->size;
 		}
+		for (i = 0; i < cleanup.count; ++i) {
+			Q_free(cleanup.files[i].path);
+		}
+		removed += count;
+		if (failed || !count) {
+			break;
+		}
+		++batches;
+	}
+
+	if (removed) {
+		FS_FlushFSHash();
+		Con_Printf("Cleared %d old file%s\n", removed, removed == 1 ? "" : "s");
+	}
+	if (failed) {
+		return false;
+	}
+	if (size < 0) {
+		Con_Printf("Cannot determine demo directory size, recording refused\n");
+		return false;
+	}
+	if (size > limit && capped) {
+		Con_Printf("Demo cleanup reached a safety limit (%d/%d batches, %d/%d files removed), recording refused.\n"
+			"Directory size %" PRId64 " bytes, quota %" PRId64 " bytes. "
+			"Move files out of the demo directory or increase sv_demoMaxDirSize.\n",
+			batches, MAX_CLEANUP_BATCHES, removed, MAX_CLEANUP_FILES, size, limit);
+		return false;
+	}
+	if (size > limit) {
+		Con_Printf("Insufficient directory space, increase sv_demoMaxDirSize\n");
+		return false;
 	}
 	return true;
 }
@@ -525,7 +580,7 @@ void SV_DemoList (qbool use_regex)
 		Con_Printf("\nDemo list is incomplete\n");
 	}
 
-	size = SV_DemoDirectorySize();
+	size = SV_DemoDirectorySize(NULL);
 	if (size < 0) {
 		Con_Printf("\nDemo directory size unknown\n");
 		return;

@@ -40,6 +40,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define MVD_NO_PLAYER_FRAME (-1)
 
 static void sv_demoDir_OnChange(cvar_t *cvar, char *value, qbool *cancel);
+static void SV_DemoClearOldOnChange(cvar_t *var, char *value, qbool *cancel);
 static void OnChange_demo_format(cvar_t *var, char *value, qbool *cancel);
 static void OnChange_qtv_stream_max_queue_size(cvar_t *var, char *value, qbool *cancel);
 
@@ -49,7 +50,7 @@ cvar_t qtv_stream_max_queue_size = {"qtv_stream_max_queue_size", "16384", CVAR_N
 cvar_t  sv_demoUseCache     = {"sv_demoUseCache",   "0"};
 cvar_t  sv_demoCacheSize    = {"sv_demoCacheSize",  "0", CVAR_ROM};
 cvar_t  sv_demoMaxDirSize   = {"sv_demoMaxDirSize", "102400", 0, SV_SizeLimitOnChange};
-cvar_t  sv_demoClearOld     = {"sv_demoClearOld",   "0"};
+cvar_t  sv_demoClearOld     = {"sv_demoClearOld",   "0", 0, SV_DemoClearOldOnChange};
 cvar_t  sv_demoDir          = {"sv_demoDir",        "demos", 0, sv_demoDir_OnChange};
 cvar_t  sv_demoDirAlt       = {"sv_demoDirAlt",     "", 0, sv_demoDir_OnChange };
 cvar_t  sv_demofps          = {"sv_demofps",        "77"};
@@ -149,6 +150,15 @@ qbool SV_FormatDemoPath(char *path, size_t size, const char *directory, const ch
 	}
 	root = SV_DemoPathRoot(&directory);
 	return FS_FormatOSPath(path, size, "%s/%s/%s", root, directory, filename);
+}
+
+static void SV_DemoClearOldOnChange(cvar_t *var, char *value, qbool *cancel)
+{
+	if (Q_atof(value) > MAX_DEMO_CLEAR_OLD) {
+		Con_Printf("%s limited to %d\n", var->name, MAX_DEMO_CLEAR_OLD);
+		Cvar_SetValue(var, MAX_DEMO_CLEAR_OLD);
+		*cancel = true;
+	}
 }
 
 static void sv_demoDir_OnChange(cvar_t *cvar, char *value, qbool *cancel)
