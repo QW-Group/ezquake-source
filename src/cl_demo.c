@@ -87,29 +87,21 @@ unsigned char stream_buffer[1024 * 256];  // Playback buffer (qtv only).
 int     stream_buffer_cnt = 0;            // How many bytes we've have in playback buffer.
 qbool   stream_buffer_eof = false;        // Have we reached the end of the playback buffer?
 
-// QWDTools still uses the original Qizmo process helpers.
 typedef enum {
-	qizmo_not_running,
-	qizmo_still_active,
-	qizmo_terminated_ok,
-	qizmo_terminated_unexpected,
-	qizmo_terminated_failure
-} qizmo_status_t;
+	qwdtools_not_running,
+	qwdtools_still_active,
+	qwdtools_terminated_ok,
+	qwdtools_terminated_unexpected,
+	qwdtools_terminated_failure
+} qwdtools_status_t;
 
 typedef int (*qwz_fn_t)(const void *, size_t, qwz_buffer_t *);
 
-static void CL_Demo_RemoveQWD(void);
-static void CL_Demo_GetCompressedName(char* cdemo_name);
-static void CL_Demo_RemoveCompressed(void);
 static qbool CL_Demo_Compress(char* qwdname);
 static void CL_DemoStartPlayback(const char* name);
 
-static qbool	qwz_packing = false;
-
 static void		OnChange_demo_format(cvar_t*, char*, qbool*);
-cvar_t			demo_format = {"demo_format", "qwz", 0, OnChange_demo_format};
-
-static char tempqwd_name[MAX_PATH] = { 0 };
+cvar_t			demo_format = {"demo_format", "qwd", 0, OnChange_demo_format};
 
 static vfsfile_t *CL_Open_Demo_File(const char *name, qbool searchpaks, char **fullpath);
 static void OnChange_demo_dir(cvar_t *var, char *string, qbool *cancel);
@@ -2484,16 +2476,14 @@ void CL_Stop_f (void)
 	{
 		CL_AutoRecord_StopMatch();
 	}
-	else if (easyrecording)
-	{
-		CL_StopRecording();
-		CL_Demo_Compress(fulldemoname);
-		easyrecording = false;
-	}
 	else
 	{
 		CL_StopRecording();
-		Com_Printf ("Completed demo\n");
+		if (easyrecording && strcmp(demo_format.string, "qwd"))
+			CL_Demo_Compress(fulldemoname);
+		else
+			Com_Printf ("Completed demo\n");
+		easyrecording = false;
 	}
 }
 
@@ -2950,8 +2940,6 @@ void CL_AutoRecord_SaveMatch(void)
 		if (CL_Demo_Compress(fullsavedname)) {
 			return;
 		}
-
-		qwz_packing = false;
 	}
 
 	if (!error) {
@@ -3067,12 +3055,12 @@ static qbool CL_EncodeQWZ(char *qwd, char *path)
 
 #ifdef _WIN32
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools.exe"
-static HANDLE hQizmoProcess = NULL;
-static HANDLE hQizmoThread = NULL;
+static HANDLE hQWDToolsProcess = NULL;
+static HANDLE hQWDToolsThread = NULL;
 
-qbool Sys_QizmoRunning(void)
+qbool Sys_QWDToolsRunning(void)
 {
-	return hQizmoProcess != NULL;
+	return hQWDToolsProcess != NULL;
 }
 
 qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path)
@@ -3093,47 +3081,47 @@ qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path)
 		return false;
 	}
 
-	hQizmoProcess = pi.hProcess;
-	hQizmoThread = pi.hThread;
+	hQWDToolsProcess = pi.hProcess;
+	hQWDToolsThread = pi.hThread;
 
 	return true;
 }
 
-qizmo_status_t Sys_QizmoStatus(void)
+qwdtools_status_t Sys_QWDToolsStatus(void)
 {
 	DWORD ExitCode;
-	if (hQizmoProcess == NULL) {
-		return qizmo_not_running;
+	if (hQWDToolsProcess == NULL) {
+		return qwdtools_not_running;
 	}
 
-	if (!GetExitCodeProcess(hQizmoProcess, &ExitCode)) {
-		hQizmoProcess = NULL;
-		return qizmo_terminated_unexpected;
+	if (!GetExitCodeProcess(hQWDToolsProcess, &ExitCode)) {
+		hQWDToolsProcess = NULL;
+		return qwdtools_terminated_unexpected;
 	}
 
 	if (ExitCode == STILL_ACTIVE) {
-		return qizmo_still_active;
+		return qwdtools_still_active;
 	}
 
-	CloseHandle(hQizmoThread);
-	CloseHandle(hQizmoProcess);
-	hQizmoThread = NULL;
-	hQizmoProcess = NULL;
+	CloseHandle(hQWDToolsThread);
+	CloseHandle(hQWDToolsProcess);
+	hQWDToolsThread = NULL;
+	hQWDToolsProcess = NULL;
 
 	if (ExitCode == 0) {
-		return qizmo_terminated_ok;
+		return qwdtools_terminated_ok;
 	}
 
-	return qizmo_terminated_failure;
+	return qwdtools_terminated_failure;
 }
 #elif defined(__linux__)
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools"
 
-static pid_t qizmo_process_id = 0;
+static pid_t qwdtools_process_id = 0;
 
-qbool Sys_QizmoRunning(void)
+qbool Sys_QWDToolsRunning(void)
 {
-	return qizmo_process_id != 0;
+	return qwdtools_process_id != 0;
 }
 
 static qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path)
@@ -3157,42 +3145,42 @@ static qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path
 	}
 
 	// parent process, store and check back later
-	qizmo_process_id = child;
+	qwdtools_process_id = child;
 	return true;
 }
 
-qizmo_status_t Sys_QizmoStatus(void)
+qwdtools_status_t Sys_QWDToolsStatus(void)
 {
 	int wait_result;
 	int status = 0;
 
-	if (qizmo_process_id == 0) {
-		return qizmo_not_running;
+	if (qwdtools_process_id == 0) {
+		return qwdtools_not_running;
 	}
 
-	wait_result = waitpid(qizmo_process_id, &status, WNOHANG);
+	wait_result = waitpid(qwdtools_process_id, &status, WNOHANG);
 	if (wait_result == 0) {
 		// child exists but hasn't changed state
-		return qizmo_still_active;
+		return qwdtools_still_active;
 	}
 	else if (wait_result < 0) {
 		// child no longer exists...
-		qizmo_process_id = 0;
-		return qizmo_terminated_unexpected;
+		qwdtools_process_id = 0;
+		return qwdtools_terminated_unexpected;
 	}
 	else {
 		// status has changed
 		if (WIFSIGNALED(status)) {
-			qizmo_process_id = 0;
-			return qizmo_terminated_failure;
+			qwdtools_process_id = 0;
+			return qwdtools_terminated_failure;
 		}
 		if (WIFEXITED(status)) {
-			qizmo_process_id = 0;
-			return WEXITSTATUS(status) == 0 ? qizmo_terminated_ok : qizmo_terminated_failure;
+			qwdtools_process_id = 0;
+			return WEXITSTATUS(status) == 0 ? qwdtools_terminated_ok : qwdtools_terminated_failure;
 		}
 		else {
 			Con_Printf("Unknown status: %d\n", status);
-			return qizmo_still_active;
+			return qwdtools_still_active;
 		}
 	}
 }
@@ -3200,7 +3188,7 @@ qizmo_status_t Sys_QizmoStatus(void)
 // Other operating systems - not supported yet
 #define QWDTOOLS_EXECUTABLE_NAME    "qwdtools"
 
-qbool Sys_QizmoRunning(void)
+qbool Sys_QWDToolsRunning(void)
 {
 	return false;
 }
@@ -3211,9 +3199,9 @@ static qbool Sys_LaunchExternalDemoProcess(const char* cmdline, const char* path
 	return false;
 }
 
-qizmo_status_t Sys_QizmoStatus(void)
+qwdtools_status_t Sys_QWDToolsStatus(void)
 {
-	return qizmo_not_running;
+	return qwdtools_not_running;
 }
 #endif
 
@@ -3247,83 +3235,36 @@ static qbool CL_CompressExternally(const char* qwdname)
 	return Sys_LaunchExternalDemoProcess(cmdline, workingDirectory);
 }
 
-//
-//
-//
-static void CL_Demo_RemoveQWD(void)
+static char tempqwd_name[MAX_PATH];
+
+void CL_CheckQWDToolsCompletion(void)
 {
-	Sys_remove(tempqwd_name);
-}
+	qwdtools_status_t state = Sys_QWDToolsStatus();
+	char mvdname[MAX_PATH];
+	FILE *file;
 
-//
-// cdemo_name is assumed to be 255 chars long
-//
-static void CL_Demo_GetCompressedName(char* cdemo_name)
-{
-	size_t namelen = strlen(tempqwd_name);
-
-	if (strlen(demo_format.string) && namelen) {
-		strlcpy(cdemo_name, tempqwd_name, 255);
-		strlcpy(cdemo_name + namelen - 3, demo_format.string, 255 - namelen + 3);
-	}
-}
-
-//
-//
-//
-static void CL_Demo_RemoveCompressed(void)
-{
-	char cdemo_name[255];
-	CL_Demo_GetCompressedName(cdemo_name);
-	Sys_remove(cdemo_name);
-}
-
-//
-//
-//
-void CL_CheckQizmoCompletion(void)
-{
-	qizmo_status_t state = Sys_QizmoStatus();
-
-	if (state == qizmo_not_running) {
+	if (state == qwdtools_not_running || state == qwdtools_still_active) {
 		return;
 	}
 
-	if (state == qizmo_terminated_unexpected) {
-		Com_Printf ("WARNING: CL_CheckQizmoCompletion: unexpected termination\n");
-		if (qwz_packing) {
-			qwz_packing = false;
-			CL_Demo_RemoveCompressed();
-		}
-		return;
-	}
-
-	if (state == qizmo_still_active) {
-		return;
-	}
-
-	if (qwz_packing) {
-		FILE* tempfile;
-		int64_t length;
-		char newname[255];
-
-		CL_Demo_GetCompressedName(newname);
-		qwz_packing = false;
-
-		length = FS_FileOpenRead(newname, &tempfile);
-		if (tempfile && fclose(tempfile) != EOF && length > 0) {
-			Com_Printf("Demo saved to %s\n", newname + strlen(com_basedir));
-			CL_Demo_RemoveQWD();
-		}
-		else {
-			Com_Printf("Compression failed, demo saved as QWD.\n");
+	// QWDTools always writes MVD, even if demo_format changed while it ran.
+	if (state == qwdtools_terminated_ok) {
+		COM_StripExtension(tempqwd_name, mvdname, sizeof(mvdname));
+		strlcat(mvdname, ".mvd", sizeof(mvdname));
+		file = Sys_FOpenRegular(mvdname);
+		if (file) {
+			int64_t length = FS_FileLength(file);
+			if (fclose(file) == 0 && length > 0) {
+				Com_Printf("Demo saved to %s\n", mvdname);
+				Sys_remove(tempqwd_name);
+				return;
+			}
 		}
 	}
+
+	Com_Printf("Conversion failed, demo saved as QWD.\n");
 }
 
-//
-//
-//
 static qbool CL_Demo_Compress(char* qwdname)
 {
 	char path[MAX_PATH];
@@ -3339,7 +3280,7 @@ static qbool CL_Demo_Compress(char* qwdname)
 		return CL_EncodeQWZ(qwdname, path);
 	}
 
-	if (Sys_QizmoRunning()) {
+	if (Sys_QWDToolsRunning()) {
 		Com_Printf("Cannot compress -- QWDTools still running!\n");
 		return false;
 	}
@@ -3350,7 +3291,6 @@ static qbool CL_Demo_Compress(char* qwdname)
 	}
 
 	strlcpy(tempqwd_name, qwdname, sizeof(tempqwd_name));
-	qwz_packing = true;
 	return true;
 }
 
