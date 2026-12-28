@@ -142,3 +142,44 @@ dir_t Sys_listdir_no_metadata(const char *path, const char *ext)
 {
 	return Sys_ListDir(path, ext, SORT_NO, false);
 }
+
+int Sys_EnumerateFiles(const char *gpath, const char *match, sys_enum_cb_t func, void *parm)
+{
+	const char *slash = strrchr(match, '/');
+	size_t prefix = slash ? (size_t)(slash + 1 - match) : 0;
+	const char *name;
+	sys_dir_t *dir;
+	char path[MAX_OSPATH];
+	int status, result = true;
+
+	if (prefix >= sizeof(path) ||
+		!FS_FormatOSPath(path, sizeof(path), "%s/%.*s", gpath, (int)prefix, match)) {
+		return SYS_ENUM_INCOMPLETE;
+	}
+	status = Sys_DirOpen(path, &dir);
+	if (status <= 0) {
+		// Missing optional roots have no files. An unreadable directory
+		// may still allow opening a file by name.
+		return status == 0 ? true : SYS_ENUM_INCOMPLETE;
+	}
+
+	while ((status = Sys_DirNext(dir, &name)) > 0) {
+		sys_dirinfo_t info;
+		char file[MAX_OSPATH];
+
+		if (*name == '.' || !wildcmp(match + prefix, name)) {
+			continue;
+		}
+		if (!Sys_DirInfo(dir, &info) ||
+			!FS_FormatOSPath(file, sizeof(file), "%.*s%s%s", (int)prefix, match, name, info.directory ? "/" : "")) {
+			result = SYS_ENUM_INCOMPLETE;
+			continue;
+		}
+		if (!func(file, info.size, parm)) {
+			result = false;
+			break;
+		}
+	}
+	Sys_DirClose(dir);
+	return status < 0 ? SYS_ENUM_INCOMPLETE : result;
+}

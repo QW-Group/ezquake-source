@@ -233,7 +233,7 @@ static qbool FSPAK_FLocate(void *handle, flocation_t *loc, const char *filename,
 	return false;
 }
 
-static int FSPAK_EnumerateFiles (void *handle, char *match, int (*func)(char *, int, void *), void *parm)
+static int FSPAK_EnumerateFiles (void *handle, char *match, sys_enum_cb_t func, void *parm)
 {
 	pack_t	*pak = handle;
 	int		num;

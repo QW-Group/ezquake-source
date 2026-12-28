@@ -837,7 +837,7 @@ static void MenuQC_SearchDir(menuqc_searchctx_t *ctx, const char *rel, const cha
 	MenuQC_ListDir(path, part, ctx, MenuQC_SearchDirEntry, &level);
 }
 
-static int MenuQC_SearchArchiveEntry(char *name, int size, void *parm)
+static int MenuQC_SearchArchiveEntry(char *name, int64_t size, void *parm)
 {
 	menuqc_searchctx_t *ctx = parm;
 

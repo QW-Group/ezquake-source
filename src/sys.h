@@ -135,10 +135,12 @@ FILE *Sys_FOpenRegular(const char *path);
 FILE *Sys_FOpenExclusive(const char *path);
 // Returns zero on success, EEXIST if the destination exists, or another error.
 int Sys_RenameNoReplace(const char *source, const char *destination);
+typedef int (*sys_enum_cb_t)(char *name, int64_t size, void *data);
+
 // Zero stops the search at the callback's request. A partial listing
 // still permits continuing the search but cannot rule out a file.
 #define SYS_ENUM_INCOMPLETE (-1)
-int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void *), void *parm);
+int Sys_EnumerateFiles(const char *gpath, const char *match, sys_enum_cb_t func, void *parm);
 
 // an error will cause the entire program to exit
 void Sys_Error (const char *error, ...);

@@ -46,7 +46,7 @@ typedef struct {
 	void	(*BuildHash)(void *handle);
 	// Returns true if found. hashedresult may be NULL.
 	qbool	(*FindFile)(void *handle, flocation_t *loc, const char *name, void *hashedresult);
-	int		(*EnumerateFiles)(void *handle, char *match, int (*func)(char *, int, void *), void *parm);
+	int		(*EnumerateFiles)(void *handle, char *match, sys_enum_cb_t func, void *parm);
 
 	// Returns a handle to a new pak or path.
 	void	*(*OpenNew)(vfsfile_t *file, const char *desc);
@@ -57,6 +57,7 @@ typedef struct {
 typedef struct searchpath_s
 {
 	searchpathfuncs_t *funcs;
+	qbool index_incomplete;	// Probe this root by name even on an index miss.
 	qbool copyprotected;	// don't allow downloads from here.
 	unsigned int mount;		// differs for every directory or archive mounted
 	void *handle;

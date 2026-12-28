@@ -389,7 +389,7 @@ static qbool FSZIP_FLocate(void *handle, flocation_t *loc, const char *filename,
 	return false;
 }
 
-static int FSZIP_EnumerateFiles (void *handle, char *match, int (*func)(char *, int, void *), void *parm)
+static int FSZIP_EnumerateFiles (void *handle, char *match, sys_enum_cb_t func, void *parm)
 {
 	zipfile_t *zip = handle;
 	int		num;

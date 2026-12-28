@@ -359,9 +359,9 @@ char *strchrrev(char *str, char chr)
 }
 
 // D-Kure: added for fte vfs
-int wildcmp(char *wild, char *string)
+int wildcmp(const char *wild, const char *string)
 {
-	char *cp=NULL, *mp=NULL;
+	const char *cp = NULL, *mp = NULL;
 
 	while ((*string) && (*wild != '*'))
 	{
