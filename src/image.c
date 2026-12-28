@@ -1385,8 +1385,6 @@ typedef my_destination_mgr *my_dest_ptr;
 
 #define JPEG_OUTPUT_BUF_SIZE  4096
 
-static qbool jpeg_in_error = false;
-
 static void JPEG_IO_init_destination(j_compress_ptr cinfo)
 {
 	my_dest_ptr dest = (my_dest_ptr) cinfo->dest;
@@ -1400,10 +1398,8 @@ static boolean JPEG_IO_empty_output_buffer (j_compress_ptr cinfo)
 {
 	my_dest_ptr dest = (my_dest_ptr) cinfo->dest;
 
-	if (VFS_WRITE(dest->outfile, dest->buffer, JPEG_OUTPUT_BUF_SIZE) != JPEG_OUTPUT_BUF_SIZE)
-	{
-		jpeg_in_error = true;
-		return (boolean)false;
+	if (!VFS_WriteExact(dest->outfile, dest->buffer, JPEG_OUTPUT_BUF_SIZE)) {
+		ERREXIT(cinfo, JERR_FILE_WRITE);
 	}
 	dest->pub.next_output_byte = dest->buffer;
 	dest->pub.free_in_buffer = JPEG_OUTPUT_BUF_SIZE;
@@ -1415,12 +1411,8 @@ static void JPEG_IO_term_destination (j_compress_ptr cinfo)
 	my_dest_ptr dest = (my_dest_ptr) cinfo->dest;
 	size_t datacount = JPEG_OUTPUT_BUF_SIZE - dest->pub.free_in_buffer;
 
-	if (datacount > 0) {
-		if (((size_t) VFS_WRITE(dest->outfile, dest->buffer, (int)datacount)) != datacount)
-		{
-			jpeg_in_error = true;
-			return;
-		}
+	if (!VFS_WriteExact(dest->outfile, dest->buffer, datacount)) {
+		ERREXIT(cinfo, JERR_FILE_WRITE);
 	}
 }
 
@@ -1451,51 +1443,55 @@ void jpeg_error_exit (j_common_ptr cinfo)
 	longjmp(((jpeg_error_mgr_wrapper *) cinfo->err)->setjmp_buffer, 1);
 }
 
-int Image_WriteJPEG(char *filename, int quality, byte *pixels, int width, int height) 
+// Keep the compressor in the caller so its state survives longjmp.
+static qbool JPEG_WriteImage(j_compress_ptr cinfo, vfsfile_t *outfile, int quality, byte *pixels, int width, int height)
+{
+	jpeg_error_mgr_wrapper jerr;
+
+	cinfo->err = jpeg_std_error(&jerr.pub);
+	jerr.pub.error_exit = jpeg_error_exit;
+	if (setjmp(jerr.setjmp_buffer)) {
+		jpeg_destroy_compress(cinfo);
+		return false;
+	}
+	jpeg_create_compress(cinfo);
+	JPEG_IO_set_dest(cinfo, outfile);
+
+	cinfo->image_width = abs(width);
+	cinfo->image_height = height;
+	cinfo->input_components = 3;
+	cinfo->in_color_space = JCS_RGB;
+	jpeg_set_defaults(cinfo);
+	jpeg_set_quality(cinfo, bound(0, quality, 100), (boolean)true);
+	jpeg_start_compress(cinfo, (boolean)true);
+
+	while (cinfo->next_scanline < cinfo->image_height) {
+		JSAMPROW row = pixels + (ptrdiff_t)cinfo->next_scanline * width * 3;
+		jpeg_write_scanlines(cinfo, &row, 1);
+	}
+
+	jpeg_finish_compress(cinfo);
+	jpeg_destroy_compress(cinfo);
+	return true;
+}
+
+int Image_WriteJPEG(char *filename, int quality, byte *pixels, int width, int height)
 {
 	char name[MAX_PATH];
 	vfsfile_t *outfile;
+	struct jpeg_compress_struct cinfo = { 0 };
+	qbool ok;
 
-	jpeg_error_mgr_wrapper jerr;
-	struct jpeg_compress_struct cinfo;
-	JSAMPROW row_pointer[1];
-
-	snprintf (name, sizeof(name), "%s", filename);  
+	snprintf(name, sizeof(name), "%s", filename);
 	if (!(outfile = FS_OpenVFS(name, "wb", FS_NONE_OS))) {
-		FS_CreatePath (name);
-		if (!(outfile = FS_OpenVFS(name, "wb", FS_NONE_OS)))
+		FS_CreatePath(name);
+		if (!(outfile = FS_OpenVFS(name, "wb", FS_NONE_OS))) {
 			return false;
-	}
-	cinfo.err = jpeg_std_error(&jerr.pub);
-	jerr.pub.error_exit = jpeg_error_exit;
-	if (setjmp(jerr.setjmp_buffer)) {
-		VFS_CLOSE(outfile);
-		return false;
-	}
-	jpeg_create_compress(&cinfo);
-
-	jpeg_in_error = false;
-	JPEG_IO_set_dest(&cinfo, outfile);
-
-	cinfo.image_width = abs(width); 	
-	cinfo.image_height = height;
-	cinfo.input_components = 3;
-	cinfo.in_color_space = JCS_RGB;
-	jpeg_set_defaults(&cinfo);
-	jpeg_set_quality (&cinfo, bound(0, quality, 100), (boolean)true);
-	jpeg_start_compress(&cinfo, (boolean)true);
-
-	while (cinfo.next_scanline < height) {
-	    *row_pointer = &pixels[(int)cinfo.next_scanline * width * 3];
-	    jpeg_write_scanlines(&cinfo, row_pointer, 1);
-		if (jpeg_in_error)
-			break;
+		}
 	}
 
-	jpeg_finish_compress(&cinfo);
-	VFS_CLOSE(outfile);
-	jpeg_destroy_compress(&cinfo);
-	return true;
+	ok = JPEG_WriteImage(&cinfo, outfile, quality, pixels, width, height);
+	return VFS_CLOSE(outfile) && ok;
 }
 
 
