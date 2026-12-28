@@ -977,7 +977,7 @@ void CL_WriteDemoEntities (void);
 void CL_WriteServerdata (sizebuf_t *msg);
 void CL_StopPlayback (void);
 void CL_Stop_f (void);
-void CL_CheckQizmoCompletion(void);
+void CL_CheckQWDToolsCompletion(void);
 void CL_Demo_Jump(double seconds, int relative, demoseekingtype_t seeking);
 void CL_Demo_Init(void);
 void CL_Demo_Jump_Status_Check (void);

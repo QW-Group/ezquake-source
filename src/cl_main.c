@@ -1872,7 +1872,7 @@ void CL_ConnectionlessPacket (void)
 // Handles playback of demos, on top of NET_ code
 qbool CL_GetMessage (void) 
 {
-	CL_CheckQizmoCompletion ();
+	CL_CheckQWDToolsCompletion ();
 
 	if (cls.demoplayback)
 		return CL_GetDemoMessage();
