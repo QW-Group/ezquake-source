@@ -65,6 +65,8 @@ static intptr_t EXT_globalstat(intptr_t *args);
 static intptr_t EXT_QCRequestArg(intptr_t *args);
 #endif
 static intptr_t EXT_SkipEntityPhysics(intptr_t *args);
+static intptr_t EXT_RunStandardPlayerPhysics(intptr_t *args);
+static intptr_t EXT_EnableRunClientCommand(intptr_t *args);
 static intptr_t EXT_MapGlobal(intptr_t *args);
 static intptr_t EXT_MapExtFieldPtr(intptr_t *args);
 static intptr_t EXT_SetExtFieldPtr(intptr_t *args);
@@ -89,6 +91,8 @@ struct
 	{"qcrequestarg",		EXT_QCRequestArg},
 #endif
 	{"SkipEntityPhysics",	EXT_SkipEntityPhysics},
+	{"runstandardplayerphysics",	EXT_RunStandardPlayerPhysics},
+	{"EnableRunClientCommand",	EXT_EnableRunClientCommand},
 	{"map_global",		EXT_MapGlobal},
 };
 ext_syscall_t ext_syscall_tbl[256];
@@ -2183,6 +2187,29 @@ intptr_t EXT_SkipEntityPhysics(intptr_t *args)
 		return 0;
 
 	EDICT_NUM(entnum)->e.lastruntime = sv.time;
+	return 0;
+}
+
+// Moves the entity by the command in the input_* globals.
+static intptr_t EXT_RunStandardPlayerPhysics(intptr_t *args)
+{
+	int entnum = (int)args[1];
+	usercmd_t ucmd;
+	int msec;
+
+	if (entnum <= 0 || entnum >= sv.num_edicts) {
+		return 0;
+	}
+
+	msec = PR_GetClientInput(&ucmd);
+	SV_RunPlayerPhysics(EDICT_NUM(entnum), &ucmd, msec);
+	return 0;
+}
+
+// Turns GAME_CLIENT_RUNCOMMAND on or off, from the next client command and for this map.
+static intptr_t EXT_EnableRunClientCommand(intptr_t *args)
+{
+	sv.mod_runs_commands = (int)args[1] != 0;
 	return 0;
 }
 

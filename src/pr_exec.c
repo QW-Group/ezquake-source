@@ -1360,6 +1360,8 @@ void PR1_GameClientPostThink(int spec)
 
 //=============================================================================
 
+#define MAX_INPUT_MSEC	1000	// the client moves by no more than this either
+
 // where a client command is written to and read from
 static struct {
 	float *timelength; // seconds
@@ -1400,6 +1402,32 @@ namedglobal_t *PR_FindNamedGlobal(const char *name)
 	}
 
 	return NULL;
+}
+
+void PR_SetClientInput(const usercmd_t *ucmd, int sequence)
+{
+	*client_input.timelength = ucmd->msec / 1000.0f;
+	VectorCopy(ucmd->angles, client_input.angles);
+	client_input.movevalues[0] = ucmd->forwardmove;
+	client_input.movevalues[1] = ucmd->sidemove;
+	client_input.movevalues[2] = ucmd->upmove;
+	*client_input.buttons = ucmd->buttons;
+	*client_input.impulse = ucmd->impulse;
+	*client_input.sequence = sequence;
+}
+
+// returns the length of the command in msec, which can be more than ucmd->msec holds
+int PR_GetClientInput(usercmd_t *ucmd)
+{
+	memset(ucmd, 0, sizeof(*ucmd));
+	VectorCopy(client_input.angles, ucmd->angles);
+	ucmd->forwardmove = (short)boundf(-32768, client_input.movevalues[0], 32767);
+	ucmd->sidemove = (short)boundf(-32768, client_input.movevalues[1], 32767);
+	ucmd->upmove = (short)boundf(-32768, client_input.movevalues[2], 32767);
+	ucmd->buttons = (byte)boundf(0, *client_input.buttons, 255);
+	ucmd->impulse = (byte)boundf(0, *client_input.impulse, 255);
+
+	return Q_rint(boundf(0, *client_input.timelength * 1000, MAX_INPUT_MSEC));
 }
 
 //=============================================================================

@@ -183,6 +183,7 @@ extern int fofs_items2; // ZQ_ITEMS2 extension
 extern int fofs_vw_index;	// ZQ_VWEP
 extern int fofs_movement;
 extern int fofs_gravity, fofs_maxspeed;
+extern int fofs_pmove_flags;
 extern int fofs_hideentity;
 extern int fofs_trackent;
 extern int fofs_visibility;
@@ -208,6 +209,8 @@ typedef struct
 
 void PR_ClearNamedGlobals(void);
 namedglobal_t *PR_FindNamedGlobal(const char *name);
+void PR_SetClientInput(const usercmd_t *ucmd, int sequence);
+int PR_GetClientInput(usercmd_t *ucmd);
 
 void ED_PrintEdicts (void);
 void ED_PrintNum (int ent);
@@ -281,6 +284,8 @@ qbool PR1_ParseClientCmd(const char *text);
 	#define PR_GamePutClientInServer PR1_GamePutClientInServer
 	#define PR_GameClientPreThink PR1_GameClientPreThink
 	#define PR_GameClientPostThink PR1_GameClientPostThink
+	#define PR_HasClientRunCommand() (false)
+	#define PR_GameClientRunCommand(spec, sequence)
 	#define PR_ClientSay PR1_ClientSay
 	#define PR_PausedTic PR1_PausedTic
 	#define PR_ClientCmd PR1_ClientCmd
