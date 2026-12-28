@@ -1250,7 +1250,7 @@ static void Browser_DrawCardProxies(int x, int y, int columns)
 	if (server_card.hop - server_card.first >= drawn_card.visible)
 		server_card.first = server_card.hop - drawn_card.visible + 1;
 	drawn_card.first_hop = server_card.first;
-	UI_Print(x, y, "    Hop Hostname", true);
+	UI_Print(x, y, " Hop Hostname", true);
 	UI_Print(ping_x, y, "Ping", true);
 	for (i = server_card.first; i < route->count && drawn_card.hop_count < drawn_card.visible; ++i) {
 		const sb_proxy_hop_t *hop = &route->hops[i];
@@ -1259,9 +1259,9 @@ static void Browser_DrawCardProxies(int x, int y, int columns)
 		int row_y = y + 8 + Browser_RowOffset(drawn_card.hop_count);
 
 		++drawn_card.hop_count;
-		Browser_TableRow(x, row_y, columns * 8, i, i == server_card.hop, 3);
-		UI_Print(x, row_y, va("[%c] %3zu %.*s", hop->enabled ? 'x' : ' ', i + 1, columns - 16, name), false);
-		UI_Print(ping_x, row_y, Browser_RoutePingText(hop->rtt), false);
+		Browser_TableRow(x, row_y, columns * 8, i, i == server_card.hop, 0);
+		UI_Print(x + 8, row_y, va("%3zu %.*s", i + 1, columns - 13, name), hop->enabled);
+		UI_Print(ping_x, row_y, Browser_RoutePingText(hop->rtt), hop->enabled);
 	}
 	if (show_total) {
 		int total_y = y + 8 + Browser_RowOffset(drawn_card.hop_count);
