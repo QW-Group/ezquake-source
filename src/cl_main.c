@@ -2020,8 +2020,9 @@ static void CL_OpenURL(const char *url)
 
 qbool CL_OpenURL_Key(int key)
 {
-	if (!openurl_pending[0] || !SCR_PromptVisible())
+	if (!openurl_pending[0] || !SCR_PromptVisible()) {
 		return false;
+	}
 	if (cls.realtime - openurl_pending_time > 10) {
 		openurl_pending[0] = 0;
 		return false;

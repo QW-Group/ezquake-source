@@ -151,23 +151,39 @@ static qbool SCR_CheckDrawCenterString(void)
 
 // Prompt box (openurl Y/N), drawn below the centerprint without replacing it
 static char scr_prompt[512];
+static char scr_prompt_url[512];
 static double scr_prompt_end;
+extern qbool sb_showscores, sb_showteamscores;
 
 void SCR_PromptPrint(const char *str, float seconds)
 {
 	strlcpy(scr_prompt, str, sizeof(scr_prompt));
+	scr_prompt_url[0] = 0;
 	scr_prompt_end = cls.realtime + seconds;
+}
+
+void SCR_OpenURLPrompt(const char *url, float seconds)
+{
+	strlcpy(scr_prompt, "&cFD0Open link?&r\n\n&c4F1[Y]&r yes   &cF65[N]&r no", sizeof(scr_prompt));
+	strlcpy(scr_prompt_url, url, sizeof(scr_prompt_url));
+	scr_prompt_end = cls.realtime + seconds;
+}
+
+qbool SCR_PromptVisible(void)
+{
+	return scr_prompt[0] && cls.realtime <= scr_prompt_end && key_dest == key_game &&
+		!sb_showscores && !sb_showteamscores && cl.stats[STAT_HEALTH] > 0;
 }
 
 static void SCR_Prompt_Draw(void)
 {
-	char line[256];
+	char line[512];
 	const char *s = scr_prompt, *end;
 	float y = vid.height * 0.68, w = 0, lw;
-	int lines = 0;
+	int lines = 0, columns = max(1, ((int)vid.width - 32) / 8), url_lines = 0;
 	size_t len;
 
-	if (!scr_prompt[0] || cls.realtime > scr_prompt_end || key_dest != key_game) {
+	if (!SCR_PromptVisible()) {
 		return;
 	}
 
@@ -181,8 +197,12 @@ static void SCR_Prompt_Draw(void)
 		lines++;
 		s += len + (end ? 1 : 0);
 	}
-	Draw_AlphaRectangleRGB((vid.width - w) / 2 - 12, y - 8, w + 24, lines * 10 + 14, 1, true, RGBA_TO_COLOR(0, 0, 0, 200));
-	Draw_AlphaRectangleRGB((vid.width - w) / 2 - 12, y - 8, w + 24, lines * 10 + 14, 2, false, RGBA_TO_COLOR(255, 208, 0, 255));
+	for (len = strlen(scr_prompt_url); len > 0; len -= min(len, columns))
+		url_lines++;
+	w = max(w, min(strlen(scr_prompt_url), (size_t)columns) * 8.0f);
+	y = min(y, vid.height - (lines + url_lines) * 10 - 22);
+	Draw_AlphaRectangleRGB((vid.width - w) / 2 - 12, y - 8, w + 24, (lines + url_lines) * 10 + 14, 1, true, RGBA_TO_COLOR(0, 0, 0, 200));
+	Draw_AlphaRectangleRGB((vid.width - w) / 2 - 12, y - 8, w + 24, (lines + url_lines) * 10 + 14, 2, false, RGBA_TO_COLOR(255, 208, 0, 255));
 
 	s = scr_prompt;
 	while (*s) {
@@ -192,6 +212,13 @@ static void SCR_Prompt_Draw(void)
 		Draw_SString((vid.width - Draw_StringLengthColors(line, -1, 1, false)) / 2, y, line, 1, false);
 		y += 10;
 		s += len + (end ? 1 : 0);
+	}
+	for (s = scr_prompt_url; *s; ) {
+		float x = (vid.width - min(strlen(s), (size_t)columns) * 8) / 2;
+		for (len = 0; len < columns && s[len]; len++)
+			Draw_Character(x + len * 8, y, (unsigned char)s[len]);
+		s += len;
+		y += 10;
 	}
 }
 
