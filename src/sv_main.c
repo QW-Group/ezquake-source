@@ -4728,7 +4728,10 @@ Sys_compare_by functions for sort files in list
 */
 int Sys_compare_by_date (const void *a, const void *b)
 {
-	return (int)(((file_t *)a)->time - ((file_t *)b)->time);
+	time_t first = ((const file_t *)a)->time;
+	time_t second = ((const file_t *)b)->time;
+
+	return (first > second) - (first < second);
 }
 
 int Sys_compare_by_name (const void *a, const void *b)

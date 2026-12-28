@@ -103,7 +103,7 @@ static dir_t Sys_ListDir(const char *path, const char *ext, int sort_type, qbool
 					++result.numdirs;
 				}
 				else {
-					file->time = (int)info.mtime;
+					file->time = info.mtime;
 					file->size = info.size;
 					if (info.size > INT64_MAX - result.size) {
 						result.incomplete = true;

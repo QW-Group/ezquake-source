@@ -232,7 +232,7 @@ typedef struct
 {
 	char	name[MAX_DEMO_NAME];
 	int64_t size;
-	int	time;
+	time_t	time;
 	qbool	isdir; //bliP: list dir
 } file_t;
 
