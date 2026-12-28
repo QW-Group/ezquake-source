@@ -72,6 +72,13 @@ static int VFSPAK_ReadBytes (struct vfsfile_s *vfs, void *buffer, int bytestorea
 	vfspack_t *vfsp = (vfspack_t*)vfs;
 	int read;
 
+	if (bytestoread == 0) {
+		if (err) {
+			*err = VFSERR_NONE;
+		}
+		return 0;
+	}
+
 	if (vfsp->currentpos - vfsp->startpos + bytestoread > vfsp->length)
 		bytestoread = vfsp->length - (vfsp->currentpos - vfsp->startpos);
 	if (bytestoread <= 0)
