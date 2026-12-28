@@ -1076,6 +1076,24 @@ int VFS_READ (struct vfsfile_s *vf, void *buffer, int bytestoread, vfserrno_t *e
 	return vf->ReadBytes(vf, buffer, bytestoread, err);
 }
 
+// Read a finite file in int-sized chunks. A short read can still make progress.
+qbool VFS_ReadExact(vfsfile_t *file, void *buffer, size_t size)
+{
+	byte *out = buffer;
+
+	while (size) {
+		int wanted = (int)min(size, (size_t)INT_MAX);
+		int count = VFS_READ(file, out, wanted, NULL);
+
+		if (count <= 0 || count > wanted) {
+			return false;
+		}
+		out += count;
+		size -= count;
+	}
+	return true;
+}
+
 // FIXME: bytestowrite should be size_t
 int VFS_WRITE (struct vfsfile_s *vf, const void *buffer, int bytestowrite) {
 	assert(vf);
