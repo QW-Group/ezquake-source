@@ -2662,7 +2662,7 @@ static qbool CSQC_Client_ValidateFile(const char *path, int size, unsigned crc)
 	// frame in CSQC_Client_Update while a download is in progress; Hunk_AllocName
 	// would accumulate csprogs copies until the next map.
 	data = FS_LoadGameHeapFile(path, &filesize);
-	ok = CSQC_Client_ValidateData(data, filesize, size, crc);
+	ok = data && CSQC_Client_ValidateData(data, filesize, size, crc);
 	Q_free(data);
 	return ok;
 }
@@ -2817,7 +2817,7 @@ static qbool CSQC_Client_FindMainProgs(char *pathbuf, size_t bufsz, const char *
 
 		// One heap buffer serves both validation and write-back.
 		data = FS_LoadGameHeapFile(cands[i], &len);
-		if (!CSQC_Client_ValidateData(data, len, anycsqc ? 0 : sizep, anycsqc ? 0 : crc)) {
+		if (!data || !CSQC_Client_ValidateData(data, len, anycsqc ? 0 : sizep, anycsqc ? 0 : crc)) {
 			Q_free(data);
 			continue;
 		}

@@ -231,7 +231,6 @@ void customCrosshair_Init(void)
 {
 	char ch;
 	vfsfile_t *f;
-	vfserrno_t err;
 	int i = 0, c;
 
 	customcrosshair_loaded = CROSSHAIR_NONE;
@@ -242,8 +241,7 @@ void customCrosshair_Init(void)
 	}
 
 	while (i < 64) {
-		VFS_READ(f, &ch, sizeof(char), &err);
-		if (err == VFSERR_EOF) {
+		if (VFS_READ(f, &ch, 1, NULL) != 1) {
 			Com_Printf("Invalid format in crosshair.txt (Need 64 X's and O's)\n");
 			VFS_CLOSE(f);
 			return;

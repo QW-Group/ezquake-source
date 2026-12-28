@@ -216,8 +216,7 @@ void R_ReadPointFile_f(void)
 
 	Com_Printf("Reading %s...\n", name);
 	c = 0;
-	while (1) {
-		VFS_GETS(v, line, sizeof(line));
+	while (VFS_GETS(v, line, sizeof(line))) {
 		s = COM_Parse(line);
 		org[0] = atof(com_token);
 

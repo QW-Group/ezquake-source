@@ -2957,17 +2957,19 @@ void CL_AutoRecord_SaveMatch(void)
 
 static qbool CL_ConvertQWZ(vfsfile_t *file, qwz_fn_t convert, qwz_buffer_t *out)
 {
-	size_t size = VFS_GETLEN(file);
+	int64_t length = VFS_GETLEN(file);
+	size_t size;
 	byte *data;
 	int status;
 
-	if (!size || size > INT_MAX) {
+	if (length <= 0 || length > INT_MAX) {
 		Com_Printf("Invalid demo size for QWZ conversion.\n");
 		return false;
 	}
 
+	size = (size_t)length;
 	data = Q_tryrealloc(NULL, size);
-	if (!data || VFS_READ(file, data, (int)size, NULL) != (int)size) {
+	if (!data || !VFS_ReadExact(file, data, size)) {
 		Q_free(data);
 		Com_Printf("Could not read the demo for QWZ conversion.\n");
 		return false;
@@ -3933,9 +3935,36 @@ char *CL_Macro_DemoLength_f (void)
 	return macrobuf;
 }
 
+// Take ownership of the source and keep an already unpacked demo as is.
+static vfsfile_t *CL_LoadDemoIntoMemory(vfsfile_t *file)
+{
+	int64_t length = VFS_GETLEN(file);
+	vfsfile_t *demo = NULL;
+	size_t size;
+	void *data;
+
+	if (length <= 0 || length > PTRDIFF_MAX) {
+		VFS_CLOSE(file);
+		return NULL;
+	}
+	if (FSMMAP_IsMemoryMapped(file)) {
+		return file;
+	}
+
+	size = (size_t)length;
+	data = Q_tryrealloc(NULL, size);
+	if (data && VFS_ReadExact(file, data, size)) {
+		demo = FSMMAP_OpenVFS(data, size);
+	}
+	VFS_CLOSE(file);
+	if (!demo) {
+		Q_free(data);
+	}
+	return demo;
+}
+
 static void CL_StartDemoCommand(void)
 {
-	int64_t len = 0;
 	keydest_t failure_dest = KeyDestStartupDemo(key_dest) ? key_console : key_dest;
 
 	char *real_name;
@@ -4014,29 +4043,13 @@ static void CL_StartDemoCommand(void)
 	}
 
 	if (playbackfile) {
-		// Only demos loaded in a single VFS_READ need to fit in an int.
-		len = FSMMAP_IsMemoryMapped(playbackfile) ? VFS_GETLEN(playbackfile) : VFS_SingleReadSize(playbackfile);
-		if (len <= 0) {
+		playbackfile = CL_LoadDemoIntoMemory(playbackfile);
+	}
+	if (playbackfile) {
+		DemoExtension_Load(playbackfile, name);
+		if (VFS_SEEK(playbackfile, 0, SEEK_SET)) {
 			VFS_CLOSE(playbackfile);
 			playbackfile = NULL;
-		}
-		else {
-			DemoExtension_Load(playbackfile, name);
-		}
-	}
-
-	// Read the file completely into memory
-	if (playbackfile && !FSMMAP_IsMemoryMapped(playbackfile)) {
-		int size = (int)len;
-		void *buf = Q_malloc(size);
-
-		if (buf && VFS_READ(playbackfile, buf, size, NULL) != size) {
-			Q_free(buf);
-		}
-		VFS_CLOSE(playbackfile);
-		playbackfile = buf ? FSMMAP_OpenVFS(buf, size) : NULL;
-		if (buf && !playbackfile) {
-			Q_free(buf);
 		}
 	}
 
