@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 
+#include <errno.h>
 #include <limits.h>
 #include <time.h>
 #include "quakedef.h"
@@ -2609,16 +2610,39 @@ void CL_Record_f (void)
 	}
 }
 
+// Build the full path and return the demo name relative to dir.
+static const char *CL_MatchDemoPath(char *path, size_t size, const char *dir, const char *name)
+{
+	char *exts[] = {"qwd", "qwz", "mvd", NULL};
+	int num;
+	size_t len;
+
+	// Leave room for the numbered suffix when checking for existing demos.
+	if (!FS_FormatOSPath(path, size, "%s/%s", dir, name) || strlen(path) + sizeof("_000.qwd") > size) {
+		Com_Printf("Error: demo path too long\n");
+		return NULL;
+	}
+
+	// Find a unique filename in the final location.
+	num = Util_Extend_Filename(path, exts);
+	if (num == -1) {
+		Com_Printf("Error: no available filenames\n");
+		return NULL;
+	}
+
+	// Get the final full path where we'll save the demo.
+	len = strlen(path);
+	snprintf(path + len, size - len, "_%03i.qwd", num);
+	return path + strlen(dir) + 1;
+}
+
 //
 // Starts recording a demo using autorecord or easyrecord.
 //
 static qbool CL_MatchRecordDemo(char *dir, char *name, qbool autorecord)
 {
-	char extendedname[MAX_PATH];
-	char strippedname[MAX_PATH];
-	char *fullname;
-	char *exts[] = {"qwd", "qwz", "mvd", NULL};
-	int num;
+	char fullname[MAX_PATH];
+	const char *extendedname = name;
 
 	if (cls.state != ca_active)
 	{
@@ -2653,34 +2677,26 @@ static qbool CL_MatchRecordDemo(char *dir, char *name, qbool autorecord)
 	// we convert to that later on.
 	COM_ForceExtension(name, ".qwd");
 
-	if (autorecord)
-	{
-		// Save the final demo name.
-		strlcpy (extendedname, name, sizeof(extendedname));
+	if (autorecord) {
+		// Get dir + final demo name.
+		if (!FS_FormatOSPath(fullname, sizeof(fullname), "%s/%s", dir, name)) {
+			Com_Printf("Error: demo path too long\n");
+			return false;
+		}
 	}
-	else
-	{
-		//
+	else {
 		// Easy recording, file is saved using match_* settings.
-		//
+		char strippedname[MAX_PATH];
 
 		// Get rid of the extension again.
 		COM_StripExtension(name, strippedname, sizeof(strippedname));
-		fullname = va("%s/%s", dir, strippedname);
 
 		// Find a unique filename in the specified dir.
-		if ((num = Util_Extend_Filename(fullname, exts)) == -1)
-		{
-			Com_Printf("Error: no available filenames\n");
+		extendedname = CL_MatchDemoPath(fullname, sizeof(fullname), dir, strippedname);
+		if (!extendedname) {
 			return false;
 		}
-
-		// Save the demo name..
-		snprintf (extendedname, sizeof(extendedname), "%s_%03i.qwd", strippedname, num);
 	}
-
-	// Get dir + final demo name.
-	fullname = va("%s/%s", dir, extendedname);
 
 	// Open the demo file for writing.
 	if (!CL_Demo_Open(fullname))
@@ -2760,14 +2776,14 @@ void CL_EasyRecord_f (void)
 //=============================================================================
 
 static char	auto_matchname[MAX_PATH];	// Demoname when recording auto match demo.
-static qbool temp_demo_ready = false;	// Indicates if the autorecorded match demo is done recording.
+static char auto_demodir[MAX_PATH];	// Demo directory selected at the start of the match.
+// A finished demo can be saved with match_save. A failed save also protects it from replacement.
+static enum { TEMP_DEMO_NONE, TEMP_DEMO_READY, TEMP_DEMO_SAVE_FAILED } temp_demo_state;
 static float auto_starttime;
-
-char *MT_TempDemoDirectory(void);
 
 extern cvar_t match_auto_record, match_auto_minlength;
 
-#define TEMP_DEMO_NAME "_!_temp_!_.qwd"
+#define TEMP_DEMO_NAME "temp/_!_temp_!_.qwd"
 
 #define DEMO_MATCH_NORECORD		0 // No autorecord.
 #define DEMO_MATCH_MANUALSAVE	1 // Demo will be recorded but requires manuall saving.
@@ -2785,13 +2801,12 @@ void CL_AutoRecord_StopMatch(void)
 	// Stop the recording and write end of demo stuff.
 	autorecording = false;
 	CL_StopRecording();
-	temp_demo_ready = true;
+	temp_demo_state = TEMP_DEMO_READY;
 
 	// Automatically save the demo after the match is completed.
 	if (match_auto_record.value == DEMO_MATCH_AUTOSAVE)
 	{
 		CL_AutoRecord_SaveMatch();
-		Com_Printf ("Auto record ok\n");
 	}
 	else
 	{
@@ -2811,7 +2826,7 @@ void CL_AutoRecord_CancelMatch(void)
 	// Stop the recording and write end of demo stuff.
 	autorecording = false;
 	CL_StopRecording();
-	temp_demo_ready = true;
+	temp_demo_state = TEMP_DEMO_READY;
 
 	if (match_auto_record.value == DEMO_MATCH_AUTOSAVE)
 	{
@@ -2832,8 +2847,6 @@ void CL_AutoRecord_CancelMatch(void)
 //
 void CL_AutoRecord_StartMatch(char *demoname)
 {
-	temp_demo_ready = false;
-
 	// No autorecording is set.
 	if (!match_auto_record.value)
 		return;
@@ -2856,11 +2869,24 @@ void CL_AutoRecord_StartMatch(char *demoname)
 		}
 	}
 
+	// Only a failed save protects the previous recording from replacement.
+	if (temp_demo_state == TEMP_DEMO_SAVE_FAILED) {
+		CL_AutoRecord_SaveMatch();
+		if (temp_demo_state == TEMP_DEMO_SAVE_FAILED) {
+			Com_Printf("Auto demo recording skipped to keep the previous demo.\n");
+			return;
+		}
+	}
+
+	// Keep the temporary file and its destination together even if demo_dir changes.
+	temp_demo_state = TEMP_DEMO_NONE;
+	strlcpy(auto_demodir, CL_DemoDirectory(), sizeof(auto_demodir));
+
 	// Save the name of the auto recorded demo for later.
 	strlcpy(auto_matchname, demoname, sizeof(auto_matchname));
 
 	// Try starting to record the demo.
-	if (!CL_MatchRecordDemo(MT_TempDemoDirectory(), TEMP_DEMO_NAME, true))
+	if (!CL_MatchRecordDemo(auto_demodir, TEMP_DEMO_NAME, true))
 	{
 		Com_Printf ("Auto demo recording failed to start!\n");
 		return;
@@ -2877,7 +2903,7 @@ void CL_AutoRecord_StartMatch(char *demoname)
 //
 qbool CL_AutoRecord_Status(void)
 {
-	return temp_demo_ready ? 2 : autorecording ? 1 : 0;
+	return temp_demo_state != TEMP_DEMO_NONE ? 2 : autorecording ? 1 : 0;
 }
 
 //
@@ -2889,50 +2915,59 @@ void CL_AutoRecord_SaveMatch(void)
 	// All demos are first recorded in .qwd, and will then be converted to .mvd/.qwz afterwards
 	// if those formats are chosen.
 	//
-	int error, num;
-	FILE *f;
-	char *dir, *tempname, savedname[MAX_PATH], *fullsavedname, *exts[] = {"qwd", "qwz", "mvd", NULL};
+	char tempname[MAX_PATH], fullsavedname[MAX_PATH];
+	const char *savedname;
+	FILE *file;
 
 	// The auto recorded demo hasn't finished recording, can't do this yet.
-	if (!temp_demo_ready)
+	if (temp_demo_state == TEMP_DEMO_NONE)
 		return;
-
-	// Don't try to save it again.
-	temp_demo_ready = false;
-
-	// Get the demo dir.
-	dir = CL_DemoDirectory();
 
 	// Get the temp name of the file we've recorded.
-	tempname = va("%s/%s", MT_TempDemoDirectory(), TEMP_DEMO_NAME);
-
-	// Get the final name where we'll save the final product.
-	fullsavedname = va("%s/%s", dir, auto_matchname);
-
-	// Find a unique filename in the final location.
-	if ((num = Util_Extend_Filename(fullsavedname, exts)) == -1)
-	{
-		Com_Printf("Error: no available filenames\n");
+	if (!FS_FormatOSPath(tempname, sizeof(tempname), "%s/%s", auto_demodir, TEMP_DEMO_NAME)) {
+		Com_Printf("Error: demo path too long\n");
+		temp_demo_state = TEMP_DEMO_SAVE_FAILED;
 		return;
 	}
-
-	// Get the final full path where we'll save the demo. (This is the final name for real now)
-	snprintf (savedname, sizeof(savedname), "%s_%03i.qwd", auto_matchname, num);
-	fullsavedname = va("%s/%s", dir, savedname);
 
 	// Try opening the temp file to make sure we can read it.
-	if (!(f = fopen(tempname, "rb")))
-		return;
-	fclose(f);
+	file = Sys_FOpenRegular(tempname);
+	if (!file) {
+		int error = errno;
+		char tempdir[MAX_PATH];
+		sys_dir_t *dir;
 
-	// Move the temp file to the final location.
-	if ((error = rename(tempname, fullsavedname)))
-	{
-		// Failed to move, make sure the path exists and try again.
-		FS_CreatePath(fullsavedname);
-		error = rename(tempname, fullsavedname);
+		// A disconnected volume can also cause ENOENT. Keep the retry in that case.
+		if (error == ENOENT &&
+			FS_FormatOSPath(tempdir, sizeof(tempdir), "%s/temp", auto_demodir) &&
+			Sys_DirOpen(tempdir, &dir) == 1) {
+			Sys_DirClose(dir);
+			Com_Printf("Temporary demo missing: %s\n", tempname);
+			temp_demo_state = TEMP_DEMO_NONE;
+			return;
+		}
+		Com_Printf("Could not open %s: %s\n", tempname, strerror(error));
+		goto save_failed;
+	}
+	fclose(file);
+
+	// Get the final name where we'll save the final product.
+	savedname = CL_MatchDemoPath(fullsavedname, sizeof(fullsavedname), auto_demodir, auto_matchname);
+	if (!savedname) {
+		goto save_failed;
 	}
 
+	// Move the temp file to the final location.
+	if (rename(tempname, fullsavedname)) {
+		// Failed to move, make sure the path exists and try again.
+		FS_CreatePath(fullsavedname);
+		if (rename(tempname, fullsavedname)) {
+			Com_Printf("Could not save %s: %s\n", fullsavedname, strerror(errno));
+			goto save_failed;
+		}
+	}
+
+	temp_demo_state = TEMP_DEMO_NONE;
 	if (!strcmp(demo_format.string, "qwz") || !strcmp(demo_format.string, "mvd")) {
 		Com_Printf("Converting QWD to %s format.\n", demo_format.string);
 
@@ -2942,9 +2977,12 @@ void CL_AutoRecord_SaveMatch(void)
 		}
 	}
 
-	if (!error) {
-		Com_Printf("Match demo saved to %s\n", savedname);
-	}
+	Com_Printf("Match demo saved to %s\n", savedname);
+	return;
+
+save_failed:
+	temp_demo_state = TEMP_DEMO_SAVE_FAILED;
+	Com_Printf("Demo kept at %s. Use match_save to retry.\n", tempname);
 }
 
 static qbool CL_ConvertQWZ(vfsfile_t *file, qwz_fn_t convert, qwz_buffer_t *out)

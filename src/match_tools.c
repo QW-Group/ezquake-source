@@ -59,8 +59,6 @@ cvar_t match_name_on = {"match_name_on", "on"};
 cvar_t match_name_nick = {"match_name_nick", ""};			
 cvar_t match_name_spec = {"match_name_spec", "(SPEC)"};		
 
-char *CL_DemoDirectory(void);
-
 static char *MT_CleanString(char *string, qbool allow_spaces_and_slashes) {
 	byte *in, *out, c, d, *disallowed;
 	static byte buf[MAX_STATIC_STRING], badchars[] = {' ', '\\', '/', '?', '*', ':', '<', '>', '"', '|', '\0'};
@@ -767,15 +765,6 @@ char* MT_TempDirectory(void)
 	if (!dir[0]) {
 		snprintf(dir, sizeof(dir), "%s/temp", com_homedir);
 	}
-	return dir;
-}
-
-char *MT_TempDemoDirectory(void)
-{
-	static char dir[MAX_OSPATH * 2] = {0};
-
-	if (!dir[0])
-		snprintf(dir, sizeof(dir), "%s/temp", CL_DemoDirectory());
 	return dir;
 }
 
