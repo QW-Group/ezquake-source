@@ -1883,6 +1883,18 @@ qbool CL_GetMessage (void)
 	return true;
 }
 
+static void CL_RecordPacketDrops(int dropped)
+{
+	unsigned int second = (unsigned int)curtime;
+	packet_drop_sample_t *sample = &cl.drop_history[second % (NET_DROP_MAX_PERIOD + 1)];
+
+	if (sample->second != second) {
+		sample->second = second;
+		sample->count = 0;
+	}
+	sample->count += dropped;
+}
+
 static void CL_ReadPackets(void)
 {
 	if (cls.nqdemoplayback) 
@@ -1922,6 +1934,10 @@ static void CL_ReadPackets(void)
 		{
 			if (!Netchan_Process(&cls.netchan))
 				continue; // Wasn't accepted for some reason.
+
+			// Count the whole sequence gap reported by showdrop, once per accepted packet.
+			if (cls.state == ca_active && !cls.demoplayback && cls.netchan.dropped > 0)
+				CL_RecordPacketDrops(cls.netchan.dropped);
 		}
 
 		if (cls.lastto == 0 && cls.lasttype == dem_multiple) {

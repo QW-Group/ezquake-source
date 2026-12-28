@@ -1220,6 +1220,9 @@
   "mvdstop": {
     "description": "Stops an in-progress client-side MVD recording started with `mvdrecord`. Finalises the .mvd file by writing a disconnect packet and closing the file handle. Prints \"Completed demo\" on success, \"Not recording a demo\" if no MVD recording is active, or a bug notice if the recording flag is set but the file handle is unexpectedly null."
   },
+  "net_drop": {
+    "description": "HUD element that counts incoming packets missed during the last hud_net_drop_period seconds. Use hud_net_drop_show 1 to enable it. The count updates once per second and disappears at zero."
+  },
   "netproblem": {
     "description": "HUD element - icon displayed when network traffic is experiencing problems like lost packets, large delay, etc."
   },

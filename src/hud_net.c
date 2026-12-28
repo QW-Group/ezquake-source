@@ -22,6 +22,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "hud_common.h"
 #include "fonts.h"
 
+extern qbool hud_editor;
+
 //---------------------
 //
 // network statistics
@@ -209,7 +211,6 @@ static void SCR_HUD_NetProblem(hud_t *hud)
 	extern mpic_t *scr_net;
 	static cvar_t *scale = NULL;
 	int x, y;
-	extern qbool hud_editor;
 
 	if (scale == NULL) {
 		scale = HUD_FindVar(hud, "scale");
@@ -340,6 +341,52 @@ static void SCR_HUD_DrawPing(hud_t *hud)
 	}
 }
 
+static unsigned int SCR_HUD_RecentDrops(unsigned int period)
+{
+	unsigned int now = (unsigned int)curtime;
+	int i;
+
+	if (cl.recent_drops.second != now) {
+		cl.recent_drops.second = now;
+		cl.recent_drops.count = 0;
+		// At each tick, sum [now - period, now). Old slots may survive a long stall.
+		for (i = 0; i <= NET_DROP_MAX_PERIOD; ++i) {
+			const packet_drop_sample_t *sample = &cl.drop_history[i];
+
+			if (sample->second < now && now - sample->second <= period)
+				cl.recent_drops.count += sample->count;
+		}
+	}
+	return cl.recent_drops.count;
+}
+
+static void SCR_HUD_DrawNetDrop(hud_t *hud)
+{
+	static cvar_t *period, *style, *scale, *proportional;
+	unsigned int count;
+	char text[24];
+	int x, y, width;
+
+	if (!period) {
+		period = HUD_FindVar(hud, "period");
+		style = HUD_FindVar(hud, "style");
+		scale = HUD_FindVar(hud, "scale");
+		proportional = HUD_FindVar(hud, "proportional");
+	}
+
+	count = cls.demoplayback ? 0 : SCR_HUD_RecentDrops(bound(1, period->integer, NET_DROP_MAX_PERIOD));
+	if (!count) {
+		if (!hud_editor)
+			return;
+		count = 3; // Preview the element while placing it in the editor.
+	}
+
+	snprintf(text, sizeof(text), "%s%u", style->integer == 1 ? "" : "DROP ", count);
+	width = Draw_StringLength(text, -1, scale->value, proportional->integer);
+	if (HUD_PrepareDraw(hud, width, 8 * scale->value, &x, &y))
+		Draw_SAlt_String(x, y, text, scale->value, proportional->integer);
+}
+
 void Net_HudInit(void)
 {
 	// init net
@@ -359,6 +406,17 @@ void Net_HudInit(void)
 		HUD_NO_FRAME, ca_active, 0, SCR_HUD_NetProblem,
 		"1", "top", "left", "top", "0", "0", "0", "0 0 0", NULL,
 		"scale", "1",
+		NULL
+	);
+
+	HUD_Register(
+		"net_drop", NULL, "Shows the number of incoming packets missed in the last few seconds. Updates once per second and hides at zero.",
+		HUD_PLUSMINUS, ca_active, 9, SCR_HUD_DrawNetDrop,
+		"0", "top", "left", "top", "0", "64", "0", "0 0 0", NULL,
+		"period", "5",
+		"style", "0",
+		"scale", "1",
+		"proportional", "0",
 		NULL
 	);
 

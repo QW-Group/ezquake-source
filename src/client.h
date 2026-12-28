@@ -602,6 +602,12 @@ typedef struct {
     qbool reset;                       // This frame explicitly reset the entity to its baseline.
 } rd_client_entity_t;
 
+// Keep the current partial second separate from the completed seconds shown on the HUD.
+#define NET_DROP_MAX_PERIOD 60
+typedef struct {
+	unsigned int second, count;
+} packet_drop_sample_t;
+
 /// a structure that is wiped completely at every server signon
 typedef struct {
 	int			servercount;		///< server identification for prespawns
@@ -625,6 +631,9 @@ typedef struct {
 	float		maxpitch;
 
 	int			last_fps;
+
+	packet_drop_sample_t drop_history[NET_DROP_MAX_PERIOD + 1];
+	packet_drop_sample_t recent_drops;
 
 	int			parsecount;			///< server message counter
 	int			oldparsecount;
