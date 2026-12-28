@@ -519,8 +519,8 @@ static qbool SB_ReadLocalCatalog(const char *path, sb_catalog_t *catalog)
 static qbool SB_ReadMountedCatalog(char **data, size_t *length)
 {
 	vfsfile_t *file = FS_OpenVFS("sb/sources.txt", "rb", FS_GAME);
-	size_t pos = 0;
 	int64_t size;
+	qbool ok;
 
 	if (!file) {
 		return !FS_FLocateFile("sb/sources.txt", NULL);
@@ -532,16 +532,9 @@ static qbool SB_ReadMountedCatalog(char **data, size_t *length)
 	}
 	*length = (size_t)size;
 	*data = malloc(*length ? *length : 1);
-	while (*data && pos < *length) {
-		int wanted = (int)min(*length - pos, 4096);
-		int count = VFS_READ(file, *data + pos, wanted, NULL);
-
-		if (count <= 0 || count > wanted)
-			break;
-		pos += count;
-	}
+	ok = *data && VFS_ReadExact(file, *data, *length);
 	VFS_CLOSE(file);
-	return pos == *length;
+	return ok;
 }
 
 qbool SB_CatalogRead(sb_catalog_t *catalog, qbool (*accept)(const sb_source_definition_t *, void *), void *context)
