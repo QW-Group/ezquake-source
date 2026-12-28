@@ -78,27 +78,42 @@ SDL_Thread *Sys_CreateThread(int (*func)(void *), void *data);
 
 #define MAX_PATH_LENGTH 1024
 
+// A name belongs to its iterator until the next call to Next or Close.
+// Request metadata separately so name-only searches need no stat calls.
+typedef struct sys_dir_s sys_dir_t;
+typedef struct {
+	int64_t size;
+	time_t mtime;
+	qbool directory;
+	qbool hidden;
+} sys_dirinfo_t;
+
+// Open: 1 on success, 0 if the path is missing or not a directory, -1 on error.
+// Next: 1 for an entry, 0 at the end, -1 on error. Includes dot entries.
+int Sys_DirOpen(const char *path, sys_dir_t **out);
+int Sys_DirNext(sys_dir_t *dir, const char **name);
+qbool Sys_DirInfo(sys_dir_t *dir, sys_dirinfo_t *info);
+#ifdef _WIN32
+void Sys_DirLocalTime(const sys_dir_t *dir, SYSTEMTIME *time);
+// FindFirstFile already reports the link itself.
+#define Sys_DirIsSymlink(dir) false
+#else
+qbool Sys_DirIsSymlink(sys_dir_t *dir);
+#endif
+void Sys_DirClose(sys_dir_t *dir);
+
 typedef struct sys_dirent_s
 {
     int directory;
     int hidden;
     char fname[MAX_PATH_LENGTH];
-    unsigned int size;
+    int64_t size;
     SYSTEMTIME time;
 } sys_dirent; 
-
-#ifdef _WIN32
-typedef HANDLE SysDirEnumHandle;
-#else
-typedef unsigned long SysDirEnumHandle;
-#endif
 
 char *Sys_fullpath(char *absPath, const char *relPath, int maxLength);
 // Resolves against the current directory. The path need not exist.
 qbool Sys_AbsolutePath(const char *path, char *absolute, size_t size);
-SysDirEnumHandle  Sys_ReadDirFirst(sys_dirent *);               // 0 if failed
-int            Sys_ReadDirNext(SysDirEnumHandle, sys_dirent *); // 0 if failed (EOF)
-void           Sys_ReadDirClose(SysDirEnumHandle);
 int    Sys_chdir (const char *path);
 char * Sys_getcwd (char *buf, int bufsize);
 
@@ -112,10 +127,12 @@ FILE *Sys_FOpenRegular(const char *path);
 FILE *Sys_FOpenExclusive(const char *path);
 // Returns zero on success, EEXIST if the destination exists, or another error.
 int Sys_RenameNoReplace(const char *source, const char *destination);
+typedef int (*sys_enum_cb_t)(char *name, int64_t size, void *data);
+
 // Zero stops the search at the callback's request. A partial listing
 // still permits continuing the search but cannot rule out a file.
 #define SYS_ENUM_INCOMPLETE (-1)
-int Sys_EnumerateFiles (char *gpath, char *match, int (*func)(char *, int, void *), void *parm);
+int Sys_EnumerateFiles(const char *gpath, const char *match, sys_enum_cb_t func, void *parm);
 
 // an error will cause the entire program to exit
 void Sys_Error (const char *error, ...);
@@ -214,8 +231,8 @@ void Sys_CheckQWProtocolHandler(void);
 typedef struct
 {
 	char	name[MAX_DEMO_NAME];
-	int	size;
-	int	time;
+	int64_t size;
+	time_t	time;
 	qbool	isdir; //bliP: list dir
 } file_t;
 
@@ -225,6 +242,9 @@ typedef struct
 	int64_t size; // summed over all files, which can exceed 2 GB
 	int	numfiles;
 	int	numdirs;
+	qbool matched; // Includes names too long to store in files.
+	qbool names_incomplete; // Some matching names could not be reported.
+	qbool incomplete; // Some names or their metadata are missing.
 } dir_t;
 
 #ifdef _WIN32

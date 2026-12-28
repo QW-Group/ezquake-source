@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "cvar.h"
 #endif
 
+#include <inttypes.h>
 #include <limits.h>
 
 typedef struct cnode_s {
@@ -1513,15 +1514,16 @@ static vfsfile_t *CM_OpenMap(char *name, dheader_t *header)
 
 static qbool CM_CheckLumps(vfsfile_t *vf, dheader_t *header)
 {
-	long long filesize = VFS_GETLEN(vf);
+	int64_t filesize = VFS_GETLEN(vf);
 	int i;
 
 	for (i = 0; i < HEADER_LUMPS; i++) {
 		lump_t *lump = &header->lumps[i];
 
-		if (lump->fileofs < 0 || lump->filelen < 0 || (long long)lump->fileofs + lump->filelen > filesize)
+		if (lump->fileofs < 0 || lump->filelen < 0 || (int64_t)lump->fileofs + lump->filelen > filesize)
 		{
-			Con_Printf("Invalid BSP lump %d position, ofs: %d, len: %d, filelen: %lld\n", i, lump->fileofs, lump->filelen, filesize);
+			Con_Printf("Invalid BSP lump %d position, ofs: %d, len: %d, filelen: %" PRId64 "\n",
+				i, lump->fileofs, lump->filelen, filesize);
 			return false;
 		}
 	}

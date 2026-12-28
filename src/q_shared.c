@@ -34,7 +34,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 int Q_atoi (const char *str)
 {
-	int val, sign, c;
+	// Preserve the low bits of large cvar values without signed overflow.
+	unsigned int val;
+	int sign, c;
 
 	if (!str) return 0;
 
@@ -359,9 +361,9 @@ char *strchrrev(char *str, char chr)
 }
 
 // D-Kure: added for fte vfs
-int wildcmp(char *wild, char *string)
+int wildcmp(const char *wild, const char *string)
 {
-	char *cp=NULL, *mp=NULL;
+	const char *cp = NULL, *mp = NULL;
 
 	while ((*string) && (*wild != '*'))
 	{

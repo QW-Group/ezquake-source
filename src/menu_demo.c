@@ -562,22 +562,22 @@ int CT_Demo_Browser_Key(int key, wchar unichar, CTab_t *tab, CTabPage_t *page)
 	// Special case for adding zips/dirs to playlist.
 	if (key == K_INS || (key == K_ENTER && keydown[K_CTRL]))
 	{
-		#ifdef WITH_ZIP
-		if (FS_IsArchive (FL_GetCurrentPath(&demo_filelist)))
+		char *path = FL_GetCurrentPath(&demo_filelist);
+
+		if (!path)
+			return true;
+
+#ifdef WITH_ZIP
+		if (FS_IsArchive(path))
 		{
-			// Zip.
-			Demo_AddZipToPlaylist (FL_GetCurrentPath(&demo_filelist));
+			Demo_AddZipToPlaylist(path);
 			return true;
 		}
-		else
-		#endif // WITH_ZIP
+#endif
+		if (FL_IsCurrentDir(&demo_filelist))
 		{
-			if (FL_IsCurrentDir (&demo_filelist))
-			{
-				// Dir.
-				Demo_AddDirToPlaylist (FL_GetCurrentPath(&demo_filelist));
-				return true;
-			}
+			Demo_AddDirToPlaylist(path);
+			return true;
 		}
 	}
 

@@ -250,7 +250,7 @@ char  *strnstr (const char *s, const char *find, size_t slen);
 // Added by VVD }
 
 char *strchrrev(char *str, char chr);
-int wildcmp(char *wild, char *string);
+int wildcmp(const char *wild, const char *string);
 
 wchar char2wc (char c);
 char wc2char (wchar wc);

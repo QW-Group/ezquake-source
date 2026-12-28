@@ -20,6 +20,7 @@
 
 #ifdef WITH_ZIP
 
+#include <inttypes.h>
 #include <limits.h>
 
 #ifdef SERVERONLY
@@ -389,7 +390,7 @@ static qbool FSZIP_FLocate(void *handle, flocation_t *loc, const char *filename,
 	return false;
 }
 
-static int FSZIP_EnumerateFiles (void *handle, char *match, int (*func)(char *, int, void *), void *parm)
+static int FSZIP_EnumerateFiles (void *handle, char *match, sys_enum_cb_t func, void *parm)
 {
 	zipfile_t *zip = handle;
 	int		num;
@@ -450,7 +451,7 @@ static void *FSZIP_Open(vfsfile_t *raw, const char *desc, qbool through_vfs, qbo
 	if (length < 0 ||
 		info.number_entry > (uint64_t)length / FSZIP_MIN_CENTRAL_ENTRY_SIZE ||
 		info.number_entry > INT_MAX / sizeof(packfile_t)) {
-		Com_Printf("%s: corrupt zip archive with %llu entries\n", desc, (unsigned long long)info.number_entry);
+		Com_Printf("%s: corrupt zip archive with %" PRIu64 " entries\n", desc, (uint64_t)info.number_entry);
 		goto fail;
 	}
 	numentries = (int)info.number_entry;

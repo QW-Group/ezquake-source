@@ -131,7 +131,7 @@ void* FS_GZipUnpackToMemory(char* source_path, size_t* unpacked_length);
 #endif // WITH_ZLIB
 
 #if defined(WITH_ZIP) && !defined(SERVERONLY)
-qbool FS_IsArchive (char *path);
+qbool FS_IsArchive (const char *path);
 
 int FS_ZipBreakupArchivePath (char *archive_extension,			// The extension of the archive type we're looking fore "zip" for example.
 							   char *path,						// The path that should be broken up into parts.

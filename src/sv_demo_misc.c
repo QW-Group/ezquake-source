@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifndef CLIENTONLY
 #include "qwsvdef.h"
+#include <inttypes.h>
 #ifdef PCRE2_CODE_UNIT_WIDTH
 #include <pcre2.h>
 #endif
@@ -168,49 +169,148 @@ char *SV_CleanName (unsigned char *name)
 	return text;
 }
 
-/*
-====================
-SV_DirSizeCheck
+typedef struct {
+	char *path;
+	int64_t size;
+	time_t mtime;
+} demo_cleanup_file_t;
 
-Deletes sv_demoClearOld files from demo dir if out of space
-====================
-*/
-qbool SV_DirSizeCheck (void)
+typedef struct {
+	int count, limit;
+	demo_cleanup_file_t files[2 * MAX_DEMO_CLEAR_OLD];
+} demo_cleanup_t;
+
+// Keep only the oldest files, in removal order. Leave equal dates in scan order.
+static void SV_ConsiderDemoCleanup(demo_cleanup_t *cleanup, const char *name, const sys_dirinfo_t *info)
 {
-	dir_t	dir;
-	file_t	*list;
-	int	n;
-	char path[MAX_OSPATH + MAX_DEMO_NAME];
+	demo_cleanup_file_t *files = cleanup->files;
+	char path[MAX_OSPATH * 7];
+	int i = cleanup->count;
 
-	if ((int)sv_demoMaxDirSize.value)
-	{
-		dir = Sys_listdir(SV_DemoDirPath(), ".*", SORT_NO/*BY_DATE*/);
-		if ((float)dir.size > sv_demoMaxDirSize.value * 1024)
-		{
-			if ((int)sv_demoClearOld.value <= 0)
-			{
-				Con_Printf("Insufficient directory space, increase sv_demoMaxDirSize\n");
-				return false;
-			}
-			list = dir.files;
-			n = (int) sv_demoClearOld.value;
-			Con_Printf("Clearing %d old demos\n", n);
-			// HACK!!! HACK!!! HACK!!!
-			if ((int)sv_demotxt.value) // if our server record demos and txts, then to remove
-				n <<= 1;  // 50 demos, we have to remove 50 demos and 50 txts = 50*2 = 100 files
+	if (!cleanup->limit || (i == cleanup->limit && info->mtime >= files[i - 1].mtime)) {
+		return;
+	}
+	if (!SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, name)) {
+		return;
+	}
+	if (i == cleanup->limit) {
+		--i;
+		Q_free(files[i].path);
+	}
+	else {
+		++cleanup->count;
+	}
+	while (i > 0 && info->mtime < files[i - 1].mtime) {
+		files[i] = files[i - 1];
+		--i;
+	}
+	files[i].path = Q_strdup(path);
+	files[i].size = info->size;
+	files[i].mtime = info->mtime;
+}
 
-			qsort((void *)list, dir.numfiles, sizeof(file_t), Sys_compare_by_date);
-			for (; list->name[0] && n > 0; list++)
-			{
-				if (list->isdir || !SV_FormatDemoPath(path, sizeof(path), sv_demoDir.string, list->name))
-					continue;
-				Sys_remove(path);
-				n--;
-			}
+// The quota includes non-demo files and is independent of the demo list limits.
+static int64_t SV_DemoDirectorySize(demo_cleanup_t *cleanup)
+{
+	sys_dir_t *dir;
+	const char *name;
+	int64_t size = 0;
+	int status = Sys_DirOpen(SV_DemoDirPath(), &dir);
 
-			// force cache rebuild.
-			FS_FlushFSHash();
+	if (status <= 0) {
+		return status; // A missing directory is empty before the first recording.
+	}
+	while ((status = Sys_DirNext(dir, &name)) > 0) {
+		sys_dirinfo_t info;
+
+		if (!strcmp(name, ".") || !strcmp(name, "..")) {
+			continue;
 		}
+		if (!Sys_DirInfo(dir, &info) || info.size > INT64_MAX - size) {
+			status = -1;
+			break;
+		}
+		if (info.directory) {
+			continue;
+		}
+		size += info.size;
+		if (cleanup) {
+			SV_ConsiderDemoCleanup(cleanup, name, &info);
+		}
+	}
+	Sys_DirClose(dir);
+	return status < 0 ? -1 : size;
+}
+
+qbool SV_DirSizeCheck(void)
+{
+	int64_t limit = SV_SizeLimit(&sv_demoMaxDirSize);
+	enum { MAX_CLEANUP_BATCHES = 10, MAX_CLEANUP_FILES = 1000 };
+	demo_cleanup_t cleanup = { 0 };
+	int batch_size = 0, removed = 0, batches = 0;
+	int64_t size;
+	qbool capped, failed = false;
+
+	if (!limit) {
+		return true;
+	}
+	if (sv_demoClearOld.value >= 1) {
+		// Registration can bypass OnChange for a pre-existing cvar.
+		batch_size = (int)min(sv_demoClearOld.value, MAX_DEMO_CLEAR_OLD);
+		if ((int)sv_demotxt.value) {
+			batch_size *= 2;
+		}
+	}
+
+	for (;;) {
+		int i, count;
+
+		// Recheck actual usage and select the next batch in the same scan.
+		capped = batches == MAX_CLEANUP_BATCHES || removed == MAX_CLEANUP_FILES;
+		cleanup.limit = capped ? 0 : min(batch_size, MAX_CLEANUP_FILES - removed);
+		cleanup.count = 0;
+		size = SV_DemoDirectorySize(cleanup.limit ? &cleanup : NULL);
+		for (count = 0; count < cleanup.count && size > limit; ++count) {
+			demo_cleanup_file_t *file = &cleanup.files[count];
+
+			if (Sys_remove(file->path) != 0) {
+				Con_Printf("Cannot remove %s, recording refused\n", file->path);
+				failed = true;
+				break;
+			}
+			size -= file->size;
+		}
+		for (i = 0; i < cleanup.count; ++i) {
+			Q_free(cleanup.files[i].path);
+		}
+		removed += count;
+		if (failed || !count) {
+			break;
+		}
+		++batches;
+	}
+
+	if (removed) {
+		FS_FlushFSHash();
+		Con_Printf("Cleared %d old file%s\n", removed, removed == 1 ? "" : "s");
+	}
+	if (failed) {
+		return false;
+	}
+	if (size < 0) {
+		Con_Printf("Cannot determine demo directory size, recording refused\n");
+		return false;
+	}
+	if (size > limit && capped) {
+		Con_Printf("Demo cleanup reached a safety limit (%d/%d batches, %d/%d files removed), recording refused.\n"
+			"Directory size %" PRId64 " bytes, quota %" PRId64 " bytes. "
+			"Move files out of the demo directory or increase sv_demoMaxDirSize.\n",
+			batches, MAX_CLEANUP_BATCHES, removed, MAX_CLEANUP_FILES, size, limit);
+		return false;
+	}
+	if (size > limit) {
+		Con_Printf("Insufficient directory space, increase sv_demoMaxDirSize\n");
+		return false;
 	}
 	return true;
 }
@@ -372,7 +472,7 @@ void SV_DemoList (qbool use_regex)
 	mvddest_t *d;
 	dir_t	dir;
 	file_t	*list;
-	float	free_space;
+	int64_t size, limit;
 	int		i, j, n;
 	int		files[MAX_DIRFILES + 1];
 
@@ -392,7 +492,7 @@ void SV_DemoList (qbool use_regex)
 	Con_Printf("Listing content of %s/%s\n", SV_DemoDirPath(), sv_demoRegexp.string);
 	dir = Sys_listdir(SV_DemoDirPath(), sv_demoRegexp.string, SORT_BY_DATE);
 	list = dir.files;
-	if (!list->name[0])
+	if (!list->name[0] && !dir.incomplete)
 	{
 		Con_Printf("no demos\n");
 	}
@@ -467,22 +567,29 @@ void SV_DemoList (qbool use_regex)
 	{
 		i = files[j];
 
-		Con_Printf("%4d: %s (%dk)\n", i, list[i - 1].name, list[i - 1].size / 1024);
+		Con_Printf("%4d: %s (%" PRId64 "k)\n", i, list[i - 1].name, list[i - 1].size / 1024);
 	}
 
 	for (d = demo.dest; d; d = d->nextdest)
 	{
 		if (d->record_path)
-			Con_Printf("*rec: %s (%dk)\n", d->name, d->totalsize / 1024);
+			Con_Printf("*rec: %s (%" PRId64 "k)\n", d->name, d->totalsize / 1024);
 	}
 
-	Con_Printf("\ndirectory size: %.1fMB\n", (float)dir.size / (1024 * 1024));
-	if ((int)sv_demoMaxDirSize.value)
-	{
-		free_space = (sv_demoMaxDirSize.value * 1024 - dir.size) / (1024 * 1024);
-		if (free_space < 0)
-			free_space = 0;
-		Con_Printf("space available: %.1fMB\n", free_space);
+	if (dir.incomplete) {
+		Con_Printf("\nDemo list is incomplete\n");
+	}
+
+	size = SV_DemoDirectorySize(NULL);
+	if (size < 0) {
+		Con_Printf("\nDemo directory size unknown\n");
+		return;
+	}
+	Con_Printf("\ndirectory size: %.1fMB\n", (double)size / (1024 * 1024));
+	limit = SV_SizeLimit(&sv_demoMaxDirSize);
+	if (limit) {
+		int64_t free_space = limit > size ? limit - size : 0;
+		Con_Printf("space available: %.1fMB\n", (double)free_space / (1024 * 1024));
 	}
 }
 
@@ -761,26 +868,38 @@ void SV_MVDRemove_f (void)
 	{
 		dir_t dir;
 		file_t *list;
+		int failed = 0;
 
 		// Keep the token independent of the command parser.
 		strlcpy(name, ptr + 1, sizeof(name));
 
 		dir = Sys_listdir(SV_DemoDirPath(), sv_demoRegexp.string, SORT_BY_DATE);
+		if (dir.names_incomplete) {
+			Con_Printf("Demo list is incomplete\n");
+		}
 		list = dir.files;
-		for (i = 0;list->name[0]; list++)
+		for (i = 0; list->name[0]; list++)
 		{
-			if (strstr(list->name, name) && SV_RemoveDemo(list->name, REMOVE_WILDCARD))
+			if (!strstr(list->name, name))
+				continue;
+			if (SV_RemoveDemo(list->name, REMOVE_WILDCARD))
 			{
 				Con_Printf("removing %s...\n", list->name);
 				i++;
 			}
+			else
+				failed++;
 		}
 
 		if (i)
 		{
 			Con_Printf("%d demos removed\n", i);
 		}
-		else
+		if (failed)
+		{
+			Con_Printf("Failed to remove %d demo%s\n", failed, failed == 1 ? "" : "s");
+		}
+		else if (!i && !dir.names_incomplete)
 		{
 			Con_Printf("no match found\n");
 		}

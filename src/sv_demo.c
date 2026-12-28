@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef CLIENTONLY
 #include "qwsvdef.h"
 #include <errno.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stddef.h>
 #ifdef _WIN32
@@ -39,6 +40,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define MVD_NO_PLAYER_FRAME (-1)
 
 static void sv_demoDir_OnChange(cvar_t *cvar, char *value, qbool *cancel);
+static void SV_DemoClearOldOnChange(cvar_t *var, char *value, qbool *cancel);
 static void OnChange_demo_format(cvar_t *var, char *value, qbool *cancel);
 static void OnChange_qtv_stream_max_queue_size(cvar_t *var, char *value, qbool *cancel);
 
@@ -47,14 +49,14 @@ cvar_t qtv_stream_max_queue_size = {"qtv_stream_max_queue_size", "16384", CVAR_N
 
 cvar_t  sv_demoUseCache     = {"sv_demoUseCache",   "0"};
 cvar_t  sv_demoCacheSize    = {"sv_demoCacheSize",  "0", CVAR_ROM};
-cvar_t  sv_demoMaxDirSize   = {"sv_demoMaxDirSize", "102400"};
-cvar_t  sv_demoClearOld     = {"sv_demoClearOld",   "0"};
+cvar_t  sv_demoMaxDirSize   = {"sv_demoMaxDirSize", "102400", 0, SV_SizeLimitOnChange};
+cvar_t  sv_demoClearOld     = {"sv_demoClearOld",   "0", 0, SV_DemoClearOldOnChange};
 cvar_t  sv_demoDir          = {"sv_demoDir",        "demos", 0, sv_demoDir_OnChange};
 cvar_t  sv_demoDirAlt       = {"sv_demoDirAlt",     "", 0, sv_demoDir_OnChange };
 cvar_t  sv_demofps          = {"sv_demofps",        "77"};
 cvar_t  sv_demoIdlefps      = {"sv_demoIdlefps",    "10"};
 cvar_t  sv_demoPings        = {"sv_demopings",      "3"};
-cvar_t  sv_demoMaxSize      = {"sv_demoMaxSize",    "20480"};
+cvar_t  sv_demoMaxSize      = {"sv_demoMaxSize",    "20480", 0, SV_SizeLimitOnChange};
 cvar_t  sv_demoExtraNames   = {"sv_demoExtraNames", "0"};
 cvar_t sv_demo_format = {"sv_demo_format", "auto", CVAR_NONE, OnChange_demo_format};
 cvar_t sv_demo_rd_predinfo = {"sv_demo_rd_predinfo", "0"};
@@ -148,6 +150,15 @@ qbool SV_FormatDemoPath(char *path, size_t size, const char *directory, const ch
 	}
 	root = SV_DemoPathRoot(&directory);
 	return FS_FormatOSPath(path, size, "%s/%s/%s", root, directory, filename);
+}
+
+static void SV_DemoClearOldOnChange(cvar_t *var, char *value, qbool *cancel)
+{
+	if (Q_atof(value) > MAX_DEMO_CLEAR_OLD) {
+		Con_Printf("%s limited to %d\n", var->name, MAX_DEMO_CLEAR_OLD);
+		Cvar_SetValue(var, MAX_DEMO_CLEAR_OLD);
+		*cancel = true;
+	}
 }
 
 static void sv_demoDir_OnChange(cvar_t *cvar, char *value, qbool *cancel)
@@ -412,8 +423,13 @@ static qbool mvd_stopping;
 
 static qbool DestOverMaxSize(const mvddest_t *d)
 {
-	return d->desttype != DEST_STREAM && (unsigned int)sv_demoMaxSize.value
-		&& d->totalsize > (unsigned int)sv_demoMaxSize.value * 1024;
+	int64_t limit;
+
+	if (d->desttype == DEST_STREAM) {
+		return false;
+	}
+	limit = SV_SizeLimit(&sv_demoMaxSize);
+	return limit && d->totalsize > limit;
 }
 
 // A dropped file is never published. Count it to tell the players why.
@@ -558,7 +574,7 @@ void DestFlush (qbool complete)
 		// Keep in mind that stream dests are not limited by this check.
 		if (total_size_check)
 		{
-			Sys_Printf("DestFlush: sv_demoMaxSize = %dKiB trigger for dest\n", (int)sv_demoMaxSize.value);
+			Sys_Printf("DestFlush: sv_demoMaxSize = %" PRId64 "KiB trigger for dest\n", SV_SizeLimit(&sv_demoMaxSize) / 1024);
 			d->error = true;
 		}
 
@@ -704,6 +720,10 @@ int DemoWriteDest (void *data, int len, mvddest_t *d)
 	if (d->error)
 		return 0;
 
+	if (len < 0 || d->totalsize > INT64_MAX - len) {
+		d->error = true;
+		return 0;
+	}
 	d->totalsize += len;
 
 	switch(d->desttype)
@@ -2462,11 +2482,11 @@ static qbool SV_DemoNameTaken(const char *name)
 			ports[i] = Q_atoi(dir.files[i].name);
 		for (i = 0; i < count && !taken; i++) {
 			const char *path = va("%s/" DEMO_STAGING_DIR "/%d/%.*s", SV_DemoDirPath(), ports[i], sub, name);
-			taken = Sys_listdir_no_metadata(path, pattern).numfiles != 0;
+			taken = Sys_listdir_no_metadata(path, pattern).matched;
 		}
 		Q_free(ports);
 	}
-	return taken || Sys_listdir_no_metadata(va("%s/%.*s", SV_DemoDirPath(), sub, name), pattern).numfiles != 0;
+	return taken || Sys_listdir_no_metadata(va("%s/%.*s", SV_DemoDirPath(), sub, name), pattern).matched;
 }
 
 void SV_MVDEasyRecord_f (void)

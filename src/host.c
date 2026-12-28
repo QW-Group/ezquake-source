@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // this should be the only file that includes both server.h and client.h
 
+#include <inttypes.h>
 #include <setjmp.h>
 
 #ifdef __FreeBSD__
@@ -67,7 +68,7 @@ extern void COM_StoreOriginalCmdline(int argc, char **argv);
 
 char f_system_string[1024] = "";
 
-unsigned long long	SYSINFO_memory = 0;
+uint64_t			SYSINFO_memory = 0;
 int					SYSINFO_MHz = 0;
 char				*SYSINFO_processor_description = NULL;
 char				*SYSINFO_3D_description        = NULL;
@@ -258,7 +259,7 @@ void SYSINFO_Init(void)
 	// MEM
 	f = fopen("/proc/meminfo", "r");
 	if (f) {
-		if (fscanf (f, "%*s %llu %*s\n", &SYSINFO_memory) != 1) {
+		if (fscanf (f, "%*s %" SCNu64 " %*s\n", &SYSINFO_memory) != 1) {
 			Com_Printf ("could not read /proc/meminfo!\n");
 		} else {
 			SYSINFO_memory /= 1024;

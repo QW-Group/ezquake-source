@@ -20,19 +20,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <sys/stat.h>
 #include "localtime.h"
 
-// helper
-void UnixtimeToWintime(SYSTEMTIME *wintime, struct tm* time)
-{
-    wintime->wYear      = time->tm_year + 1900;
-    wintime->wMonth     = time->tm_mon + 1;
-    wintime->wDay       = time->tm_mday;
-    wintime->wDayOfWeek = time->tm_wday;
-    wintime->wHour      = time->tm_hour;
-    wintime->wMinute    = time->tm_min;
-    wintime->wSecond    = time->tm_sec;
-}
-
-
 void GetLocalTime(SYSTEMTIME *wintime)
 {
     struct tm * lintime;

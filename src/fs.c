@@ -41,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "hash.h"
 #include "fs.h"
 #include "vfs.h"
+#include <inttypes.h>
 #include <sys/stat.h>
 #include <time.h>
 #ifdef _WIN32
@@ -118,7 +119,7 @@ static qbool FS_LocateFile(const char *filename, flocation_t *loc, qbool use_cac
 static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativeto_t relativeto,
                                    qbool use_cache, const char **search_path, fs_location_t *location);
 static const char *FS_SearchPathName(const searchpath_t *path);
-void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm);
+void FS_EnumerateFiles (char *match, sys_enum_cb_t func, void *parm);
 void FS_ReloadPackFiles_f(void);
 void FS_ListFiles_f(void);
 
@@ -1188,9 +1189,13 @@ enum {
 static unsigned int fs_indexing_flags;
 static unsigned int fs_unindexed_override_roots;
 
+static qbool fs_indexing_incomplete;
+static qbool fs_hash_incomplete;
+
 // Directory permissions can allow opening a known path without listing it.
 void FS_IndexIncomplete(void)
 {
+	fs_indexing_incomplete = true;
 	fs_unindexed_override_roots |= fs_indexing_flags;
 }
 
@@ -1220,9 +1225,9 @@ static unsigned int FS_OverrideFlags(const searchpath_t *search)
 	return flags;
 }
 
-// The index skips dot names, uses single separators and compares bytes.
+// The directory index skips dot names, uses single separators and compares bytes.
 // An OS may also match a different Unicode spelling of the same name.
-static qbool FS_CanIndexOverrideName(const char *name)
+static qbool FS_CanIndexLooseName(const char *name)
 {
 	const char *p;
 	for (p = name; *p; ++p) {
@@ -1241,7 +1246,7 @@ static fs_bucket_t *FS_GetFileBucket(const char *name)
 
 static unsigned int FS_OverrideMask(const char *filename, qbool *use_cache, const fs_bucket_t **entry)
 {
-	*use_cache = *use_cache && fs_cache.value && FS_CanIndexOverrideName(filename);
+	*use_cache = *use_cache && fs_cache.value && FS_CanIndexLooseName(filename);
 	if (!*use_cache) {
 		return FS_OVERRIDE_MASK;
 	}
@@ -1249,6 +1254,10 @@ static unsigned int FS_OverrideMask(const char *filename, qbool *use_cache, cons
 		FS_RebuildFSHash();
 	}
 	*entry = FS_GetFileBucket(filename);
+	// On an incomplete index miss, preserve the full loose override order.
+	if (!*entry && fs_hash_incomplete) {
+		return FS_OVERRIDE_MASK;
+	}
 	return fs_unindexed_override_roots | (*entry ? (*entry)->flags & FS_OVERRIDE_MASK : 0);
 }
 
@@ -1284,11 +1293,12 @@ static void FS_OverrideDirectories(unsigned int mask, fs_override_dirs_t *list)
 // so new that another change could leave it with the same times.
 static void FS_LocateLooseFile(vfsfile_t *file, const char *dir, const char *filename, fs_location_t *location)
 {
-	long long newest = (long long)time(NULL) - 2;
+	int64_t newest = (int64_t)time(NULL) - 2;
 	vfsosstate_t state;
 
 	if (!VFSOS_GetState(file, &state) || state.mtime > newest || state.ctime > newest ||
-		!FS_FormatOSPath(location->id, sizeof(location->id), "file %lld %lld %lld %s/%s", state.mtime, state.ctime, state.size, dir, filename)) {
+		!FS_FormatOSPath(location->id, sizeof(location->id), "file %" PRId64 " %" PRId64 " %" PRId64 " %s/%s",
+			state.mtime, state.ctime, state.size, dir, filename)) {
 		location->id[0] = '\0';
 	}
 }
@@ -1298,10 +1308,10 @@ static void FS_LocateArchiveEntry(const flocation_t *loc, fs_location_t *locatio
 {
 	const char *archive = FS_SearchPathName(loc->search);
 	struct stat st;
-	long long mtime = stat(archive, &st) == 0 ? (long long)st.st_mtime : 0;
+	int64_t mtime = stat(archive, &st) == 0 ? (int64_t)st.st_mtime : 0;
 
-	if (!FS_FormatOSPath(location->id, sizeof(location->id), "pack %u %lld %d %lld %s",
-			loc->search->mount, mtime, loc->index, (long long)loc->len, archive)) {
+	if (!FS_FormatOSPath(location->id, sizeof(location->id), "pack %u %" PRId64 " %d %" PRId64 " %s",
+			loc->search->mount, mtime, loc->index, loc->len, archive)) {
 		location->id[0] = '\0';
 	}
 }
@@ -1426,9 +1436,10 @@ static vfsfile_t *FS_OpenVFSInternal(const char *filename, char *mode, relativet
 			return NULL;
 		}
 		if (!FS_UnsafeFilename(filename) && !FS_HasAmbiguousWindowsPath(filename)) {
-			unsigned int mask = FS_OverrideMask(filename, &use_cache, &entry);
+			qbool use_override_cache = use_cache;
+			unsigned int mask = FS_OverrideMask(filename, &use_override_cache, &entry);
 			vfs = FS_OpenLooseOverride(filename, mask, location);
-			if (vfs || (use_cache && !entry)) {
+			if (vfs || (use_override_cache && !entry && !fs_hash_incomplete)) {
 				return vfs;
 			}
 		}
@@ -1742,7 +1753,7 @@ int FS_ZipBreakupArchivePath (char *archive_extension,			// The extension of the
 //
 // Does the given path point to a zip file?
 //
-qbool FS_IsArchive (char *zip_path)
+qbool FS_IsArchive (const char *zip_path)
 {
 	return (!strcasecmp(COM_FileExtension (zip_path), "zip"));
 }
@@ -1771,8 +1782,7 @@ static void FS_ZipMakeDirent (sys_dirent *ent, char *filename_inzip, unz_file_in
     strlcpy(ent->fname, filename_inzip, sizeof(ent->fname));
     ent->fname[MAX_PATH_LENGTH-1] = 0;
 
-	// TODO : Zip size is unsigned long, dir entry unsigned int, data loss possible for really large files.
-	ent->size = (unsigned int)unzip_fileinfo->uncompressed_size;
+	ent->size = unzip_fileinfo->uncompressed_size;
 
     // Get the filetime.
 	ent->time.wYear = unzip_fileinfo->tmu_date.tm_year;
@@ -1918,7 +1928,7 @@ FS_Dir_f
 #define FS_DIR_HIDE_EXTENSION 2
 #define FS_DIR_HIDE_SIZE      4
 
-static int FS_Dir_List(char *name, int size, void *parm)
+static int FS_Dir_List(char *name, int64_t size, void *parm)
 {
 	char filename[MAX_QPATH];
 	int options = (int)(intptr_t)parm;
@@ -1937,7 +1947,7 @@ static int FS_Dir_List(char *name, int size, void *parm)
 			Com_Printf("%s\n", name);
 		}
 		else {
-			Com_Printf("%s  (%i)\n", name, size);
+			Com_Printf("%s  (%" PRId64 ")\n", name, size);
 		}
 	}
 	return 1;
@@ -2069,6 +2079,7 @@ void FS_RebuildFSHash(void)
 
 	fs_hash_dups = 0;
 	fs_hash_files = 0;
+	fs_hash_incomplete = false;
 
 	// Mount deduplication ignores case. A different spelling can name
 	// a separate directory, so probe any root without an exact mount.
@@ -2079,7 +2090,10 @@ void FS_RebuildFSHash(void)
 	{
 		fs_indexing_flags = FS_OverrideFlags(search);
 		fs_unindexed_override_roots &= ~fs_indexing_flags;
+		fs_indexing_incomplete = false;
 		search->funcs->BuildHash(search->handle);
+		search->index_incomplete = fs_indexing_incomplete;
+		fs_hash_incomplete |= search->index_incomplete;
 		fs_indexing_flags = 0;
 	}
 
@@ -2118,6 +2132,8 @@ static qbool FS_LocateFile(const char *filename, flocation_t *loc, qbool use_cac
 	char            cleanpath[MAX_OSPATH];
 #endif
 	void            *pf = NULL;
+	qbool cache_miss = false;
+	qbool probe_dirs = false;
 
 #ifdef SERVERONLY
 	filename = FS_GetCleanPath(filename, cleanpath, sizeof(cleanpath));
@@ -2130,12 +2146,18 @@ static qbool FS_LocateFile(const char *filename, flocation_t *loc, qbool use_cac
 		pf = known_entry->bucket.data;
 	}
 	else if (use_cache && fs_cache.value) {
+		// Archive names use the same byte comparison as the hash. Only
+		// loose files need a direct probe for alternate OS spellings.
+		probe_dirs = !FS_CanIndexLooseName(filename);
 		if (filesystemchanged) {
 			FS_RebuildFSHash();
 		}
 		pf = Hash_GetInsensitive(filesystemhash, filename);
 		if (!pf) {
-			goto fail;
+			if (!probe_dirs && !fs_hash_incomplete) {
+				goto fail;
+			}
+			cache_miss = true;
 		}
 	}
 
@@ -2143,11 +2165,20 @@ static qbool FS_LocateFile(const char *filename, flocation_t *loc, qbool use_cac
 	// search through the path, one element at a time.
 	//
 	for (search = fs_searchpaths; search; search = search->next) {
-		// Directory enumeration can include pipes. Avoid opening those during fs_search.
-		qbool probe = !regular_only || search->funcs != &osfilefuncs ||
-			((!pf || pf == search->handle) && FS_RegularFile(search->handle, filename));
+		qbool loose = search->funcs == &osfilefuncs;
+		void *hint = loose && (probe_dirs || search->index_incomplete) ? NULL : pf;
+		qbool probe;
 
-		if (probe && search->funcs->FindFile(search->handle, loc, filename, pf)) {
+		// The OS may match a different spelling in a higher-priority
+		// directory. Only archives can be ruled out by this miss.
+		if (cache_miss && !loose) {
+			continue;
+		}
+		// Directory enumeration can include pipes. Avoid opening those during fs_search.
+		probe = !regular_only || !loose ||
+			((!hint || hint == search->handle) && FS_RegularFile(search->handle, filename));
+
+		if (probe && search->funcs->FindFile(search->handle, loc, filename, hint)) {
 			if (loc) {
 				loc->search = search;
 			}
@@ -2156,7 +2187,7 @@ static qbool FS_LocateFile(const char *filename, flocation_t *loc, qbool use_cac
 
 		// The indexed directory may contain the name with different case.
 		// Search the remaining paths using the original spelling.
-		if (pf == search->handle && search->funcs == &osfilefuncs) {
+		if (loose && pf == search->handle) {
 			pf = NULL;
 		}
 	}
@@ -2501,7 +2532,7 @@ typedef struct {
 	char *parentdesc;
 } wildpaks_t;
 
-static int FS_AddWildDataFiles (char *descriptor, int size, void *vparam)
+static int FS_AddWildDataFiles (char *descriptor, int64_t size, void *vparam)
 {
 	wildpaks_t *param = vparam;
 	vfsfile_t *vfs;
@@ -2746,7 +2777,7 @@ static const char *FS_SearchRelativePath(const char *path, const char *root)
 
 // The game index drops shadowed copies. Visit each archive once per command
 // rather than performing a linear scan for each matching file.
-static int FS_SearchArchiveFile(char *name, int size, void *data)
+static int FS_SearchArchiveFile(char *name, int64_t size, void *data)
 {
 	fs_search_source_t *source = data;
 
@@ -2834,7 +2865,6 @@ static void FS_PrintSearchHeader(const char *name, qbool first)
 static qbool FS_PrintSearchMatch(const char *name, const fs_search_t *search, qbool first)
 {
 	const fs_bucket_t *entry = NULL;
-	qbool use_cache = true;
 	const char *lookup = name;
 	char *normalized = NULL;
 	fs_override_dirs_t overrides;
@@ -2850,10 +2880,11 @@ static qbool FS_PrintSearchMatch(const char *name, const fs_search_t *search, qb
 	// with the same separators as FS_OpenVFS. A pack can contain backslashes.
 	normalized = FS_CopyPathWithForwardSlashes(name);
 	if (FS_SearchUsesOverride(normalized ? normalized : name) && !FS_UnsafeFilename(name)) {
+		qbool use_override_cache = true;
 		unsigned int mask;
 
 		lookup = normalized ? normalized : name;
-		mask = FS_OverrideMask(lookup, &use_cache, &entry);
+		mask = FS_OverrideMask(lookup, &use_override_cache, &entry);
 		FS_OverrideDirectories(mask, &overrides);
 		for (i = 0; i < overrides.count; ++i) {
 			const char *dir = overrides.dirs[i];
@@ -2873,7 +2904,7 @@ static qbool FS_PrintSearchMatch(const char *name, const fs_search_t *search, qb
 	if (!selected) {
 		flocation_t loc;
 
-		if (!FS_LocateFile(lookup, &loc, use_cache, true, entry)) {
+		if (!FS_LocateFile(lookup, &loc, true, true, entry)) {
 			Q_free(normalized);
 			return false;
 		}
@@ -2989,7 +3020,7 @@ void FS_ListFiles_f(void)
 	Q_free(normalized_query);
 }
 
-void FS_EnumerateFiles (char *match, int (*func)(char *, int, void *), void *parm)
+void FS_EnumerateFiles (char *match, sys_enum_cb_t func, void *parm)
 {
 	searchpath_t *search;
 	for (search = fs_searchpaths; search ; search = search->next)

@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifndef CLIENTONLY
 #include "qwsvdef.h"
+#include <errno.h>
 
 #ifdef SERVERONLY
 
@@ -123,7 +124,7 @@ cvar_t	sv_kicktop = {"sv_kicktop", "1"};
 
 cvar_t	sv_allowlastscores = {"sv_allowlastscores", "1"};
 
-cvar_t	sv_maxlogsize = {"sv_maxlogsize", "0"};
+cvar_t	sv_maxlogsize = {"sv_maxlogsize", "0", 0, SV_SizeLimitOnChange};
 //bliP: 24/9 ->
 void OnChange_logdir_var (cvar_t *var, char *string, qbool *cancel);
 cvar_t  sv_logdir = {"sv_logdir", ".", 0, OnChange_logdir_var};
@@ -143,6 +144,62 @@ cvar_t	sv_forcespec_onfull = {"sv_forcespec_onfull", "2"};
 cvar_t	sv_maxdownloadrate = {"sv_maxdownloadrate", "0"};
 cvar_t	sv_idlesleep = {"sv_idlesleep", "0"};
 cvar_t	sv_serverinfo_priority = {"sv_serverinfo_priority", SERVERINFO_PRIORITY};
+
+// Read whole units from the string because the cvar's float and int fields
+// lose precision or overflow. Return bytes, or -1 for an invalid limit.
+static int64_t SV_ParseSizeLimit(const cvar_t *var, const char *text)
+{
+	const int unit = var == &sv_maxlogsize ? 1 : 1024;
+	unsigned long long count;
+	char *end;
+	int base;
+
+	if (!text) {
+		return -1;
+	}
+	while (isspace((unsigned char)*text)) {
+		++text;
+	}
+	if (*text == '+') {
+		++text;
+	}
+	if (*text < '0' || *text > '9') {
+		return -1;
+	}
+	// As in Q_atoi, a leading zero alone does not select octal.
+	base = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+	errno = 0;
+	count = strtoull(text, &end, base);
+	if (errno == ERANGE || count > (uint64_t)INT64_MAX / unit) {
+		return -1;
+	}
+	if (base == 10 && *end == '.') {
+		// Ignore decimal places, but never let a value like 0.5 disable a limit.
+		++end;
+		end += strspn(end, count ? "0123456789" : "0");
+	}
+	return *end ? -1 : (int64_t)count * unit;
+}
+
+int64_t SV_SizeLimit(const cvar_t *var)
+{
+	int64_t bytes = SV_ParseSizeLimit(var, var->string);
+#ifndef SERVERONLY
+	// Registration can inherit a user-created cvar without calling OnChange.
+	if (bytes < 0) {
+		bytes = SV_ParseSizeLimit(var, var->defaultvalue);
+	}
+#endif
+	return bytes < 0 ? 0 : bytes;
+}
+
+void SV_SizeLimitOnChange(cvar_t *var, char *value, qbool *cancel)
+{
+	if (SV_ParseSizeLimit(var, value) < 0) {
+		Con_Printf("Invalid size for %s, keeping the previous limit\n", var->name);
+		*cancel = true;
+	}
+}
 
 static void OnChange_sv_serverinfo_bytelimit(cvar_t *var, char *value, qbool *cancel)
 {
@@ -4655,10 +4712,10 @@ void SV_Write_Log(int sv_log, int level, char *msg)
 	}
 	else
 	{
+		int64_t limit = SV_SizeLimit(&sv_maxlogsize);
+
 		fflush(logs[sv_log].sv_logfile);
-		if ((int)sv_maxlogsize.value &&
-		        (FS_FileLength(logs[sv_log].sv_logfile) > (int)sv_maxlogsize.value))
-		{
+		if (limit && FS_FileLength(logs[sv_log].sv_logfile) > limit) {
 			SV_Logfile(sv_log, true);
 		}
 	}
@@ -4671,7 +4728,10 @@ Sys_compare_by functions for sort files in list
 */
 int Sys_compare_by_date (const void *a, const void *b)
 {
-	return (int)(((file_t *)a)->time - ((file_t *)b)->time);
+	time_t first = ((const file_t *)a)->time;
+	time_t second = ((const file_t *)b)->time;
+
+	return (first > second) - (first < second);
 }
 
 int Sys_compare_by_name (const void *a, const void *b)

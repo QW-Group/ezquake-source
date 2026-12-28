@@ -9,7 +9,6 @@ it is in the search path. None of this is offered to csprogs.dat.
 
 #include <time.h>
 #ifndef _WIN32
-#include <dirent.h>
 #include <sys/stat.h>
 #endif
 
@@ -87,19 +86,6 @@ typedef struct {
 	const char *root; // directory search path
 	const char *piece; // pattern for an archive
 } menuqc_searchctx_t;
-
-typedef struct {
-	const char *name;
-	qbool dir;
-	double size;
-	time_t mtime;
-} menuqc_dirent_t;
-
-typedef struct {
-	menuqc_searchctx_t *ctx;
-	const char *rel; // listed directory below the root, "" for the root
-	const char *rest; // pattern below the listed entries, NULL for the last part
-} menuqc_level_t;
 
 static menuqc_file_t menuqc_files[MENUQC_FILES];
 static size_t menuqc_file_memory;
@@ -718,7 +704,12 @@ static qbool MenuQC_SearchAdd(menuqc_searchctx_t *ctx, const char *name, double 
 	found = &s->found[s->count++];
 	found->name = Q_strdup(name);
 	found->size = size;
+#ifdef _WIN32
+	// Preserve the unavailable timestamp for dates the CRT cannot format.
+	found->mtime = mtime > 0 ? mtime : 0;
+#else
 	found->mtime = mtime;
+#endif
 	s->bytes += bytes;
 	menuqc_search_memory += bytes;
 	if (ctx->seen) {
@@ -737,88 +728,14 @@ static qbool MenuQC_SearchVisit(menuqc_searchctx_t *ctx)
 	return !ctx->stop;
 }
 
-// Calls func for the entries of dir that match, names starting with a dot left out.
-static void MenuQC_ListDir(const char *dir, const char *match, menuqc_searchctx_t *ctx, qbool (*func)(const menuqc_dirent_t *ent, void *parm), void *parm)
-{
-	menuqc_dirent_t ent;
-#ifdef _WIN32
-	char spec[MAX_OSPATH];
-	WIN32_FIND_DATAA fd;
-	HANDLE h;
-	double t;
-
-	if (!FS_FormatOSPath(spec, sizeof(spec), "%s/*", dir) || (h = FindFirstFileA(spec, &fd)) == INVALID_HANDLE_VALUE) {
-		return;
-	}
-	do {
-		if (!MenuQC_SearchVisit(ctx)) {
-			break;
-		}
-		if (fd.cFileName[0] == '.' || !MenuQC_WildMatch(match, fd.cFileName)) {
-			continue;
-		}
-		ent.name = fd.cFileName;
-		ent.dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-		ent.size = ent.dir ? 0 : fd.nFileSizeHigh * 4294967296.0 + fd.nFileSizeLow;
-		// 100 ns steps since 1601.
-		t = (fd.ftLastWriteTime.dwHighDateTime * 4294967296.0 + fd.ftLastWriteTime.dwLowDateTime) / 1e7 - 11644473600.0;
-		ent.mtime = t > 0 ? (time_t)t : 0;
-		if (!func(&ent, parm)) {
-			break;
-		}
-	} while (FindNextFileA(h, &fd));
-	FindClose(h);
-#else
-	char path[MAX_OSPATH];
-	struct dirent *de;
-	struct stat st;
-	DIR *d;
-
-	if (!(d = opendir(dir))) {
-		return;
-	}
-	while ((de = readdir(d))) {
-		if (!MenuQC_SearchVisit(ctx)) {
-			break;
-		}
-		if (de->d_name[0] == '.' || !MenuQC_WildMatch(match, de->d_name) || !FS_FormatOSPath(path, sizeof(path), "%s/%s", dir, de->d_name) || stat(path, &st)) {
-			continue;
-		}
-		ent.name = de->d_name;
-		ent.dir = S_ISDIR(st.st_mode);
-		ent.size = ent.dir ? 0 : (double)st.st_size;
-		ent.mtime = st.st_mtime;
-		if (!func(&ent, parm)) {
-			break;
-		}
-	}
-	closedir(d);
-#endif
-}
-
-static void MenuQC_SearchDir(menuqc_searchctx_t *ctx, const char *rel, const char *pattern);
-
-static qbool MenuQC_SearchDirEntry(const menuqc_dirent_t *ent, void *parm)
-{
-	menuqc_level_t *level = parm;
-	char name[MAX_OSPATH];
-
-	if (level->rest) {
-		if (ent->dir && FS_FormatOSPath(name, sizeof(name), "%s%s%s", level->rel, *level->rel ? "/" : "", ent->name)) {
-			MenuQC_SearchDir(level->ctx, name, level->rest);
-		}
-		return !level->ctx->stop;
-	}
-	return !FS_FormatOSPath(name, sizeof(name), "%s%s%s%s", level->rel, *level->rel ? "/" : "", ent->name, ent->dir ? "/" : "") || MenuQC_SearchAdd(level->ctx, name, ent->size, ent->mtime);
-}
-
 // Adds the matches of pattern below rel, a directory relative to the search path.
 static void MenuQC_SearchDir(menuqc_searchctx_t *ctx, const char *rel, const char *pattern)
 {
 	const char *slash = strchr(pattern, '/');
 	size_t len = slash ? (size_t)(slash - pattern) : strlen(pattern);
 	char part[MENUQC_PATH_MAX], path[MAX_OSPATH];
-	menuqc_level_t level;
+	sys_dir_t *dir;
+	const char *name;
 
 	memcpy(part, pattern, len);
 	part[len] = 0;
@@ -831,13 +748,47 @@ static void MenuQC_SearchDir(menuqc_searchctx_t *ctx, const char *rel, const cha
 	if (!FS_FormatOSPath(path, sizeof(path), "%s%s%s", ctx->root, *rel ? "/" : "", rel)) {
 		return;
 	}
-	level.ctx = ctx;
-	level.rel = rel;
-	level.rest = slash ? slash + 1 : NULL;
-	MenuQC_ListDir(path, part, ctx, MenuQC_SearchDirEntry, &level);
+#ifdef _WIN32
+	if (strlen(path) + sizeof("/*") > MAX_OSPATH) {
+		return;
+	}
+#endif
+	if (Sys_DirOpen(path, &dir) <= 0) {
+		return;
+	}
+	while (!ctx->stop && Sys_DirNext(dir, &name) > 0) {
+		sys_dirinfo_t info;
+		char child[MAX_OSPATH];
+
+		if (!MenuQC_SearchVisit(ctx)) {
+			break;
+		}
+		if (name[0] == '.' || !MenuQC_WildMatch(part, name)) {
+			continue;
+		}
+#ifndef _WIN32
+		// Preserve the full path limit previously enforced by stat().
+		if (strlen(path) + 1 + strlen(name) >= MAX_OSPATH) {
+			continue;
+		}
+#endif
+		if (!Sys_DirInfo(dir, &info) || (slash && !info.directory)) {
+			continue;
+		}
+		if (!FS_FormatOSPath(child, sizeof(child), "%s%s%s%s", rel, *rel ? "/" : "", name, !slash && info.directory ? "/" : "")) {
+			continue;
+		}
+		if (slash) {
+			MenuQC_SearchDir(ctx, child, slash + 1);
+		}
+		else if (!MenuQC_SearchAdd(ctx, child, info.size, info.mtime)) {
+			break;
+		}
+	}
+	Sys_DirClose(dir);
 }
 
-static int MenuQC_SearchArchiveEntry(char *name, int size, void *parm)
+static int MenuQC_SearchArchiveEntry(char *name, int64_t size, void *parm)
 {
 	menuqc_searchctx_t *ctx = parm;
 
