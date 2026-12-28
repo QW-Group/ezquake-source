@@ -533,9 +533,8 @@ static int apng_compression;
 
 static void PNG_IO_user_read_data(png_structp png_ptr, png_bytep data, png_size_t length) {
 	vfsfile_t *v = (vfsfile_t *) png_get_io_ptr(png_ptr);
-	vfserrno_t err;
 
-	if (VFS_READ(v, data, (int)length, &err) != (int)length) {
+	if (!VFS_ReadExact(v, data, length)) {
 		png_error(png_ptr, "read error");
 	}
 }
