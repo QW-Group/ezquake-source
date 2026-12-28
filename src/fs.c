@@ -1012,10 +1012,10 @@ static void VFS_CHECKCALL(void *fld, const char *emsg) {
 		Sys_Error("%s", emsg);
 }
 
-void VFS_CLOSE (struct vfsfile_s *vf) {
+qbool VFS_CLOSE (struct vfsfile_s *vf) {
 	assert(vf);
 	VFS_CHECKCALL(vf->Close, "VFS_CLOSE");
-	vf->Close(vf);
+	return vf->Close(vf);
 }
 
 // Calculate a position within a bounded stream without overflowing on addition.
