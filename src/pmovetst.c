@@ -122,7 +122,7 @@ qbool PM_TestPlayerPosition (vec3_t pos)
 		pe = &pmove.physents[i];
 		// get the clipping hull
 		if (pe->model) {
-			hull = &pmove.physents[i].model->hulls[1];
+			hull = CM_ModelHullForSize(pe->model, player_mins, player_maxs);
 			VectorSubtract(hull->clip_mins, player_mins, offset);
 			VectorAdd(offset, pe->origin, offset);
 		}
@@ -171,7 +171,7 @@ trace_t PM_PlayerTrace (vec3_t start, vec3_t end)
 
 		// get the clipping hull
 		if (pe->model) {
-			hull = &pmove.physents[i].model->hulls[1];
+			hull = CM_ModelHullForSize(pe->model, player_mins, player_maxs);
 
 			// the hull's box, moved to where the offset below puts it
 			VectorSubtract(hull->clip_maxs, hull->clip_mins, maxs);
@@ -200,6 +200,9 @@ trace_t PM_PlayerTrace (vec3_t start, vec3_t end)
 
 		// trace a line through the appropriate clipping hull
 		trace = CM_HullTrace(hull, start_l, end_l);
+		if (pe->model && hull == &pe->model->hulls[0]) {
+			trace.physicsnormal = 0; // hull 0 has no physics normals
+		}
 
 		// fix trace up by the offset
 		VectorAdd(trace.endpos, offset, trace.endpos);
