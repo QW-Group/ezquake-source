@@ -20,6 +20,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // wad.c
 
+#include <stddef.h>
+
 #include "quakedef.h"
 #include "gl_model.h"
 #include "wad.h"
@@ -92,7 +94,7 @@ void W_LoadWadFile(const char *filename)
 {
 	lumpinfo_t *lump_p;
 	wadinfo_t *header;
-	unsigned i;
+	int i;
 	int infotableofs;
 
 	// only one .wad can be loaded at a time
@@ -108,6 +110,8 @@ void W_LoadWadFile(const char *filename)
 		else
 			Sys_Error("W_LoadWadFile: couldn't load %s", filename);
 	}
+	if (wad_filesize < (int)sizeof(*header))
+		Sys_Error("Wad file %s is missing its header", filename);
 	header = (wadinfo_t *)wad_base;
 
 	if (memcmp(header->identification, "WAD2", 4))
@@ -115,22 +119,30 @@ void W_LoadWadFile(const char *filename)
 
 	wad_numlumps = LittleLong(header->numlumps);
 	infotableofs = LittleLong(header->infotableofs);
-	wad_lumps = (lumpinfo_t *)(wad_base + infotableofs);
 
-	if (infotableofs + wad_numlumps * sizeof(lump_t) > wad_filesize)
+	if (wad_numlumps < 0 || infotableofs < 0 || infotableofs > wad_filesize ||
+	    wad_numlumps > (wad_filesize - infotableofs) / (int)sizeof(*wad_lumps))
 		Sys_Error("Wad lump table exceeds file size");
 
+	wad_lumps = (lumpinfo_t *)(wad_base + infotableofs);
+
 	for (i = 0, lump_p = wad_lumps; i < wad_numlumps; i++, lump_p++) {
+		int disksize = LittleLong(lump_p->disksize);
+
 		lump_p->filepos = LittleLong(lump_p->filepos);
 		lump_p->size = LittleLong(lump_p->size);
 
 		W_CleanupName(lump_p->name, lump_p->name);
 
-		if (lump_p->filepos < sizeof(wadinfo_t) || lump_p->filepos + LittleLong(lump_p->disksize) > wad_filesize)
-			Sys_Error("Wad lump %s exceeds file size", lump_p->name);
+		if (lump_p->filepos < (int)sizeof(*header) || lump_p->filepos > wad_filesize ||
+		    lump_p->size < 0 || disksize < 0 || disksize > wad_filesize - lump_p->filepos)
+			Sys_Error("Wad lump %.16s exceeds file size", lump_p->name);
 
-		if (lump_p->type == TYP_QPIC)
+		if (lump_p->type == TYP_QPIC) {
+			if (disksize < (int)offsetof(qpic_t, data))
+				Sys_Error("Incomplete picture header in wad lump %.16s", lump_p->name);
 			SwapPic((qpic_t *)(wad_base + lump_p->filepos));
+		}
 	}
 }
 
@@ -177,7 +189,7 @@ void* W_GetLumpName(const char *name)
 	// If we got the conchars lump, check if the CRC is the same
 	// as in the original gfx.wad, and if so, insert leds into it.
 	if (!strcmp(name, "conchars")) {
-		if (lump->filepos + lump->size < wad_filesize
+		if (lump->size < wad_filesize - lump->filepos
 			&& CRC_Block(wad_base + lump->filepos, lump->size) == 798) {
 			W_InsertOcranaLeds(wad_base + lump->filepos);
 		}

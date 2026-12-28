@@ -1098,7 +1098,7 @@ char *VFS_GETS(struct vfsfile_s *vf, char *buffer, int buflen)
 
 	while (len > 0)
 	{
-		if (!VFS_READ(vf, &in, 1, NULL))
+		if (VFS_READ(vf, &in, 1, NULL) != 1)
 		{
 			if (len == buflen-1)
 				return NULL;
