@@ -173,7 +173,10 @@ trace_t PM_PlayerTrace (vec3_t start, vec3_t end)
 		if (pe->model) {
 			hull = &pmove.physents[i].model->hulls[1];
 
-			if (i > 0 && PM_CullTraceBox(tracemins, tracemaxs, pe->origin, pe->model->mins, pe->model->maxs, hull->clip_mins, hull->clip_maxs)) {
+			// the hull's box, moved to where the offset below puts it
+			VectorSubtract(hull->clip_maxs, hull->clip_mins, maxs);
+			VectorAdd(player_mins, maxs, maxs);
+			if (i > 0 && PM_CullTraceBox(tracemins, tracemaxs, pe->origin, pe->model->mins, pe->model->maxs, player_mins, maxs)) {
 				continue;
 			}
 
