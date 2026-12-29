@@ -554,7 +554,8 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inchannels, int inwidth, in
 	int outwidth;
 	int outchannels = 1; // inchannels;
 
-	if (inrate <= 0)
+	// the resampler steps through the input in 16.16 fixed point
+	if (inrate <= 0 || inrate / (double)shw->khz >= 32767)
 	{
 		Com_Printf ("%s has an unsupported sample rate (%i)\n", sfx->name, inrate);
 		return;
