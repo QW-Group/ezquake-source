@@ -513,6 +513,22 @@ static void MenuQC_Precache_Sound(void)
 	}
 }
 
+/* void(string sample, optional float channel, optional float volume) localsound = #65
+   Channel 0 picks a free channel. A positive channel replaces the previous sound on it. */
+static void MenuQC_Localsound(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	int channel;
+	float volume;
+
+	if (!vm) {
+		return;
+	}
+	channel = vm->argc > 1 ? Q_ftoi(vm->globals[OFS_PARM1]) : 0;
+	volume = vm->argc > 2 ? boundf(0, vm->globals[OFS_PARM2], 1) : 1;
+	S_StartLocalSound(S_PrecacheSound(CSQCVM_Str(OFS_PARM0)), max(0, channel), volume);
+}
+
 /* float() clientstate = #62 - 2 when connected, connecting or a local map loads, else 1 */
 static void MenuQC_Clientstate(void)
 {
@@ -585,6 +601,7 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 29, (builtin_t)MenuQC_Precache_Sound); // #29 string(string sample) precache_sound
 	PR1VM_RegisterBuiltin(vm, 42, (builtin_t)MenuQC_Registercvar); // #42 float(string name, string value, float flags) registercvar
 	PR1VM_RegisterBuiltin(vm, 62, (builtin_t)MenuQC_Clientstate); // #62 float() clientstate
+	PR1VM_RegisterBuiltin(vm, 65, (builtin_t)MenuQC_Localsound); // #65 void(string sample, optional float channel, optional float volume) localsound
 	PR1VM_RegisterBuiltin(vm, 71, (builtin_t)MenuQC_Cvar_String); // #71 string(string name) cvar_string
 	PR1VM_RegisterBuiltin(vm, 81, (builtin_t)MenuQC_Validstring); // #81 float(string s) validstring
 	PR1VM_RegisterBuiltin(vm, 82, (builtin_t)MenuQC_Altstr_Count); // #82 float(string altstr) altstr_count
