@@ -136,7 +136,6 @@ static qbool SCR_CheckDrawCenterString(void)
 		return false;
 	}
 
-	scr_centertime_off -= cls.frametime;
 	if (scr_centertime_off <= 0 && !cl.intermission) {
 		return false;
 	}
@@ -157,6 +156,9 @@ void SCR_CenterString_Draw(void)
 	qbool proportional = false;
 	extern cvar_t scr_newHud;
 	static cvar_t* hud_draw = NULL;
+
+	// Only counted here: the HUD element is drawn later in the same frame.
+	scr_centertime_off -= cls.frametime;
 
 	if (!SCR_CheckDrawCenterString()) {
 		return;
