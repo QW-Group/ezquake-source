@@ -139,6 +139,21 @@ jobs:
         # To get correct revision which is needed by server to detect certain client bugs
         fetch-depth: 0
 
+    - name: Check whether the libzip overlay is still needed
+      if: matrix.configurePreset == 'macos-arm64'
+      continue-on-error: true
+      shell: python3 {0}
+      run: |
+        import json
+        from pathlib import Path
+
+        def version(root):
+            manifest = Path(root) / "ports/libzip/vcpkg.json"
+            return tuple(map(int, json.loads(manifest.read_text())["version"].split(".")))
+
+        if version("vcpkg") >= version("cmake"):
+            print("::warning::Pinned vcpkg now provides libzip at or above the overlay version. Remove cmake/ports/libzip and this check.")
+
     - name: Fetch upstream tags for version metadata
       run: |
           git remote add upstream https://github.com/QW-Group/ezquake-source.git
