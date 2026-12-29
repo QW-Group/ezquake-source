@@ -17,5 +17,6 @@ void R_Draw_StringBase_StartString(float x, float y, float scale);
 void R_Cache2DMatrix(void);
 void R_UndoLastCharacter(void);
 void R_Draw_Polygon(float x, float y, vec3_t *vertices, int num_vertices, color_t color);
+void R_DrawVignette(const vrect_t *view, float width, float alpha);
 
 #endif // EZQUAKE_R_DRAW_HEADER

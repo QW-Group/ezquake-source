@@ -159,6 +159,12 @@ qbool RuleSets_AllowEdgeOutline(void)
 	}
 }
 
+qbool Rulesets_AllowHealthVignette(void)
+{
+	// QTV streams use demo playback, including when a competitive ruleset is selected.
+	return rulesetDef.ruleset == rs_default || cl.spectator || cls.demoplayback;
+}
+
 qbool Rulesets_AllowTimerefresh(void)
 {
 	switch(rulesetDef.ruleset) {

@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "csqc_client.h"
 
 #include "r_local.h"
+#include "r_draw.h"
 #include "r_renderer.h"
 #include "r_brushmodel.h"
 
@@ -84,6 +85,11 @@ cvar_t cl_demoplay_flash       = { "cl_demoplay_flash",      "0.33" };
 
 cvar_t v_contentblend          = { "v_contentblend",         "0.2" };
 cvar_t v_damagecshift          = { "v_damagecshift",         "0.2" };
+static cvar_t v_deathcshift = { "v_deathcshift", "0.2" };
+static cvar_t v_healthvignette = { "v_healthvignette", "0" };
+static cvar_t v_healthvignette_width = { "v_healthvignette_width", "5" };
+static cvar_t v_healthvignette_alpha = { "v_healthvignette_alpha", "0.5" };
+static cvar_t v_healthvignette_pulse = { "v_healthvignette_pulse", "1" };
 cvar_t v_quadcshift            = { "v_quadcshift",           "0.5" };
 cvar_t v_suitcshift            = { "v_suitcshift",           "0.5" };
 cvar_t v_ringcshift            = { "v_ringcshift",           "0.5" };
@@ -589,6 +595,15 @@ void V_RecalcBlend(void)
 		r = r * (1 - a2) + cl.cshifts[j].destcolor[0] * a2;
 		g = g * (1 - a2) + cl.cshifts[j].destcolor[1] * a2;
 		b = b * (1 - a2) + cl.cshifts[j].destcolor[2 ]* a2;
+	}
+
+	if (cls.state == ca_active && !cl.spectator && !cls.demoplayback && cl.stats[STAT_HEALTH] <= 0) {
+		a2 = boundf(0, v_deathcshift.value, 1);
+		a = a + a2 * (1 - a);
+		a2 = a2 / a;
+		r = r * (1 - a2) + 255 * a2;
+		g *= 1 - a2;
+		b *= 1 - a2;
 	}
 
 	v_blend[0] = r / 255.0;
@@ -1214,6 +1229,79 @@ qbool V_PreRenderView(void)
 
 //============================================================================
 
+static float V_HealthVignetteOpacity(int health, int armor, int items)
+{
+	float strength = SCR_HUD_TotalStrength(health, armor, SCR_HUD_ArmorType(items));
+	// Fade in below 50 effective HP, reaching full opacity at 10.
+	float opacity = (50 - strength) / 40.0f;
+
+	// Raw health overrides armor below 35 HP, reaching full opacity at 10.
+	return bound(0, max(opacity, (35 - health) / 25.0f), 1);
+}
+
+void V_DrawHealthVignette(void)
+{
+	static int player = -1;
+	static double last_time, beat_time;
+	static float opacity;
+	int health = cl.stats[STAT_HEALTH];
+	int items = cl.stats[STAT_ITEMS];
+	float target, alpha, width;
+	double elapsed;
+
+	if (!v_healthvignette.integer || !Rulesets_AllowHealthVignette() ||
+		cls.state != ca_active || cl.intermission || health <= 0 || (items & IT_INVULNERABILITY) ||
+		(cl.spectator && !cl.autocam) || (CL_MultiviewActiveViews() > 1 && CL_MultiviewEnabled())) {
+		player = -1;
+		return;
+	}
+
+	width = boundf(0, v_healthvignette_width.value, 5);
+	alpha = boundf(0, v_healthvignette_alpha.value, 1);
+	if (!width || !alpha) {
+		player = -1;
+		return;
+	}
+
+	target = V_HealthVignetteOpacity(health, cl.stats[STAT_ARMOR], items);
+	elapsed = cl.time - last_time;
+	last_time = cl.time;
+	if (player != cl.viewplayernum || elapsed < 0 || elapsed > 0.2) {
+		player = cl.viewplayernum;
+		opacity = target;
+		beat_time = 0;
+		elapsed = 0;
+	}
+	else {
+		// A full fade takes 0.2 seconds of game time.
+		float step = elapsed * 5;
+		opacity = bound(opacity - step, target, opacity + step);
+	}
+
+	alpha *= opacity;
+	if (health < 20 && v_healthvignette_pulse.integer) {
+		// Two short beats, followed by a rest that shortens as health drops.
+		double period = 0.45 + 0.01 * health;
+		double pulse = 0;
+
+		beat_time = fmod(beat_time + elapsed, period);
+		if (beat_time < 0.1) {
+			pulse = sin(beat_time * 10 * M_PI);
+		}
+		else if (beat_time >= 0.16 && beat_time < 0.26) {
+			pulse = 0.65 * sin((beat_time - 0.16) * 10 * M_PI);
+		}
+		alpha *= 0.85 + 0.15 * pulse;
+	}
+	else {
+		beat_time = 0;
+	}
+
+	if (alpha > 0) {
+		R_DrawVignette(&r_refdef.vrect, width * 0.01f, alpha);
+	}
+}
+
 void V_Init (void) {
 	Cmd_AddCommand ("v_cshift", V_cshift_f);	
 	Cmd_AddCommand ("bf", V_BonusFlash_f);
@@ -1271,6 +1359,11 @@ void V_Init (void) {
 	Cvar_Register (&v_bonusflash);
 	Cvar_Register (&v_contentblend);
 	Cvar_Register (&v_damagecshift);
+	Cvar_Register (&v_deathcshift);
+	Cvar_Register (&v_healthvignette);
+	Cvar_Register (&v_healthvignette_width);
+	Cvar_Register (&v_healthvignette_alpha);
+	Cvar_Register (&v_healthvignette_pulse);
 	Cvar_Register (&v_quadcshift);
 	Cvar_Register (&v_suitcshift);
 	Cvar_Register (&v_ringcshift);
