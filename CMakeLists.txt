@@ -288,7 +288,7 @@ source_group(TREE ${SOURCE_DIR} PREFIX "Header Files/server" FILES ${server_head
 find_package(Threads REQUIRED)
 
 # Args: target name, pkg-config name, vcpkg package name, vcpkg target name, extra args
-check_dependency(MiniZip  "minizip"    "unofficial-minizip" "unofficial::minizip::minizip" REQUIRED)
+check_dependency(MiniZip  "minizip"    "minizip"            "MINIZIP::minizipstatic"       REQUIRED CONFIG)
 check_dependency(PCRE2    "libpcre2-8" "PCRE2"              "pcre2::pcre2-8-static"        REQUIRED)
 check_dependency(cURL     "libcurl"    "CURL"               "CURL::libcurl"                REQUIRED CONFIG)
 check_dependency(zlib     "zlib"       "ZLIB"               "ZLIB::ZLIB"                   REQUIRED)
