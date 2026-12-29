@@ -41,7 +41,7 @@
 
 // The opaque pointer is the archive's vfsfile_t, which minizip then passes
 // back as the stream to every other callback.
-static void *FSZIP_ZOpenFile(void *fin, const char *filename, int mode) {
+static void *FSZIP_ZOpenFile(void *fin, const void *filename, int mode) {
 	if ((mode & ZLIB_FILEFUNC_MODE_READWRITEFILTER) != ZLIB_FILEFUNC_MODE_READ) {
 		return NULL;
 	}
@@ -65,16 +65,15 @@ static unsigned long FSZIP_ZWriteFile(void *fin, void *stream, const void *buf, 
 	return 0; // read-only
 }
 
-static long FSZIP_ZTellFile(void *fin, void *stream) {
+static ZPOS64_T FSZIP_ZTellFile(void *fin, void *stream) {
 	vfsfile_t *vfs_fin = (vfsfile_t *)stream;
 	int64_t pos = VFS_TELL(vfs_fin);
-	return pos < 0 || pos > LONG_MAX ? -1 : (long)pos;
+	return pos < 0 ? (ZPOS64_T)-1 : (ZPOS64_T)pos;
 }
 
-static long FSZIP_ZSeekFile(void *fin, void *stream, unsigned long offset, int origin) {
+static long FSZIP_ZSeekFile(void *fin, void *stream, ZPOS64_T offset, int origin) {
 	vfsfile_t *vfs_fin = (vfsfile_t *)stream;
 	int fseek_origin;
-	int r;
 
 	switch (origin)
 	{
@@ -85,9 +84,7 @@ static long FSZIP_ZSeekFile(void *fin, void *stream, unsigned long offset, int o
 		return -1;
 	}
 
-	r = offset > INT64_MAX ? -1 : VFS_SEEK(vfs_fin, (int64_t)offset, fseek_origin);
-
-	return r;
+	return offset > INT64_MAX ? -1 : VFS_SEEK(vfs_fin, (int64_t)offset, fseek_origin);
 }
 
 // Minizip borrows the stream. Its owner closes it after unzClose.
@@ -101,21 +98,21 @@ static int FSZIP_ZErrorFile(void *fin, void *stream) {
 
 static unzFile FSZIP_OpenArchive(const char *name, vfsfile_t *file)
 {
-	zlib_filefunc_def funcs;
+	zlib_filefunc64_def funcs;
 
 	if (!file) {
-		return unzOpen(name);
+		return unzOpen64(name);
 	}
 
-	funcs.zopen_file  = FSZIP_ZOpenFile;
-	funcs.zread_file  = FSZIP_ZReadFile;
-	funcs.zwrite_file = FSZIP_ZWriteFile;
-	funcs.ztell_file  = FSZIP_ZTellFile;
-	funcs.zseek_file  = FSZIP_ZSeekFile;
-	funcs.zclose_file = FSZIP_ZCloseFile;
-	funcs.zerror_file = FSZIP_ZErrorFile;
+	funcs.zopen64_file = FSZIP_ZOpenFile;
+	funcs.zread_file   = FSZIP_ZReadFile;
+	funcs.zwrite_file  = FSZIP_ZWriteFile;
+	funcs.ztell64_file = FSZIP_ZTellFile;
+	funcs.zseek64_file = FSZIP_ZSeekFile;
+	funcs.zclose_file  = FSZIP_ZCloseFile;
+	funcs.zerror_file  = FSZIP_ZErrorFile;
 	funcs.opaque = file;
-	return unzOpen2(name, &funcs);
+	return unzOpen2_64(name, &funcs);
 }
 
 #ifndef SERVERONLY
