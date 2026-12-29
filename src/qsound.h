@@ -79,6 +79,7 @@ typedef struct channel_s {
 
 #define CHANNEL_FLAG_VOICE (1 << 0)
 #define CHANNEL_FLAG_NOPAN (1 << 1) // same volume on every speaker, distance still applies
+#define CHANNEL_FLAG_ANYCHANNEL (1 << 2) // replaces a sound of the same entity on any channel
 
 typedef struct wavinfo_s {
 	int		rate;

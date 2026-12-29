@@ -638,7 +638,7 @@ sfx_t *S_PrecacheSound (char *name)
 //=============================================================================
 
 // picks a channel based on priorities, empty slots, number of channels
-static channel_t *SND_PickChannel (int entnum, int entchannel)
+static channel_t *SND_PickChannel (int entnum, int entchannel, int flags)
 {
 	int ch_idx, first_to_die, life_left;
 
@@ -646,9 +646,9 @@ static channel_t *SND_PickChannel (int entnum, int entchannel)
 	first_to_die = -1;
 	life_left = 0x7fffffff;
 	for (ch_idx = NUM_AMBIENTS; ch_idx < NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS; ch_idx++) {
-		if (entchannel != 0		// channel 0 never overrides
+		if ((entchannel != 0 || (flags & CHANNEL_FLAG_ANYCHANNEL))		// channel 0 never overrides
 		        && channels[ch_idx].entnum == entnum
-		        && (channels[ch_idx].entchannel == entchannel || entchannel == -1) ) {
+		        && (channels[ch_idx].entchannel == entchannel || (flags & CHANNEL_FLAG_ANYCHANNEL)) ) {
 			// always override sound from same entity
 			first_to_die = ch_idx;
 			break;
@@ -748,7 +748,7 @@ void S_StartSoundFlags(int entnum, int entchannel, sfx_t *sfx, vec3_t origin, fl
 	S_LockMixer();
 
 	// pick a channel to play on
-	target_chan = SND_PickChannel(entnum, entchannel);
+	target_chan = SND_PickChannel(entnum, entchannel, flags);
 	if (!target_chan) {
 		S_UnlockMixer();
 		return;
@@ -1185,7 +1185,7 @@ void S_LocalSound (char *sound)
 		return;
 	}
 
-	S_StartSound (cl.playernum+1, -1, sfx, vec3_origin, 1, 0);
+	S_StartSoundFlags (cl.playernum+1, -1, sfx, vec3_origin, 1, 0, CHANNEL_FLAG_ANYCHANNEL);
 }
 
 void S_LocalSoundWithVol(char *sound, float volume)
@@ -1202,7 +1202,7 @@ void S_LocalSoundWithVol(char *sound, float volume)
 		return;
 	}
 
-	S_StartSound (cl.playernum+1, -1, sfx, vec3_origin, volume, 1);
+	S_StartSoundFlags (cl.playernum+1, -1, sfx, vec3_origin, volume, 1, CHANNEL_FLAG_ANYCHANNEL);
 }
 
 
