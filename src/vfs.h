@@ -109,7 +109,7 @@ extern searchpathfuncs_t packfilefuncs;
 //===========================
 #ifdef WITH_ZIP
 extern searchpathfuncs_t zipfilefuncs;
-void *FSZIP_LoadFromVFS(vfsfile_t *file, const char *desc, qbool (*accept)(const char *name, int64_t size));
+void *FSZIP_LoadFromVFS(vfsfile_t *file, const char *desc, int64_t floor, qbool (*accept)(const char *name, int64_t size));
 #endif // WITH_ZIP
 
 //=====================

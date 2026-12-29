@@ -639,8 +639,10 @@ static void FS_AddUserPaks(char *dir, searchpath_t *parent)
 		snprintf (pakfile, sizeof (pakfile), "%s.pak", userdirfile);
 		FS_AddPak(dir, pakfile, parent, NULL);
 #ifdef WITH_ZIP
-		snprintf (pakfile, sizeof (pakfile), "%s.pk3", userdirfile);
-		FS_AddPak(dir, pakfile, parent, NULL);
+		if (parent->funcs == &osfilefuncs) {
+			snprintf (pakfile, sizeof (pakfile), "%s.pk3", userdirfile);
+			FS_AddPak(dir, pakfile, parent, NULL);
+		}
 #endif // WITH_ZIP
 	}
 #endif
@@ -1742,11 +1744,13 @@ static void FS_AddPathHandle(char *probablepath, searchpathfuncs_t *funcs, void 
 		FS_AddDataFiles(probablepath, search, "pak", &packfilefuncs);//q1/hl/h2/q2
 	//pk2s never existed.
 #ifdef WITH_ZIP
-	if (loadstuff & FS_LOAD_FILE_PK3)
-		FS_AddDataFiles(probablepath, search, "pk3", &zipfilefuncs);	//q3 + offspring
-	if (loadstuff & FS_LOAD_FILE_PK4)
-		FS_AddDataFiles(probablepath, search, "pk4", &zipfilefuncs);	//q4
-	//we could easily add zip, but it's friendlier not to
+	// Nested PK3/PK4 files must not override their containing package.
+	if (funcs == &osfilefuncs) {
+		if (loadstuff & FS_LOAD_FILE_PK3)
+			FS_AddDataFiles(probablepath, search, "pk3", &zipfilefuncs);
+		if (loadstuff & FS_LOAD_FILE_PK4)
+			FS_AddDataFiles(probablepath, search, "pk4", &zipfilefuncs);
+	}
 #endif
 
 	if (loadstuff & FS_LOAD_FROM_PAKLST)
@@ -2278,7 +2282,7 @@ static void FS_MapPackage_Open(const char *bspname)
 	}
 
 	map_package_seen = map_package_accepted = 0;
-	if (!(handle = FSZIP_LoadFromVFS(vf, bspname, FS_MapPackage_Accept))) {
+	if (!(handle = FSZIP_LoadFromVFS(vf, bspname, end, FS_MapPackage_Accept))) {
 		Com_DPrintf("%s: the data after the map is not a usable zip archive\n", bspname);
 		VFS_CLOSE(vf);
 		return;

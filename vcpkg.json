@@ -6,7 +6,7 @@
     { "name": "pkgconf", "default-features": false, "platform": "osx", "host": true },
     { "name": "zlib", "default-features": false },
     { "name": "pcre2", "default-features": false },
-    { "name": "minizip", "default-features": false },
+    { "name": "libzip", "default-features": false },
     { "name": "curl", "default-features": false, "features": ["ssl"], "platform": "windows" },
     { "name": "curl", "default-features": false, "features": ["mbedtls"], "platform": "linux, osx" }
   ],
