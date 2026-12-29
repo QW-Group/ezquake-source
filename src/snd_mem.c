@@ -805,12 +805,12 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 		sf_command(sndfile, SFC_GET_CUE, &sfcues, sizeof(sfcues)) ;
 
 		// A cue point alone loops from the cue to the end of the data;
-		// a "mark" label only shortens the loop.
+		// a "mark" label only shortens the loop, and one below 1 sample is ignored.
 		if ((sf_count_t)sfcues.cue_points[0].sample_offset < sfinfo.frames) {
 			loopstart = sfcues.cue_points[0].sample_offset;
 		}
-		if (loopstart >= 0 && S_FindCuePointSampleLength(sndfile, sfcues.cue_points[0].position, &loop_sample_count)) {
-			if (loopstart + loop_sample_count > sfinfo.frames) {
+		if (loopstart >= 0 && S_FindCuePointSampleLength(sndfile, sfcues.cue_points[0].position, &loop_sample_count) && loop_sample_count > 0) {
+			if (loop_sample_count > sfinfo.frames - loopstart) {
 				Sys_Error("Sound %s has a bad loop length", s->name);
 			}
 			sfinfo.frames = loopstart + loop_sample_count;
