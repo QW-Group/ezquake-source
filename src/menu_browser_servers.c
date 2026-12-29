@@ -1208,7 +1208,7 @@ static void Browser_DrawCardProxies(int x, int y, int columns)
 {
 	const sb_proxy_route_t *route;
 	int ping_x = x + (columns - 7) * 8;
-	qbool show_total = drawn_card.visible > 1;
+	size_t total_rows = min(2, drawn_card.visible - 1);
 	size_t i;
 
 	if (!SB_BackendRoutesEnabled()) {
@@ -1243,9 +1243,8 @@ static void Browser_DrawCardProxies(int x, int y, int columns)
 	}
 	drawn_card.route_id = route->id;
 	drawn_card.count = route->count;
-	// Reserve the last row for the full route, including the final leg.
-	if (show_total)
-		--drawn_card.visible;
+	// Keep one hop visible and leave a blank row above the total when space allows.
+	drawn_card.visible -= total_rows;
 	server_card.first = min(server_card.first, server_card.hop);
 	if (server_card.hop - server_card.first >= drawn_card.visible)
 		server_card.first = server_card.hop - drawn_card.visible + 1;
@@ -1263,8 +1262,8 @@ static void Browser_DrawCardProxies(int x, int y, int columns)
 		UI_Print(x + 8, row_y, va("%3zu %.*s", i + 1, columns - 13, name), hop->enabled);
 		UI_Print(ping_x, row_y, Browser_RoutePingText(hop->rtt), hop->enabled);
 	}
-	if (show_total) {
-		int total_y = y + 8 + Browser_RowOffset(drawn_card.hop_count);
+	if (total_rows) {
+		int total_y = y + Browser_RowOffset(drawn_card.hop_count + total_rows);
 
 		UI_Print(x, total_y, "Calculated ping", true);
 		UI_Print(ping_x, total_y, Browser_RoutePingText(route->rtt), true);
