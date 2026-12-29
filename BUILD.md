@@ -103,22 +103,33 @@ Use `quit` or Ctrl+C to stop the Windows server.
 
 ### Running the prebuilt Linux server
 
-The `ezquakesv-linux-x86_64.tar.gz` release archive contains an x86-64
-executable built on Debian 12 (Bookworm). It requires glibc 2.34 or later and
-the shared libraries for 8-bit PCRE2, the OpenSSL build of libcurl, zlib and
-minizip. Install the runtime packages for your distribution.
+The Linux release archives contain `ezquakesv` and third-party license
+notices. Choose the archive for your system (x86_64, arm64, armhf or i686).
+The servers are built on Debian 12 (Bookworm) and require glibc 2.34 or
+later. The 32-bit builds target ARMv7 hard-float and i686 with SSE2.
+
+The release builds link PCRE2, curl with mbedTLS, zlib and minizip
+statically through vcpkg. Install `ca-certificates` for HTTPS features
+such as Central. The expected CA bundle on Debian and Ubuntu is
+`/etc/ssl/certs/ca-certificates.crt`. After extraction, run
+`ldd ./ezquakesv` to check the remaining system dependencies.
+
+To reproduce the release build on a native x86-64 Debian 12 system,
+start with a checkout including submodules and a clean `build-static`
+directory. The first configure bootstraps vcpkg and builds the server
+dependencies. The `server-only` preset above still uses system packages.
 
 ```shell
-# Debian 12 (Bookworm)
-sudo apt install libpcre2-8-0 libcurl4 zlib1g libminizip1
-
-# Debian 13 (Trixie) and Ubuntu 24.04 LTS
-sudo apt install libpcre2-8-0 libcurl4t64 zlib1g libminizip1t64
+sudo apt install build-essential ca-certificates cmake curl git ninja-build \
+  pkg-config autoconf automake libtool perl tar unzip zip zstd
+export VCPKG_FORCE_SYSTEM_BINARIES=1 VCPKG_DISABLE_METRICS=1
+CFLAGS="-march=nehalem" cmake --preset static -DEZQUAKE_SERVER_ONLY=ON \
+  -DVCPKG_TARGET_TRIPLET=x64-linux-ezquakesv
+cmake --build --preset static-release --target ezquakesv --parallel
 ```
 
-Install `ca-certificates` if you use HTTPS features such as Central.
-After extracting the archive, run `ldd ./ezquakesv` to check whether any
-shared libraries are missing.
+See the [Linux server jobs](.github/workflows/main.yml) for the other
+triplets and cross-compilers.
 
 ### Running the prebuilt FreeBSD server
 
