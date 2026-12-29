@@ -445,6 +445,7 @@ typedef struct {
 	zip_file_t *reader;
 	vfsfile_t *temp;
 	int64_t pos, length;
+	qbool stored;
 	qbool failed;
 } vfszip_t;
 
@@ -495,12 +496,21 @@ static int VFSZIP_Seek(vfsfile_t *file, int64_t offset, int whence)
 		return VFS_SEEK(vfsz->temp, pos, SEEK_SET);
 	}
 
+	if (vfsz->stored) {
+		if (zip_fseek(vfsz->reader, pos, SEEK_SET)) {
+			return -1;
+		}
+		vfsz->pos = pos;
+		return 0;
+	}
+
 	// Keep the original stream intact until the replacement is ready.
 	reader = zip_fopen_index(vfsz->parent->handle, vfsz->index, 0);
 	if (!reader) {
 		return -1;
 	}
-	temp = FS_OpenTemp();
+	// Reopening a deflated entry already positions it at the start.
+	temp = pos ? FS_OpenTemp() : NULL;
 	if (temp) {
 		qbool ok = FSZIP_Read(reader, vfsz->length, NULL, temp);
 
@@ -510,7 +520,7 @@ static int VFSZIP_Seek(vfsfile_t *file, int64_t offset, int whence)
 		}
 		reader = NULL;
 	}
-	else if (!FSZIP_Read(reader, pos, NULL, NULL)) {
+	else if (pos && !FSZIP_Read(reader, pos, NULL, NULL)) {
 		zip_fclose(reader);
 		return -1;
 	}
@@ -562,6 +572,7 @@ static vfsfile_t *FSZIP_OpenVFS(void *handle, flocation_t *loc, char *mode)
 	vfsz->reader = reader;
 	vfsz->index = pf->filepos;
 	vfsz->length = pf->filelen;
+	vfsz->stored = info.comp_method == ZIP_CM_STORE;
 	vfsz->funcs.ReadBytes  = VFSZIP_ReadBytes;
 	vfsz->funcs.Seek       = VFSZIP_Seek;
 	vfsz->funcs.seekingisabadplan = true;
