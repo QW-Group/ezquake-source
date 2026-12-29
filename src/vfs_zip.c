@@ -32,6 +32,7 @@
 #include "common.h"
 #include "fs.h"
 #include "vfs.h"
+#include "unzip.h"
 
 //===========================
 // Unzip library interfacing
@@ -89,30 +90,150 @@ static long FSZIP_ZSeekFile(void *fin, void *stream, unsigned long offset, int o
 	return r;
 }
 
-// The zipfile_t owns the archive's vfsfile_t and closes it after unzClose,
-// and a failed open must leave it to the caller.
+// Minizip borrows the stream. Its owner closes it after unzClose.
 static int FSZIP_ZCloseFile(void *fin, void *stream) {
 	return 0;
 }
 
-static int FSZIP_ZErrorFileFile(void *fin, void *stream) {
-	// vfsfile_t *vfs_fin = (vfsfile_t *)stream;
-	// VFS-TODO: Need to get the error code somehow
+static int FSZIP_ZErrorFile(void *fin, void *stream) {
 	return 0;
 }
 
-static void FSZIP_CreteFileFuncs(zlib_filefunc_def *funcs) {
-	if (funcs == NULL)
-		return;
+static unzFile FSZIP_OpenArchive(const char *name, vfsfile_t *file)
+{
+	zlib_filefunc_def funcs;
 
-	funcs->zopen_file  = FSZIP_ZOpenFile;
-	funcs->zread_file  = FSZIP_ZReadFile;
-	funcs->zwrite_file = FSZIP_ZWriteFile;
-	funcs->ztell_file  = FSZIP_ZTellFile;
-	funcs->zseek_file  = FSZIP_ZSeekFile;
-	funcs->zclose_file = FSZIP_ZCloseFile;
-	funcs->zerror_file = FSZIP_ZErrorFileFile;
+	if (!file) {
+		return unzOpen(name);
+	}
+
+	funcs.zopen_file  = FSZIP_ZOpenFile;
+	funcs.zread_file  = FSZIP_ZReadFile;
+	funcs.zwrite_file = FSZIP_ZWriteFile;
+	funcs.ztell_file  = FSZIP_ZTellFile;
+	funcs.zseek_file  = FSZIP_ZSeekFile;
+	funcs.zclose_file = FSZIP_ZCloseFile;
+	funcs.zerror_file = FSZIP_ZErrorFile;
+	funcs.opaque = file;
+	return unzOpen2(name, &funcs);
 }
+
+#ifndef SERVERONLY
+// Standalone demo archives do not need the mounted package index.
+struct fs_zip_s {
+	unzFile handle;
+};
+
+qbool FS_IsArchive(const char *path)
+{
+	return !strcasecmp(COM_FileExtension(path), "zip");
+}
+
+fs_zip_t *FS_ZipOpen(const char *name, vfsfile_t *file)
+{
+	fs_zip_t *zip;
+	unzFile handle = FSZIP_OpenArchive(name, file);
+
+	if (!handle) {
+		return NULL;
+	}
+
+	zip = Q_malloc(sizeof(*zip));
+	zip->handle = handle;
+	return zip;
+}
+
+void FS_ZipClose(fs_zip_t *zip)
+{
+	if (zip) {
+		unzClose(zip->handle);
+		Q_free(zip);
+	}
+}
+
+void *FS_ZipUnpackOneFileToMemory(fs_zip_t *zip, const char *name, size_t limit, size_t *unpacked_length)
+{
+	unz_file_info64 info;
+	size_t size, position = 0;
+	byte *data;
+
+	if (!zip || !name || unzLocateFile(zip->handle, name, 0) != UNZ_OK) {
+		return NULL;
+	}
+	if (unzGetCurrentFileInfo64(zip->handle, &info, NULL, 0, NULL, 0, NULL, 0) != UNZ_OK ||
+	    info.uncompressed_size > PTRDIFF_MAX || info.uncompressed_size > limit) {
+		return NULL;
+	}
+
+	size = (size_t)info.uncompressed_size;
+	data = Q_tryrealloc(NULL, size ? size : 1);
+	if (!data) {
+		return NULL;
+	}
+	if (unzOpenCurrentFile(zip->handle) != UNZ_OK) {
+		Q_free(data);
+		return NULL;
+	}
+
+	while (position < size) {
+		int wanted = (int)min(size - position, (size_t)INT_MAX);
+		int count = unzReadCurrentFile(zip->handle, data + position, wanted);
+
+		if (count <= 0 || count > wanted) {
+			break;
+		}
+		position += count;
+	}
+
+	// Minizip reports CRC errors when closing the entry.
+	if (unzCloseCurrentFile(zip->handle) != UNZ_OK || position != size) {
+		Q_free(data);
+		return NULL;
+	}
+
+	*unpacked_length = size;
+	return data;
+}
+
+static int FS_ZipReadEntry(unzFile zip, sys_dirent *ent, int status)
+{
+	while (status == UNZ_OK) {
+		unz_file_info64 info;
+
+		if (unzGetCurrentFileInfo64(zip, &info, ent->fname, sizeof(ent->fname), NULL, 0, NULL, 0) != UNZ_OK) {
+			return -1;
+		}
+		// minizip may fill the entire buffer without a terminator.
+		if (info.size_filename >= sizeof(ent->fname) || info.uncompressed_size > INT64_MAX) {
+			status = unzGoToNextFile(zip);
+			continue;
+		}
+
+		ent->fname[info.size_filename] = '\0';
+		ent->size = (int64_t)info.uncompressed_size;
+		ent->directory = ent->hidden = false;
+		memset(&ent->time, 0, sizeof(ent->time));
+		ent->time.wYear = info.tmu_date.tm_year;
+		ent->time.wMonth = info.tmu_date.tm_mon + 1;
+		ent->time.wDay = info.tmu_date.tm_mday;
+		ent->time.wHour = info.tmu_date.tm_hour;
+		ent->time.wMinute = info.tmu_date.tm_min;
+		return 1;
+	}
+	return status == UNZ_END_OF_LIST_OF_FILE ? 0 : -1;
+}
+
+int FS_ZipGetFirst(fs_zip_t *zip, sys_dirent *ent)
+{
+	return FS_ZipReadEntry(zip->handle, ent, unzGoToFirstFile(zip->handle));
+}
+
+int FS_ZipGetNextFile(fs_zip_t *zip, sys_dirent *ent)
+{
+	return FS_ZipReadEntry(zip->handle, ent, unzGoToNextFile(zip->handle));
+}
+
+#endif // !SERVERONLY
 
 //==========================================
 // ZIP file  (*.zip, *.pk3) - VFS Functions
@@ -123,8 +244,6 @@ typedef struct zipfile_s
 	unzFile handle;
 	int		numfiles;
 	packfile_t	*files;
-
-	zlib_filefunc_def zlib_funcs;
 
 	vfsfile_t *raw;
 	vfsfile_t *currentfile;	//our unzip.c can only handle one active file at any one time
@@ -435,10 +554,8 @@ static void *FSZIP_Open(vfsfile_t *raw, const char *desc, qbool through_vfs, qbo
 
 	zip   = (zipfile_t *) Q_calloc(1, sizeof(*zip));
 	strlcpy (zip->filename, desc, sizeof (zip->filename));
-	FSZIP_CreteFileFuncs(&(zip->zlib_funcs));
-	zip->zlib_funcs.opaque = raw;
 	zip->raw = raw;
-	zip->handle = unzOpen2(desc, through_vfs ? &zip->zlib_funcs : NULL);
+	zip->handle = FSZIP_OpenArchive(desc, through_vfs ? raw : NULL);
 	if (!zip->handle) {
 		goto fail;
 	}

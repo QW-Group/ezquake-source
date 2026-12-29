@@ -536,15 +536,12 @@ static void FL_FindHighlightEntry (filelist_t *fl)
 //
 // Read the ZIP file.
 //
-void FL_ReadArchive (filelist_t *fl)
+void FL_ReadArchive(filelist_t *fl)
 {
-	int temp = 0;
-	unzFile zip_file;
+	SYSTEMTIME archive_time = fl->entries[fl->current_entry].time;
+	fs_zip_t *zip;
 	sys_dirent ent;
-	SYSTEMTIME archive_time;
-
-	// Save the file modification time of the current archive
-	archive_time = fl->entries[fl->current_entry].time;
+	int status;
 
 	fl->error = true;
 	fl->need_refresh = false;
@@ -552,121 +549,48 @@ void FL_ReadArchive (filelist_t *fl)
 	fl->num_entries = 0;
 	fl->current_entry = 0;
 
-	// Open the zip file.
-	if (fl->current_archive[0])
-	{
-		zip_file = FS_ZipUnpackOpenFile (fl->current_archive);
-	}
-	else
-	{
+	if (!fl->current_archive[0] || !(zip = FS_ZipOpen(fl->current_archive, NULL))) {
 		return;
 	}
 
-	if (zip_file == NULL)
-	{
-		return;
-	}
-
-	// Get the first file from the zip file.
-	if (!FS_ZipGetFirst (zip_file, &ent))
-	{
-		goto finish;
-	}
-
-	fl->error = false;
-
-	// Make sure we don't have some garbage left from the previous dir.
-	// This caused a bug where some files inside of a zip would be
-	// regarded as zip files, since the files with the same index
-	// in the parent directory were zip files.
-	memset(fl->entries, 0, sizeof(fl->entries));
-
-	// Add ".." entry to allow navigating out of archive if setting says so.
-	if (fl->show_dirup)
-	{
-		// Pointer to the current file entry.
-		filedesc_t *f = &fl->entries[fl->num_entries];
-
-		// Populate the file descriptor
+	if (fl->show_dirup) {
+		filedesc_t *f = &fl->entries[fl->num_entries++];
+		memset(f, 0, sizeof(*f));
 		f->type_index = -1;
 		f->is_directory = true;
-		snprintf(f->name, sizeof(f->name), "..");
-		f->size = 0;
+		strlcpy(f->name, "..", sizeof(f->name));
 		f->time = archive_time;
-
-		// Find friendly name.
 		FL_StripFileName(fl, f);
-
-		// Increase counter of how many files have been found.
-		fl->num_entries++;
-		if (fl->num_entries >= MAX_FILELIST_ENTRIES)
-		{
-			goto finish;
-		}
 	}
 
-	do
-	{
-		// Pointer to the current file entry.
+	for (status = FS_ZipGetFirst(zip, &ent); status > 0; status = FS_ZipGetNextFile(zip, &ent)) {
 		filedesc_t *f = &fl->entries[fl->num_entries];
-		f->type_index = -1;
 
-		// Skip current/above dir and hidden files.
-		if (!strcmp(ent.fname, ".") || !strcmp(ent.fname, "..") || ent.hidden)
-		{
-			goto skip;
+		if (!strcmp(ent.fname, ".") || !strcmp(ent.fname, "..") || ent.hidden) {
+			continue;
 		}
 
-		// Find registered type if it's not a directory.
+		memset(f, 0, sizeof(*f));
 		f->type_index = ent.directory ? -1 : FL_FindRegisteredType(fl, ent.fname);
-
-		// We're not interested in this file type since it wasn't registered.
-		if (!ent.directory && f->type_index < 0)
-		{
-			goto skip;
+		if (!ent.directory && f->type_index < 0) {
+			continue;
 		}
-
-		// We found a file that we're interested in so save the info about it
-		// in the file description structure.
+		if (!FS_FormatOSPath(f->name, sizeof(f->name), "%s%s%s", fl->current_archive, PATH_SEPARATOR, ent.fname)) {
+			continue;
+		}
 		f->is_directory = ent.directory;
-
-		// Get the full path for the file.
-		snprintf (f->name, sizeof(f->name), "%s%s%s", fl->current_archive, PATH_SEPARATOR, ent.fname);
-
 		f->size = ent.size;
-		memcpy(&f->time, &ent.time, sizeof(f->time));
-
-		// Find friendly name.
+		f->time = ent.time;
 		FL_StripFileName(fl, f);
-
-		// Increase counter of how many files have been found.
-		fl->num_entries++;
-		if (fl->num_entries >= MAX_FILELIST_ENTRIES)
-		{
+		if (++fl->num_entries == MAX_FILELIST_ENTRIES) {
 			break;
 		}
-skip:
-		// Get next filesystem entry
-		temp = FS_ZipGetNextFile (zip_file, &ent);
 	}
-	while (temp > 0);
-
+	FS_ZipClose(zip);
+	fl->error = status < 0;
 	fl->need_resort = true;
-
-finish:
-	// Close the zip file.
-	FS_ZipUnpackCloseFile (zip_file);
-
-	// Re-sort the file list if needed.
-	if (fl->need_resort)
-	{
-		FL_SortDir (fl);
-	}
-
-	// Resort might have changed this.
+	FL_SortDir(fl);
 	fl->current_entry = 0;
-
-	// Find which item to highlight in the list.
 	FL_FindHighlightEntry(fl);
 }
 #endif // WITH_ZIP
