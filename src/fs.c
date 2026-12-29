@@ -2190,7 +2190,7 @@ static qbool FS_MapPackage_IsLitPath(const char *name)
 // The server supplies the archive, so it may add map content only, and an image
 // or model only where no format of it is installed, as the loaders take the
 // first format they find. Must run before the package is linked.
-static qbool FS_MapPackage_Accept(const char *name, unsigned long size)
+static qbool FS_MapPackage_Accept(const char *name, int64_t size)
 {
 	const char *ext;
 
