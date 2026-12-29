@@ -588,8 +588,8 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inchannels, int inwidth, in
 	sc->format.width = outwidth;
 	sc->format.speed = shw->khz;
 	sc->total_length = outsamps;
-	if (inloopstart == -1)
-		sc->loopstart = inloopstart;
+	if (inloopstart == -1 || outsamps == 0) // the mixer cannot loop an empty sound
+		sc->loopstart = -1;
 	else
 		sc->loopstart = inloopstart * scale;
 
