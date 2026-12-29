@@ -1571,7 +1571,7 @@ int FS_GZipPack(char *source_path, char *destination_path)
 
 // gzread can report clean EOF for a truncated stream that fills the output
 // buffer exactly. Require a verified trailer for every concatenated member.
-static qbool FS_GZipInflate(FILE *source, FILE *dest)
+static qbool FS_GZipInflate(FILE *source, qbool (*write_block)(void *, const byte *, size_t), void *dest)
 {
 	unsigned char input[CHUNK], output[CHUNK];
 	z_stream stream = { 0 };
@@ -1605,12 +1605,17 @@ static qbool FS_GZipInflate(FILE *source, FILE *dest)
 		}
 
 		produced = sizeof(output) - stream.avail_out;
-		if (fwrite(output, 1, produced, dest) != produced) {
+		if (produced && !write_block(dest, output, produced)) {
 			break;
 		}
 	}
 
 	return inflateEnd(&stream) == Z_OK && complete;
+}
+
+static qbool FS_GZipWriteFile(void *dest, const byte *data, size_t count)
+{
+	return fwrite(data, 1, count, dest) == count;
 }
 
 int FS_GZipUnpack(char *source_path, char *destination_path)
@@ -1629,7 +1634,7 @@ int FS_GZipUnpack(char *source_path, char *destination_path)
 		return 0;
 	}
 
-	complete = FS_GZipInflate(source, dest) && !ferror(dest);
+	complete = FS_GZipInflate(source, FS_GZipWriteFile, dest) && !ferror(dest);
 	if (fclose(dest) != 0) {
 		complete = false;
 	}
@@ -1639,52 +1644,55 @@ int FS_GZipUnpack(char *source_path, char *destination_path)
 #define GZIP_MEMORY_DEFAULT   (4 * 1024 * 1024)
 #define GZIP_MEMORY_INCREMENT (2 * 1024 * 1024)
 
-void* FS_GZipUnpackToMemory(char* source_path, size_t* unpacked_length)
-{
-	byte* memory = NULL;
-	size_t actual_length = 0;
-	size_t allocated_length = 0;
-	gzFile gzip_file;
+typedef struct {
+	byte *data;
+	size_t length, capacity;
+} gzip_buffer_t;
 
-	gzip_file = gzopen(source_path, "rb");
-	if (gzip_file == NULL) {
+static qbool FS_GZipWriteMemory(void *dest, const byte *data, size_t count)
+{
+	gzip_buffer_t *buffer = dest;
+
+	if (count > PTRDIFF_MAX - buffer->length) {
+		return false;
+	}
+	if (count > buffer->capacity - buffer->length) {
+		size_t capacity = min(buffer->capacity + GZIP_MEMORY_INCREMENT, (size_t)PTRDIFF_MAX);
+		byte *grown = Q_tryrealloc(buffer->data, capacity);
+
+		if (!grown) {
+			return false;
+		}
+		buffer->data = grown;
+		buffer->capacity = capacity;
+	}
+	memcpy(buffer->data + buffer->length, data, count);
+	buffer->length += count;
+	return true;
+}
+
+void *FS_GZipUnpackToMemory(char *source_path, size_t *unpacked_length)
+{
+	FILE *source = fopen(source_path, "rb");
+	gzip_buffer_t buffer = { 0 };
+	qbool complete;
+
+	if (!source) {
 		return NULL;
 	}
 
-	// Unpack.
-	memory = Q_malloc_named(GZIP_MEMORY_DEFAULT, source_path);
-	allocated_length = GZIP_MEMORY_DEFAULT;
-	{
-		unsigned char out[CHUNK];
-		int retval; // bytes output
-
-		while ((retval = gzread(gzip_file, out, CHUNK)) > 0) {
-			if (actual_length + retval > allocated_length) {
-				// Need to increase memory buffer
-				byte* new_memory = Q_realloc_named(memory, allocated_length + GZIP_MEMORY_INCREMENT, source_path);
-
-				// Failed to reallocate, clean-up and error
-				if (new_memory == NULL) {
-					gzclose(gzip_file);
-					Q_free(memory);
-					return NULL;
-				}
-
-				// Carry on
-				memory = new_memory;
-				allocated_length = allocated_length + GZIP_MEMORY_INCREMENT;
-			}
-			memcpy(memory + actual_length, out, retval);
-			actual_length += retval;
-		}
-
-		gzclose(gzip_file);
-
-		if (unpacked_length) {
-			*unpacked_length = actual_length;
-		}
-		return memory;
+	buffer.capacity = GZIP_MEMORY_DEFAULT;
+	buffer.data = Q_tryrealloc(NULL, buffer.capacity);
+	complete = buffer.data && FS_GZipInflate(source, FS_GZipWriteMemory, &buffer) && !ferror(source);
+	if (fclose(source) != 0 || !complete) {
+		Q_free(buffer.data);
+		return NULL;
 	}
+
+	if (unpacked_length) {
+		*unpacked_length = buffer.length;
+	}
+	return buffer.data;
 }
 
 #endif // WITH_ZLIB
