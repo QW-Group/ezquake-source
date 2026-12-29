@@ -282,14 +282,13 @@ void GLM_CreateAliasModelVAO(void)
 
 	R_BindVertexArray(vao_none);
 
-	// The vertex data was (re)created, point the pose texture at it
 	{
 		GLint max_texels = 0;
 
-		if (!R_TextureReferenceIsValid(aliasmodel_pose_texture)) {
-			GL_CreateTexturesWithIdentifier(texture_type_buffer, 1, &aliasmodel_pose_texture, "aliasmodel-poses");
-			R_TextureSetFlag(aliasmodel_pose_texture, TEX_NO_TEXTUREMODE);
-		}
+		// On macOS, reusing the pose texture can keep the previous vertex buffer alive.
+		R_DeleteTexture(&aliasmodel_pose_texture);
+		GL_CreateTexturesWithIdentifier(texture_type_buffer, 1, &aliasmodel_pose_texture, "aliasmodel-poses");
+		R_TextureSetFlag(aliasmodel_pose_texture, TEX_NO_TEXTUREMODE);
 
 		glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &max_texels);
 		if (buffers.Size(r_buffer_aliasmodel_vertex_data) / 16 > (size_t)max_texels ||!GL_TexBuffer(aliasmodel_pose_texture, GL_RGBA32F, r_buffer_aliasmodel_vertex_data)) {
