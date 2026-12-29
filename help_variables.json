@@ -19553,11 +19553,11 @@
           "name": "0"
         },
         {
-          "description": "More accurate counter (Best used when LPB).",
+          "description": "Show the speed as a number, e.g. 320.",
           "name": "1"
         },
         {
-          "description": "Predicted speed (Less laggy when HPB).",
+          "description": "Show the same number followed by SPD, e.g. 320 SPD.",
           "name": "2"
         }
       ]
