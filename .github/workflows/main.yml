@@ -33,7 +33,7 @@ jobs:
             configurePreset: macos-arm64
             buildPreset: macos-arm64-release
             artifact: ezQuake.zip
-            packages: &macos-packages ["autoconf", "automake", "libtool"]
+            packages: &macos-packages ["autoconf", "autoconf-archive", "automake", "libtool"]
             container: null
           - product: ezQuake
             platform: macOS-x64

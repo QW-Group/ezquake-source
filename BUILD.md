@@ -193,6 +193,10 @@ static linking and enabling of static linking happens via parametrizing the CMak
 invocation with the vcpkg toolchain. This is done automatically by using any of the
 Windows, macOS, or the static presets.
 
+Building Speex for the client on Linux and macOS requires `autoconf-archive`
+in addition to Autoconf, Automake and Libtool. On macOS, install them with
+`brew install autoconf autoconf-archive automake libtool`.
+
 Before starting a static build, vcpkg needs to be initialized. This is done by invoking
 `bootstrap.sh` on *nix-like platforms. Depending on which [type of build](#Visual-Studio)
 is used on Windows, the `bootstrap.ps1` PowerShell script does the equivalent.
