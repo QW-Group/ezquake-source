@@ -42,8 +42,12 @@ if [ ! -e "vcpkg/.git" ]; then
         rm -rf "vcpkg"
     fi
 
-    git clone --branch "$vcpkg_version" --depth 1 https://github.com/microsoft/vcpkg.git "vcpkg"
-    if [ $? -ne 0 ]; then
+    # Release archives can pin a commit between vcpkg tags.
+    git init -q vcpkg
+    git -C vcpkg remote add origin https://github.com/microsoft/vcpkg.git
+    if ! git -C vcpkg fetch --depth 1 origin "$vcpkg_version" ||
+       ! git -C vcpkg checkout --detach FETCH_HEAD; then
+        rm -rf vcpkg
         show_error "Checkout of vcpkg failed."
     fi
 fi
