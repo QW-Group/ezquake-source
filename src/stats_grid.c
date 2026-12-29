@@ -27,6 +27,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 static hud_t* teamholdinfo;
 static hud_t* teamholdbar;
 
+static void TeamHold_ApplyItemFilter(const char *filter);
+
 stats_weight_grid_t *stats_grid = NULL;
 stats_entities_t *stats_important_ents = NULL;
 
@@ -150,41 +152,7 @@ void StatsGrid_Init(stats_weight_grid_t **grid,
 	(*grid)->hold_threshold						= hold_threshold;
 }
 
-#define STATS_MAX_IMPORTANT_ENTS	16
-
-void StatsGrid_ResetHoldItemsOrder(void)
-{
-	int i;
-
-	if (stats_important_ents == NULL)
-	{
-		return;
-	}
-
-	for (i = 0; i < stats_important_ents->count; i++)
-	{
-		stats_important_ents->list[i].order = STATS_MAX_IMPORTANT_ENTS;
-	}
-}
-
-void StatsGrid_SetHoldItemOrder(const char *item_name, int order)
-{
-	int i;
-	int len = strlen(item_name);
-
-	if (stats_important_ents == NULL)
-	{
-		return;
-	}
-
-	for (i = 0; i < stats_important_ents->count; i++)
-	{
-		if (!strncasecmp(stats_important_ents->list[i].name, item_name, len))
-		{
-			stats_important_ents->list[i].order = order;
-		}
-	}
-}
+#define STATS_MAX_IMPORTANT_ENTS	64
 
 void StatsGrid_SetHoldItemName(char *dst_name, const char *src_name, int count)
 {
@@ -224,11 +192,8 @@ void StatsGrid_InitHoldItems(void)
 	// Buffer.
 	stats_entity_t temp_ents[STATS_MAX_IMPORTANT_ENTS];
 
-	// Entities (weapons and such). cl_main.c
-	extern visentlist_t cl_visents;
-
-	// Don't create the list before we have any entities to work with.
-	if(cl_visents.count <= 0)
+	// Don't create the list before the server has sent all the baselines.
+	if(cls.state < ca_active)
 	{
 		return;
 	}
@@ -241,58 +206,67 @@ void StatsGrid_InitHoldItems(void)
 		return;
 	}
 
-	// Go through the entities and check for the important ones
-	// and save their name and location.
-	for (i = 0; i < cl_visents.count && (ents_count < STATS_MAX_IMPORTANT_ENTS); i++)
+	// Go through the baselines and check for the important entities
+	// and save their name and location. The entities that are visible
+	// now can't be used for this, any item could be picked up already.
+	for (i = 0; i < CL_MAX_EDICTS && (ents_count < STATS_MAX_IMPORTANT_ENTS); i++)
 	{
-		if(cl_visents.list[i].ent.model->modhint == MOD_PENT)
+		const entity_state_t *baseline = &cl_entities[i].baseline;
+		const model_t *model = cl.model_precache[baseline->modelindex];
+
+		if(model == NULL)
+		{
+			continue;
+		}
+
+		if(model->modhint == MOD_PENT)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "PENT", ++pent_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_QUAD)
+		else if(model->modhint == MOD_QUAD)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "QUAD", ++quad_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_RING)
+		else if(model->modhint == MOD_RING)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "RING", ++ring_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_SUIT)
+		else if(model->modhint == MOD_SUIT)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "SUIT", ++suit_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_ROCKETLAUNCHER)
+		else if(model->modhint == MOD_ROCKETLAUNCHER)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "RL", ++rl_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_LIGHTNINGGUN)
+		else if(model->modhint == MOD_LIGHTNINGGUN)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "LG", ++lg_count);
 		}
-		else if(cl_visents.list[i].ent.model->modhint == MOD_GRENADELAUNCHER)
+		else if(model->modhint == MOD_GRENADELAUNCHER)
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "GL", ++gl_count);
 		}
-		else if(!strcmp(cl_visents.list[i].ent.model->name, "progs/g_nail2.mdl"))
+		else if(!strcmp(model->name, "progs/g_nail2.mdl"))
 		{
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "SNG", ++sng_count);
 		}
-		else if (cl_visents.list[i].ent.model->modhint == MOD_MEGAHEALTH)
+		else if (model->modhint == MOD_MEGAHEALTH)
 		{
 			// Megahealth.
 			StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "MH", ++mega_count);
 		}
-		else if (cl_visents.list[i].ent.model->modhint == MOD_ARMOR)
+		else if (model->modhint == MOD_ARMOR)
 		{
-			if(cl_visents.list[i].ent.skinnum == 0)
+			if(baseline->skinnum == 0)
 			{
 				StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "GA", ++ga_count);
 			}
-			else if(cl_visents.list[i].ent.skinnum == 1)
+			else if(baseline->skinnum == 1)
 			{
 				StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "YA", ++ya_count);
 			}
-			else if(cl_visents.list[i].ent.skinnum == 2)
+			else if(baseline->skinnum == 2)
 			{
 				StatsGrid_SetHoldItemName(temp_ents[ents_count].name, "RA", ++ra_count);
 			}
@@ -308,7 +282,9 @@ void StatsGrid_InitHoldItems(void)
 		}
 
 		// Copy the position of the entity into the buffer.
-		VectorCopy(cl_visents.list[i].ent.origin, temp_ents[ents_count].origin);
+		VectorCopy(baseline->origin, temp_ents[ents_count].origin);
+
+		temp_ents[ents_count].number = i;
 
 		// Reset the team values.
 		temp_ents[ents_count].teams_hold_count[STATS_TEAM1] = 0;
@@ -347,6 +323,21 @@ void StatsGrid_InitHoldItems(void)
 		int current = strlen(stats_important_ents->list[i].name);
 		stats_important_ents->longest_name = max(current, stats_important_ents->longest_name);
 	}
+
+	if(teamholdinfo != NULL)
+	{
+		TeamHold_ApplyItemFilter(HUD_FindVar(teamholdinfo, "itemfilter")->string);
+	}
+}
+
+// The baselines also have items that the game doesn't use: the mod can turn off
+// the powerups before a match, or take items off the map when it starts. So an
+// item is only in use if the server has sent it since the start of the match.
+qbool StatsGrid_HoldItemInUse(const stats_entity_t *item)
+{
+	const centity_t *cent = &cl_entities[item->number];
+
+	return cent->sequence > cl.gamestartsequence && cent->current.modelindex == cent->baseline.modelindex;
 }
 
 void StatsGrid_InitTeamNames(stats_weight_grid_t *grid)
@@ -509,7 +500,13 @@ static int StatsGrid_CompareHoldItems(const void *it1, const void *it2)
 	const stats_entity_t *ent1 = (stats_entity_t *)it1;
 	const stats_entity_t *ent2 = (stats_entity_t *)it2;
 
-	return ent1->order - ent2->order;
+	if (ent1->order != ent2->order)
+	{
+		return ent1->order - ent2->order;
+	}
+
+	// Items of the same kind: RL, RL2, RL3.
+	return ent1->number - ent2->number;
 }
 
 void StatsGrid_SortHoldItems(void)
@@ -891,20 +888,6 @@ void StatsGrid_Gather(void)
 #define HUD_TEAMHOLDINFO_STYLE_PERCENT_BARS		1
 #define HUD_TEAMHOLDINFO_STYLE_PERCENT_BARS2	2
 
-// Team hold filters.
-static qbool teamhold_show_pent = false;
-static qbool teamhold_show_quad = false;
-static qbool teamhold_show_ring = false;
-static qbool teamhold_show_suit = false;
-static qbool teamhold_show_rl = false;
-static qbool teamhold_show_lg = false;
-static qbool teamhold_show_gl = false;
-static qbool teamhold_show_sng = false;
-static qbool teamhold_show_mh = false;
-static qbool teamhold_show_ra = false;
-static qbool teamhold_show_ya = false;
-static qbool teamhold_show_ga = false;
-
 void TeamHold_DrawBars(int x, int y, int width, int height,
 					   float team1_percent, float team2_percent,
 					   int team1_color, int team2_color,
@@ -1063,68 +1046,53 @@ void TeamHold_DrawPercentageBar(
 	}
 }
 
-static void TeamHold_OnChangeItemFilterInfo(cvar_t *var, char *s, qbool *cancel)
+// Returns the place in the filter of the first word that names the item, or -1.
+// A word names an item if it starts with the item's code, so "pentagram" is
+// PENT. Any character that isn't a letter or a digit separates the words.
+static int TeamHold_ItemFilterPlace(const char *filter, const char *item_name)
 {
-	char *start = s;
-	char *end = start;
-	int order = 0;
+	// The number in "RL2" is not a part of the code.
+	size_t code_length = strcspn(item_name, "0123456789");
+	qbool is_mega = !strncmp(item_name, "MH", code_length);
+	int place = 0;
 
-	// Parse the item filter.
-	teamhold_show_rl = Utils_RegExpMatch("RL", s);
-	teamhold_show_quad = Utils_RegExpMatch("QUAD", s);
-	teamhold_show_ring = Utils_RegExpMatch("RING", s);
-	teamhold_show_pent = Utils_RegExpMatch("PENT", s);
-	teamhold_show_suit = Utils_RegExpMatch("SUIT", s);
-	teamhold_show_lg = Utils_RegExpMatch("LG", s);
-	teamhold_show_gl = Utils_RegExpMatch("GL", s);
-	teamhold_show_sng = Utils_RegExpMatch("SNG", s);
-	teamhold_show_mh = Utils_RegExpMatch("MH", s);
-	teamhold_show_ra = Utils_RegExpMatch("RA", s);
-	teamhold_show_ya = Utils_RegExpMatch("YA", s);
-	teamhold_show_ga = Utils_RegExpMatch("GA", s);
-
-	// Reset the ordering of the items.
-	StatsGrid_ResetHoldItemsOrder();
-
-	// Trim spaces from the start of the word.
-	while (*start && *start == ' ') {
-		start++;
-	}
-
-	end = start;
-
-	// Go through the string word for word and set a
-	// rising order for each hold item based on their
-	// order in the string.
-	while (*end) {
-		if (*end != ' ') {
-			// Not at the end of the word yet.
-			end++;
+	while (*filter) {
+		if (!isalnum((unsigned char)*filter)) {
+			filter++;
 			continue;
 		}
-		else {
-			// We've found a word end.
-			char temp[256];
 
-			// Try matching the current word with a hold item
-			// and set it's ordering according to it's placement
-			// in the string.
-			strlcpy(temp, start, min(end - start, sizeof(temp)));
-			StatsGrid_SetHoldItemOrder(temp, order);
-			order++;
-
-			// Get rid of any additional spaces.
-			while (*end && *end == ' ') {
-				end++;
-			}
-
-			// Start trying to find a new word.
-			start = end;
+		if (!strncasecmp(filter, item_name, code_length) || (is_mega && !strncasecmp(filter, "MEGA", 4))) {
+			return place;
 		}
+
+		while (isalnum((unsigned char)*filter)) {
+			filter++;
+		}
+		place++;
 	}
 
-	// Order the hold items.
+	return -1;
+}
+
+static void TeamHold_ApplyItemFilter(const char *filter)
+{
+	int i;
+
+	if (stats_important_ents == NULL) {
+		return;
+	}
+
+	for (i = 0; i < stats_important_ents->count; i++) {
+		stats_important_ents->list[i].order = TeamHold_ItemFilterPlace(filter, stats_important_ents->list[i].name);
+	}
+
 	StatsGrid_SortHoldItems();
+}
+
+static void TeamHold_OnChangeItemFilterInfo(cvar_t *var, char *s, qbool *cancel)
+{
+	TeamHold_ApplyItemFilter(s);
 }
 
 void SCR_HUD_DrawTeamHoldInfo(hud_t *hud)
@@ -1198,20 +1166,12 @@ void SCR_HUD_DrawTeamHoldInfo(hud_t *hud)
 				break;
 			}
 
-			// If the item isn't of the specified type, then skip it.
-			if (!((teamhold_show_rl && !strncmp(stats_important_ents->list[i].name, "RL", 2))
-				|| (teamhold_show_quad && !strncmp(stats_important_ents->list[i].name, "QUAD", 4))
-				|| (teamhold_show_ring && !strncmp(stats_important_ents->list[i].name, "RING", 4))
-				|| (teamhold_show_pent && !strncmp(stats_important_ents->list[i].name, "PENT", 4))
-				|| (teamhold_show_suit && !strncmp(stats_important_ents->list[i].name, "SUIT", 4))
-				|| (teamhold_show_lg && !strncmp(stats_important_ents->list[i].name, "LG", 2))
-				|| (teamhold_show_gl && !strncmp(stats_important_ents->list[i].name, "GL", 2))
-				|| (teamhold_show_sng && !strncmp(stats_important_ents->list[i].name, "SNG", 3))
-				|| (teamhold_show_mh && !strncmp(stats_important_ents->list[i].name, "MH", 2))
-				|| (teamhold_show_ra && !strncmp(stats_important_ents->list[i].name, "RA", 2))
-				|| (teamhold_show_ya && !strncmp(stats_important_ents->list[i].name, "YA", 2))
-				|| (teamhold_show_ga && !strncmp(stats_important_ents->list[i].name, "GA", 2))
-				)) {
+			if (!StatsGrid_HoldItemInUse(&stats_important_ents->list[i])) {
+				continue;
+			}
+
+			// Skip the items that the filter doesn't name.
+			if (stats_important_ents->list[i].order < 0) {
 				continue;
 			}
 
