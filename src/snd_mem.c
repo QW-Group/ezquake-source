@@ -294,7 +294,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 	}
 
 // SND_ResampleStream: takes a sound stream and converts with given parameters. Limited to
-// 8-16-bit signed samples. Stereo input is mixed down for the mono sound cache.
+// 8-16-bit signed conversions and mono-to-mono/stereo-to-stereo/stereo-to-mono conversions.
 // Not an in-place algorithm.
 void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int insamps, void *out, int outrate, int outwidth, int outchannels, int resampstyle)
 {
@@ -501,7 +501,13 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 						STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out8, outrate, 0, 0)
 				}
 				else // downsample
-					STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out8, outrate, 0, 0)
+				{
+					// equal rates get here too, and need no filter
+					if (resampstyle > 1 && inrate != outrate)
+						LINEARDOWNSCALESTEREOTOMONO(in8, inrate, insamps, out8, outrate, 0, 0)
+					else
+						STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out8, outrate, 0, 0)
+				}
 			}
 			else
 			{
@@ -515,7 +521,12 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 						STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out16, outrate, 8, 0)
 				}
 				else // downsample
-					STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out16, outrate, 8, 0)
+				{
+					if (resampstyle > 1)
+						LINEARDOWNSCALESTEREOTOMONO(in8, inrate, insamps, out16, outrate, 8, 0)
+					else
+						STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out16, outrate, 8, 0)
+				}
 			}
 		}
 		else // 16-bit
@@ -530,7 +541,13 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 						STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out16, outrate, 0, 0)
 				}
 				else // downsample
-					STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out16, outrate, 0, 0)
+				{
+					// equal rates get here too, and need no filter
+					if (resampstyle > 1 && inrate != outrate)
+						LINEARDOWNSCALESTEREOTOMONO(in16, inrate, insamps, out16, outrate, 0, 0)
+					else
+						STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out16, outrate, 0, 0)
+				}
 			}
 			else 
 			{
@@ -544,7 +561,12 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 						STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out8, outrate, 0, 8)
 				}
 				else // downsample
-					STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out8, outrate, 0, 8)
+				{
+					if (resampstyle > 1)
+						LINEARDOWNSCALESTEREOTOMONO(in16, inrate, insamps, out8, outrate, 0, 8)
+					else
+						STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out8, outrate, 0, 8)
+				}
 			}
 		}
 	}
