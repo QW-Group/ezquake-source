@@ -1038,12 +1038,16 @@ target_compile_definitions(ezquake PRIVATE
         PCRE2_CODE_UNIT_WIDTH=8
 )
 
-include(FetchContent)
-FetchContent_Declare(libqwz
-    GIT_REPOSITORY https://github.com/osm/libqwz.git
-    GIT_TAG v1.0.0
-)
-FetchContent_MakeAvailable(libqwz)
+if(USE_SYSTEM_LIBS)
+    include(FetchContent)
+    FetchContent_Declare(libqwz
+        GIT_REPOSITORY https://github.com/QW-Group/libqwz.git
+        GIT_TAG v1.0.2
+    )
+    FetchContent_MakeAvailable(libqwz)
+else()
+    find_package(libqwz CONFIG REQUIRED)
+endif()
 
 target_link_libraries(ezquake PRIVATE
         $<$<BOOL:${RENDERER_MODERN_OPENGL}>:shaders_modern>
@@ -1051,7 +1055,7 @@ target_link_libraries(ezquake PRIVATE
         shaders_shared
         documentation
         git_version
-        qwz
+        libqwz::qwz
 
         ${CMAKE_DL_LIBS}
 
