@@ -518,15 +518,19 @@ static void MenuQC_Precache_Sound(void)
 static void MenuQC_Localsound(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
+	char *name;
 	int channel;
 	float volume;
 
 	if (!vm) {
 		return;
 	}
+	name = CSQCVM_Str(OFS_PARM0);
 	channel = vm->argc > 1 ? Q_ftoi(vm->globals[OFS_PARM1]) : 0;
-	volume = vm->argc > 2 ? boundf(0, vm->globals[OFS_PARM2], 1) : 1;
-	S_StartLocalSound(S_PrecacheSound(CSQCVM_Str(OFS_PARM0)), max(0, channel), volume);
+	volume = vm->argc > 2 ? vm->globals[OFS_PARM2] : 1;
+	if (name) {
+		S_LocalSoundChannel(name, max(0, channel), volume);
+	}
 }
 
 /* float() clientstate = #62 - 2 when connected, connecting or a local map loads, else 1 */

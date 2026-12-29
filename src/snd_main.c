@@ -1167,12 +1167,6 @@ static void S_SoundList_f (void)
 	S_UnlockMixer();
 }
 
-// Local channels are independent of the player's weapon and other entity sounds.
-void S_StartLocalSound(sfx_t *sfx, int channel, float volume)
-{
-	S_StartSound(SELF_SOUND_ENTITY, channel, sfx, vec3_origin, volume, 0);
-}
-
 void S_LocalSound (char *sound)
 {
 	sfx_t *sfx;
@@ -1203,6 +1197,23 @@ void S_LocalSoundWithVol(char *sound, float volume)
 	}
 
 	S_StartSoundFlags (cl.playernum+1, -1, sfx, vec3_origin, volume, 1, CHANNEL_FLAG_ANYCHANNEL);
+}
+
+// A module's local sound: unpanned, on the channels of the world entity.
+void S_LocalSoundChannel(char *sound, int channel, float volume)
+{
+	sfx_t *sfx;
+
+	if (!snd_initialized || !snd_started || s_nosound.value) {
+		return;
+	}
+
+	if (!(sfx = S_PrecacheSound(sound))) {
+		Com_Printf("S_LocalSound: can't cache %s\n", sound);
+		return;
+	}
+
+	S_StartSoundFlags(0, channel, sfx, vec3_origin, boundf(0, volume, 1), 0, CHANNEL_FLAG_NOPAN);
 }
 
 
