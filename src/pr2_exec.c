@@ -308,6 +308,24 @@ void PR2_GameClientPostThink(int spec)
 }
 
 //===========================================================================
+// GameClientRunCommand
+//===========================================================================
+qbool PR2_HasClientRunCommand(void)
+{
+	return sv_vm ? sv.mod_runs_commands : PR1_HasClientRunCommand();
+}
+
+void PR2_GameClientRunCommand(int spec, int sequence)
+{
+	if (sv_vm) {
+		VM_Call(sv_vm, 2, GAME_CLIENT_RUNCOMMAND, spec, sequence, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+	}
+	else {
+		PR1_GameClientRunCommand();
+	}
+}
+
+//===========================================================================
 // ClientCmd return false on unknown command
 //===========================================================================
 qbool PR2_ClientCmd(void)

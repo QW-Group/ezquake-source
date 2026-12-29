@@ -151,6 +151,10 @@ typedef struct
 
 	entity_state_t static_entities[MAX_STATIC_ENTITIES];
 	int            static_entity_count;
+
+	qbool		mod_runs_commands;	// set by the mod with EnableRunClientCommand
+	qbool		in_player_move;		// the state in pmove is in use, no other move can start
+	struct client_s	*run_client;	// whose command the mod is running, NULL when none
 #ifdef SV_HAS_CSQC
 	unsigned int	csqcchecksum;
 #endif
@@ -317,6 +321,7 @@ typedef struct client_s
 	struct sv_rd_state_s *rd;            // RD-only pending entity state and resend history.
 
 	usercmd_t		lastcmd;			// for filling in big drops and partial predictions
+	int				lastcmd_sequence;
 	double			localtime;			// of last message
 	qbool			jump_held;
 
@@ -1037,6 +1042,7 @@ void SV_AddGravity (edict_t *ent, float scale);
 qbool SV_RunThink (edict_t *ent);
 void SV_Physics_Toss (edict_t *ent);
 void SV_RunNewmis (void);
+void SV_RunPlayerPhysics (edict_t *ent, usercmd_t *ucmd, int msec);
 void SV_RunNQNewmis (void);
 void SV_Impact (edict_t *e1, edict_t *e2);
 void SV_SetMoveVars(void);

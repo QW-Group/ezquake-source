@@ -178,11 +178,13 @@ extern func_t mod_ChatMessage;
 extern func_t mod_SpectatorConnect, mod_SpectatorDisconnect, mod_SpectatorThink;
 extern func_t GE_ClientCommand, GE_PausedTic, GE_ShouldPause;
 extern func_t mod_ParseClientCommand;
+extern func_t mod_RunClientCommand;
 
 extern int fofs_items2; // ZQ_ITEMS2 extension
 extern int fofs_vw_index;	// ZQ_VWEP
 extern int fofs_movement;
 extern int fofs_gravity, fofs_maxspeed;
+extern int fofs_pmove_flags;
 extern int fofs_hideentity;
 extern int fofs_trackent;
 extern int fofs_visibility;
@@ -196,6 +198,20 @@ extern int fofs_emiteffectnum;
 #define EdictFieldVector(ed, fieldoffset) ((eval_t *)((byte *)(ed)->v + (fieldoffset)))->vector
 
 void PR_RunError (char *error, ...);
+
+// a global the server shares with the mod by name
+typedef struct
+{
+	char	*name;
+	etype_t	type;		// ev_float or ev_vector
+	float	**pointer;	// where the server keeps the address of the global
+	vec3_t	own;		// what it points to while the mod does not have the global
+} namedglobal_t;
+
+void PR_ClearNamedGlobals(void);
+namedglobal_t *PR_FindNamedGlobal(const char *name);
+void PR_SetClientInput(const usercmd_t *ucmd, int sequence);
+int PR_GetClientInput(usercmd_t *ucmd);
 
 void ED_PrintEdicts (void);
 void ED_PrintNum (int ent);
@@ -233,6 +249,8 @@ void PR1_GameClientConnect(int spec);
 void PR1_GamePutClientInServer(int spec);
 void PR1_GameClientPreThink(int spec);
 void PR1_GameClientPostThink(int spec);
+void PR1_FindNamedGlobals(void);
+void PR1_GameClientRunCommand(void);
 qbool PR1_ClientSay(int isTeamSay, char *message);
 void PR1_PausedTic(float duration);
 qbool PR1_ClientCmd(void);
@@ -245,6 +263,7 @@ qbool PR1_ParseClientCmd(const char *text);
 #define PR1_UserInfoChanged(after) (0) // PR1 does not really have it,
                                   // we have mod_UserInfo_Changed but it is slightly different.
 #define PR1_LoadEnts ED_LoadFromFile
+#define PR1_HasClientRunCommand() (mod_RunClientCommand != 0)
 #define PR1_EdictThink PR_ExecuteProgram
 #define PR1_EdictTouch PR_ExecuteProgram
 #define PR1_EdictBlocked PR_ExecuteProgram
@@ -269,6 +288,8 @@ qbool PR1_ParseClientCmd(const char *text);
 	#define PR_GamePutClientInServer PR1_GamePutClientInServer
 	#define PR_GameClientPreThink PR1_GameClientPreThink
 	#define PR_GameClientPostThink PR1_GameClientPostThink
+	#define PR_HasClientRunCommand PR1_HasClientRunCommand
+	#define PR_GameClientRunCommand(spec, sequence) PR1_GameClientRunCommand()
 	#define PR_ClientSay PR1_ClientSay
 	#define PR_PausedTic PR1_PausedTic
 	#define PR_ClientCmd PR1_ClientCmd
