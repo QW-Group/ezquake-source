@@ -1360,6 +1360,50 @@ void PR1_GameClientPostThink(int spec)
 
 //=============================================================================
 
+// where a client command is written to and read from
+static struct {
+	float *timelength; // seconds
+	float *angles;
+	float *movevalues; // forward, side, up
+	float *buttons;
+	float *impulse;
+	float *sequence;
+} client_input;
+
+static namedglobal_t named_globals[] = {
+	{ "input_timelength", ev_float, &client_input.timelength },
+	{ "input_angles", ev_vector, &client_input.angles },
+	{ "input_movevalues", ev_vector, &client_input.movevalues },
+	{ "input_buttons", ev_float, &client_input.buttons },
+	{ "input_impulse", ev_float, &client_input.impulse },
+	{ "input_sequence", ev_float, &client_input.sequence },
+};
+
+void PR_ClearNamedGlobals(void)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_LEN(named_globals); i++) {
+		VectorClear(named_globals[i].own);
+		*named_globals[i].pointer = named_globals[i].own;
+	}
+}
+
+namedglobal_t *PR_FindNamedGlobal(const char *name)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_LEN(named_globals); i++) {
+		if (!strcmp(named_globals[i].name, name)) {
+			return &named_globals[i];
+		}
+	}
+
+	return NULL;
+}
+
+//=============================================================================
+
 qbool PR1_ClientSay(int isTeamSay, char *message)
 {
 	qbool ret = false;

@@ -65,6 +65,7 @@ static intptr_t EXT_globalstat(intptr_t *args);
 static intptr_t EXT_QCRequestArg(intptr_t *args);
 #endif
 static intptr_t EXT_SkipEntityPhysics(intptr_t *args);
+static intptr_t EXT_MapGlobal(intptr_t *args);
 static intptr_t EXT_MapExtFieldPtr(intptr_t *args);
 static intptr_t EXT_SetExtFieldPtr(intptr_t *args);
 static intptr_t EXT_GetExtFieldPtr(intptr_t *args);
@@ -88,6 +89,7 @@ struct
 	{"qcrequestarg",		EXT_QCRequestArg},
 #endif
 	{"SkipEntityPhysics",	EXT_SkipEntityPhysics},
+	{"map_global",		EXT_MapGlobal},
 };
 ext_syscall_t ext_syscall_tbl[256];
 
@@ -2182,6 +2184,34 @@ intptr_t EXT_SkipEntityPhysics(intptr_t *args)
 
 	EDICT_NUM(entnum)->e.lastruntime = sv.time;
 	return 0;
+}
+
+// map_global(name, type, address): tells the server where the mod keeps a global.
+// Returns 1, 0 for a name the server does not know, -1 when refused.
+static intptr_t EXT_MapGlobal(intptr_t *args)
+{
+	const char *name = VM_ArgPtr(args[1]);
+	namedglobal_t *global = name ? PR_FindNamedGlobal(name) : NULL;
+	int type = (int)args[2];
+	size_t size;
+
+	if (!global) {
+		return 0;
+	}
+
+	if (type != (global->type == ev_vector ? F_VECTOR : F_FLOAT)) {
+		Con_Printf("map_global: wrong type for %s\n", name);
+		return -1;
+	}
+
+	size = global->type == ev_vector ? sizeof(vec3_t) : sizeof(float);
+	if (!args[3] || (args[3] & (sizeof(float) - 1)) || (sv_vm->type != VMI_NATIVE && (unsigned int)args[3] > sv_vm->dataMask - size)) {
+		Con_Printf("map_global: bad address for %s\n", name);
+		return -1;
+	}
+
+	*global->pointer = VM_ArgPtr(args[3]);
+	return 1;
 }
 
 // To prevent mods from hardcoding field offsets which would cause engine incompatibilities.

@@ -347,6 +347,7 @@ void SV_ShutdownGame(void)
 		PR_GameShutDown();
 	}
 	PR_UnLoadProgs();
+	PR_ClearNamedGlobals();
 
 	if (sv.edicts)
 	{

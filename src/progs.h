@@ -197,6 +197,18 @@ extern int fofs_emiteffectnum;
 
 void PR_RunError (char *error, ...);
 
+// a global the server shares with the mod by name
+typedef struct
+{
+	char	*name;
+	etype_t	type;		// ev_float or ev_vector
+	float	**pointer;	// where the server keeps the address of the global
+	vec3_t	own;		// what it points to while the mod does not have the global
+} namedglobal_t;
+
+void PR_ClearNamedGlobals(void);
+namedglobal_t *PR_FindNamedGlobal(const char *name);
+
 void ED_PrintEdicts (void);
 void ED_PrintNum (int ent);
 
