@@ -1912,9 +1912,12 @@ static void NQP_Process (void)
 		if (cmd == svc_killedmonster || cmd == svc_foundsecret || cmd == svc_sellscreen)
 			nqp_expect = 1;
 		else if (cmd == svc_updatestat) {
-			NQP_Skip (1);
-			MSG_WriteByte (&sv.reliable_datagram, svc_updatestatlong);
-			nqp_expect = 5;
+			// Keep the opcode, stat index and long value in the same reliable batch.
+			if (nqp_buf.cursize < 6)
+				goto waitformore;
+			nqp_buf_data[0] = svc_updatestatlong;
+			SV_QueueReliableBroadcast(nqp_buf_data, 6);
+			NQP_Skip (6);
 		}
 		else if (cmd == svc_print) {
 			byte *p = (byte *)memchr (nqp_buf_data + 1, 0, nqp_buf.cursize - 1);

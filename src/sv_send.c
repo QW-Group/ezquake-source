@@ -1696,15 +1696,16 @@ static void SV_FlushReliableDatagram (void)
 	SZ_Clear (&sv.reliable_datagram);
 }
 
-/*
-=======================
-SV_QueueFullClientUpdate
+// Queue one complete message, keeping batches below the smallest client buffer.
+void SV_QueueReliableBroadcast(const void *data, int length)
+{
+	if (sv.reliable_datagram.cursize + length >= MIN_MTU)
+		SV_FlushReliableDatagram();
 
-Appends a complete client roster update to the shared reliable staging buffer.
-Flushes the current batch first to keep roster-generated batches strictly
-below the smallest client reliable buffer size.
-=======================
-*/
+	SZ_Write(&sv.reliable_datagram, data, length);
+}
+
+// Queue the entire roster update for one client as a single message.
 static void SV_QueueFullClientUpdate (client_t *client)
 {
 	byte data[MAX_MSGLEN];
@@ -1713,10 +1714,7 @@ static void SV_QueueFullClientUpdate (client_t *client)
 	SZ_Init(&msg, data, sizeof(data));
 	SV_FullClientUpdate(client, &msg);
 
-	if (sv.reliable_datagram.cursize + msg.cursize >= MIN_MTU)
-		SV_FlushReliableDatagram();
-
-	SZ_Write(&sv.reliable_datagram, msg.data, msg.cursize);
+	SV_QueueReliableBroadcast(msg.data, msg.cursize);
 }
 
 // The size of the entry at entry: the length the receiver holds, then the key and a zero.
