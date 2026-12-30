@@ -211,26 +211,15 @@ void PF2_precache_sound(char *s)
 
 void PF2_precache_model(char *s)
 {
-	int 	i;
-
 	if (sv.state != ss_loading)
 		PR2_RunError("PF_Precache_*: Precache can only be done in spawn "
 		             "functions");
 
 	PR2_CheckEmptyString(s);
 
-	for (i = 0; i < MAX_MODELS; i++)
-	{
-		if (!sv.model_precache[i])
-		{
-			sv.model_precache[i] = s;
-			return;
-		}
-		if (!strcmp(sv.model_precache[i], s))
-			return;
+	if (!SV_PrecacheModel(s)) {
+		PR2_RunError("PF_precache_model: overflow");
 	}
-
-	PR2_RunError ("PF_precache_model: overflow");
 }
 
 intptr_t PF2_precache_vwep_model(char *s)

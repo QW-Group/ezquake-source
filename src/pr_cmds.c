@@ -328,7 +328,7 @@ void PF_setsize (void)
 PF_setmodel
  
 setmodel(entity, model)
-Also sets size, mins, and maxs for inline bmodels
+Also sets bounds for inline models and NetQuake entities.
 =================
 */
 static void PF_setmodel (void)
@@ -351,32 +351,27 @@ ok:
 	e->v->model = G_INT(OFS_PARM1);
 	e->v->modelindex = i;
 
-// if it is an inline model, get the size information for it
-	if (m[0] == '*')
-	{
-		mod = CM_InlineModel (m);
-		VectorCopy (mod->mins, e->v->mins);
-		VectorCopy (mod->maxs, e->v->maxs);
-		VectorSubtract (mod->maxs, mod->mins, e->v->size);
-		SV_LinkEdict (e, false);
+	if (m[0] == '*') {
+		mod = CM_InlineModel(m);
 	}
-	else if (pr_nqprogs)
-	{
-		// hacks to make NQ progs happy
-		if (!strcmp(PR1_GetString(e->v->model), "maps/b_explob.bsp"))
-		{
-			VectorClear (e->v->mins);
-			VectorSet (e->v->maxs, 32, 32, 64);
-		}
-		else
-		{
-			// FTE does this, so we do, too; I'm not sure if it makes a difference
-			VectorSet (e->v->mins, -16, -16, -16);
-			VectorSet (e->v->maxs, 16, 16, 16);
-		}
-		VectorSubtract (e->v->maxs, e->v->mins, e->v->size);
-		SV_LinkEdict (e, false);
+	else if (pr_nqprogs) {
+		mod = sv.models[i];
 	}
+	else {
+		// QuakeWorld mods set their own bounds on external models.
+		return;
+	}
+
+	if (mod) {
+		VectorCopy(mod->mins, e->v->mins);
+		VectorCopy(mod->maxs, e->v->maxs);
+	}
+	else {
+		VectorSet(e->v->mins, -16, -16, -16);
+		VectorSet(e->v->maxs, 16, 16, 16);
+	}
+	VectorSubtract(e->v->maxs, e->v->mins, e->v->size);
+	SV_LinkEdict(e, false);
 }
 
 /*
@@ -1486,7 +1481,6 @@ void PF_precache_sound (void)
 void PF_precache_model (void)
 {
 	char	*s;
-	int		i;
 
 	if (sv.state != ss_loading)
 		PR_RunError ("PF_Precache_*: Precache can only be done in spawn functions");
@@ -1495,17 +1489,9 @@ void PF_precache_model (void)
 	G_INT(OFS_RETURN) = G_INT(OFS_PARM0);
 	PR_CheckEmptyString (s);
 
-	for (i=0 ; i<MAX_MODELS ; i++)
-	{
-		if (!sv.model_precache[i])
-		{
-			sv.model_precache[i] = s;
-			return;
-		}
-		if (!strcmp(sv.model_precache[i], s))
-			return;
+	if (!SV_PrecacheModel(s)) {
+		PR_RunError("PF_precache_model: overflow");
 	}
-	PR_RunError ("PF_precache_model: overflow");
 }
 
 static void PF_precache_vwep_model (void)

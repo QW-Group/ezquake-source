@@ -72,6 +72,27 @@ int SV_ModelIndex (char *name)
 	return i;
 }
 
+qbool SV_PrecacheModel(char *name)
+{
+	int i;
+
+	for (i = 0; i < MAX_MODELS && sv.model_precache[i]; i++) {
+		if (!strcmp(sv.model_precache[i], name)) {
+			return true;
+		}
+	}
+	if (i == MAX_MODELS) {
+		return false;
+	}
+
+	sv.model_precache[i] = name;
+	// SV_SpawnServer already installed the world and its inline models.
+	if (i > 1 && name[0] != '*' && !strcasecmp(COM_FileExtension(name), "bsp")) {
+		sv.models[i] = CM_LoadExternalModel(name);
+	}
+	return true;
+}
+
 /*
 ================
 SV_FlushSignon
