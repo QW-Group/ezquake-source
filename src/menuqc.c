@@ -61,6 +61,7 @@ typedef struct menuqc_s {
 
 	qbool linked; // took the menu with setkeydest(2)
 	byte keysdown[256]; // engine keys whose key-down the module got
+	qbool keypress; // inside such a call, until MenuQC_TakeKeyPress
 	float mouse_last_x, mouse_last_y; // pointer at the last frame
 
 	char *commands[CSQCVM_MAX_COMMANDS]; // registered by the module
@@ -321,6 +322,7 @@ static qbool MenuQC_Call(int fnum, float *ret)
 {
 	qbool ok = MenuQC_Run(fnum, ret);
 
+	s_menu.keypress = false; // a reload below calls the module again
 	if (Rulesets_ReloadPending() && s_menu.ruleset_reloads < MENUQC_RULESET_RELOADS) {
 		s_menu.ruleset_reloads++;
 		Rulesets_ReloadCheck();
@@ -648,6 +650,14 @@ qbool MenuQC_Running(void)
 	return s_menu.executing;
 }
 
+qbool MenuQC_TakeKeyPress(void)
+{
+	qbool keypress = s_menu.keypress;
+
+	s_menu.keypress = false;
+	return keypress;
+}
+
 qbool MenuQC_DrawBlocked(void)
 {
 	return PR1VM_Active() == &s_menu.vm && !s_menu.drawing;
@@ -770,8 +780,11 @@ qbool MenuQC_KeyEvent(int key, int unichar, qbool down)
 		Con_ToggleConsole_f();
 		return true;
 	}
+	// Not for the repeats of a held key, nor for scrolling.
+	s_menu.keypress = !keydown[key] && key != K_MWHEELUP && key != K_MWHEELDOWN;
 	s_menu.keysdown[key] = 1;
 	MenuQC_SendKey(true, key, in_builtinkeymap.value ? unichar : 0);
+	s_menu.keypress = false;
 	return true;
 }
 
