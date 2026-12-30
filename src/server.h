@@ -1088,6 +1088,7 @@ void SV_BroadcastPrintf(int level, char *fmt, ...);
 #define BPRINT_QTVONLY       (1<<2) // if broad cast print goes to demo, then it will be only qtv sream, but not file
 #define BPRINT_IGNORECONSOLE (1<<3) // broad cast print will not be put in server console
 void SV_BroadcastPrintfEx (int level, int flags, char *fmt, ...);
+void SV_QueueReliableBroadcast(const void *data, int length);
 void SV_BroadcastCommand (char *fmt, ...);
 // Queues a key for a receiver that holds a value of held characters for it, where the serverinfo
 // holds one of now, 0 for none; a queued key keeps its held and moves only when it changes side.
