@@ -116,6 +116,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 	{ \
 		scale = outrate / (double)inrate; \
 		infrac = floor(scale * 65536); \
+		outsamps = insamps / (inrate / (double)outrate); \
 		inaccum = 0; \
 		insamps--; \
 		outsampleft = 0; \
@@ -129,6 +130,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 				outsampleft += (infrac - inaccum) * (*in); \
 				*out = outsampleft >> (16 - outlshift + outrshift); \
 				out++; \
+				outsamps--; \
 				outsampleft = inaccum * (*in); \
 			} \
 			else \
@@ -137,13 +139,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 			insamps--; \
 		} \
 		outsampleft += (0xFFFF - inaccum) * (*in);\
-		*out = outsampleft >> (16 - outlshift + outrshift); \
+		if (outsamps > 0) \
+			*out = outsampleft >> (16 - outlshift + outrshift); \
 	}
 
 #define LINEARDOWNSCALESTEREO(in, inrate, insamps, out, outrate, outlshift, outrshift) \
 	{ \
 		scale = outrate / (double)inrate; \
 		infrac = floor(scale * 65536); \
+		outsamps = insamps / (inrate / (double)outrate); \
 		inaccum = 0; \
 		insamps--; \
 		outsampleft = 0; \
@@ -160,6 +164,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 				out[0] = outsampleft >> (16 - outlshift + outrshift); \
 				out[1] = outsampright >> (16 - outlshift + outrshift); \
 				out += 2; \
+				outsamps--; \
 				outsampleft = inaccum * in[0]; \
 				outsampright = inaccum * in[1]; \
 			} \
@@ -173,14 +178,18 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 		} \
 		outsampleft += (0xFFFF - inaccum) * in[0];\
 		outsampright += (0xFFFF - inaccum) * in[1];\
-		out[0] = outsampleft >> (16 - outlshift + outrshift); \
-		out[1] = outsampright >> (16 - outlshift + outrshift); \
+		if (outsamps > 0) \
+		{ \
+			out[0] = outsampleft >> (16 - outlshift + outrshift); \
+			out[1] = outsampright >> (16 - outlshift + outrshift); \
+		} \
 	}
 
 #define LINEARDOWNSCALESTEREOTOMONO(in, inrate, insamps, out, outrate, outlshift, outrshift) \
 	{ \
 		scale = outrate / (double)inrate; \
 		infrac = floor(scale * 65536); \
+		outsamps = insamps / (inrate / (double)outrate); \
 		inaccum = 0; \
 		insamps--; \
 		outsampleft = 0; \
@@ -194,6 +203,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 				outsampleft += (infrac - inaccum) * ((in[0] + in[1]) >> 1); \
 				*out = outsampleft >> (16 - outlshift + outrshift); \
 				out++; \
+				outsamps--; \
 				outsampleft = inaccum * ((in[0] + in[1]) >> 1); \
 			} \
 			else \
@@ -202,7 +212,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 			insamps--; \
 		} \
 		outsampleft += (0xFFFF - inaccum) * ((in[0] + in[1]) >> 1);\
-		*out = outsampleft >> (16 - outlshift + outrshift); \
+		if (outsamps > 0) \
+			*out = outsampleft >> (16 - outlshift + outrshift); \
 	}
 
 #define STANDARDRESCALE(in, inrate, insamps, out, outrate, outlshift, outrshift) \
