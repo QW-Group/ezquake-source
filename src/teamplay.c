@@ -2297,6 +2297,7 @@ unsigned int tookflags = default_tookflags;
 unsigned int pointflags = default_pointflags;
 byte tookpriorities[NUM_ITEMFLAGS];
 byte pointpriorities[NUM_ITEMFLAGS];
+static byte pkpriorities[NUM_ITEMFLAGS]; // tp_pickup only filters, its order decides nothing
 
 static void DumpFlagCommand(FILE *f, char *name, unsigned int flags, unsigned int default_flags)
 {
@@ -2361,8 +2362,17 @@ static void FlagCommand(unsigned int* flags, unsigned int defaultflags)
 	unsigned int flag;
 	char* p, str[255] = { 0 };
 	qbool removeflag = false;
-	byte *priorities = (flags == &tookflags) ? tookpriorities : pointpriorities;
-	qbool use_priorities = (flags == &tookflags) ? tp_tookpriorities.integer : tp_pointpriorities.integer;
+	byte *priorities = pkpriorities;
+	qbool use_priorities = false;
+
+	if (flags == &tookflags) {
+		priorities = tookpriorities;
+		use_priorities = tp_tookpriorities.integer;
+	}
+	else if (flags == &pointflags) {
+		priorities = pointpriorities;
+		use_priorities = tp_pointpriorities.integer;
+	}
 
 	c = Cmd_Argc();
 	if (c == 1) {
