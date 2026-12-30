@@ -47,6 +47,7 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "removeinstant", MENUQC_BUILTIN_REMOVEINSTANT },
 	{ "findentityfield", MENUQC_BUILTIN_FINDENTITYFIELD },
 	{ "entityfieldref", MENUQC_BUILTIN_ENTITYFIELDREF },
+	{ "openurl", MENUQC_BUILTIN_OPENURL },
 	{ NULL, 0 }
 };
 
@@ -491,6 +492,67 @@ static void MenuQC_Clipboard_Get(void)
 	SDL_free(text);
 }
 
+// The system opens files and programs by address too, so only the web, and only the
+// characters an address may have.
+static qbool MenuQC_IsWebAddress(const char *url)
+{
+	const char *host;
+
+	if (!strncasecmp(url, "https://", 8)) {
+		host = url + 8;
+	}
+	else if (!strncasecmp(url, "http://", 7)) {
+		host = url + 7;
+	}
+	else {
+		return false;
+	}
+	if (!isalnum((byte)*host) && *host != '[') {
+		return false;
+	}
+	// A name before the host makes one site look like another: https://a.example@b.example
+	if (host[strcspn(host, "/?#@")] == '@') {
+		return false;
+	}
+	for (; *url; url++) {
+		if (*url <= ' ' || *url > '~' || strchr("\"<>\\^`{|}", *url)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+ float(string url) openurl = #0
+ Opens an http or https address in the user's browser. Only while the module is told of a
+ key or a click, and once for each, so no page opens by itself. True when the system took
+ the address, which doesn't tell that the page loaded.
+*/
+static void MenuQC_Openurl(void)
+{
+	pr1vm_t *vm = CSQCVM_Active();
+	const char *url;
+
+	if (!vm) {
+		return;
+	}
+	vm->globals[OFS_RETURN] = 0;
+	url = CSQCVM_Str(OFS_PARM0);
+	if (!url || !MenuQC_IsWebAddress(url)) {
+		Con_DPrintf("openurl: not a web address\n");
+		return;
+	}
+	if (!MenuQC_TakeKeyPress()) {
+		Con_DPrintf("openurl: only for a key or a click\n");
+		return;
+	}
+	if (!SDL_OpenURL(url)) {
+		Con_Printf("openurl: %s\n", SDL_GetError());
+		return;
+	}
+	vm->globals[OFS_RETURN] = 1;
+}
+
 /*
  string(string sample) precache_sound = #29
  Loads the sound from the game's search path, which includes the sounds of a mounted
@@ -597,6 +659,7 @@ void MenuQC_RegisterBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 602, (builtin_t)MenuQC_Getkeydest); // #602 float() getkeydest
 	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_CLIPBOARD_SET, (builtin_t)MenuQC_Clipboard_Set); // #0 void(float cliptype, string text) clipboard_set
 	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_CLIPBOARD_GET, (builtin_t)MenuQC_Clipboard_Get); // #0 void(float cliptype) clipboard_get
+	PR1VM_RegisterBuiltin(vm, MENUQC_BUILTIN_OPENURL, (builtin_t)MenuQC_Openurl); // #0 float(string url) openurl
 	MenuQC_RegisterFileBuiltins(vm);
 	MenuQC_RegisterServerListBuiltins(vm);
 	MenuQC_RegisterWebBuiltins(vm);
