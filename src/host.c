@@ -730,7 +730,7 @@ void Host_Init (int argc, char **argv, size_t default_memsize)
 	CL_InitServerinfo ();
 
 	host_memsize = COM_HunkSize(default_memsize);
-	host_membase = Q_malloc(host_memsize);
+	host_membase = Q_calloc(1, host_memsize);
 	Memory_Init(host_membase, host_memsize);
 
 	Cbuf_Init ();

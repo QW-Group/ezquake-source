@@ -4501,7 +4501,7 @@ void Host_Init (int argc, char **argv, size_t default_memsize)
 	COM_InitArgv (argc, argv);
 
 	memsize = COM_HunkSize(default_memsize);
-	Memory_Init(Q_malloc(memsize), memsize);
+	Memory_Init(Q_calloc(1, memsize), memsize);
 
 	Cbuf_Init ();
 	Cmd_Init ();
