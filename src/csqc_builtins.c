@@ -2396,25 +2396,25 @@ static void CSQC_Bufstr_Free(void)
 }
 
 /*
- void(string soundname, optional float channel, optional float volume) localsound = #177
- The channel is ignored; volume is 0..1 (default 1).
+ void(string soundname, optional float channel, optional float volume) localsound = #177, #65 in the menu
+ Channel 0 never replaces a sound, any other replaces the one on it; volume is 0..1 (default 1).
 */
 static void CSQC_Localsound(void)
 {
 	pr1vm_t *vm = CSQCVM_Active();
 	qbool (*allow)(const char *name);
-	float *g;
 	char *name;
-	float vol;
+	int channel;
+	float volume;
 	if (!vm) {
 		return;
 	}
-	g = vm->globals;
-	name = CSQC_Client_GetString(vm, *(int *)&g[OFS_PARM0]);
-	vol = (vm->argc > 2) ? g[OFS_PARM0 + 6] : 1;
+	name = CSQCVM_Str(OFS_PARM0);
+	channel = vm->argc > 1 ? Q_ftoi(vm->globals[OFS_PARM1]) : 0;
+	volume = vm->argc > 2 ? vm->globals[OFS_PARM2] : 1;
 	allow = CSQCVM_Rules(vm)->allow_sound;
-	if (name && name[0] && (!allow || allow(name))) {
-		S_LocalSoundWithVol(name, vol);
+	if (name && (!allow || allow(name))) {
+		S_LocalSoundChannel(name, channel, volume);
 	}
 }
 
@@ -8479,6 +8479,7 @@ void CSQCVM_RegisterMenuBuiltins(pr1vm_t *vm)
 	PR1VM_RegisterBuiltin(vm, 58, (builtin_t)CSQC_Tokenize); // #58 float(string s) tokenize
 	PR1VM_RegisterBuiltin(vm, 59, (builtin_t)CSQC_Argv); // #59 string(float n) argv
 	PR1VM_RegisterBuiltin(vm, 60, (builtin_t)CSQC_Isserver); // #60 float() isserver
+	PR1VM_RegisterBuiltin(vm, 65, (builtin_t)CSQC_Localsound); // #65 void(string sample, optional float channel, optional float volume) localsound
 	PR1VM_RegisterBuiltin(vm, 66, (builtin_t)CSQC_Getmousepos); // #66 vector() getmousepos
 	PR1VM_RegisterBuiltin(vm, 67, (builtin_t)CSQC_Gettimef); // #67 float(optional float timer) gettime
 	PR1VM_RegisterBuiltin(vm, 70, (builtin_t)CSQC_Mod); // #70 float(float a, float n) mod
