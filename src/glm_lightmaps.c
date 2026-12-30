@@ -65,18 +65,18 @@ qbool GLM_CompileLightmapComputeProgram(void)
 	return R_ProgramReady(r_program_lightmap_compute);
 }
 
-static void GLM_UploadComputeLightmapArrays(int i)
+static void GLM_UploadComputeLightmap(int i, const compute_lightmap_t* lm)
 {
 	GL_TexSubImage3D(
 		0, lightmap_source_array, 0, 0, 0, i,
 		LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
-		lightmaps[i].sourcedata
+		lm->sourcedata
 	);
 
 	GL_TexSubImage3D(
 		0, lightmap_data_array, 0, 0, 0, i,
 		LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, 1, GL_RGBA_INTEGER, GL_INT,
-		lightmaps[i].computeData
+		lm->computeData
 	);
 }
 
@@ -84,7 +84,6 @@ static void GLM_UploadComputeLightmapArrays(int i)
 // created when hardware lighting is used, and must be filled if it was enabled later on.
 static void GLM_CreateComputeLightmapArrays(void)
 {
-	lightmap_compute_arrays_current = true;
 	if (R_TextureReferenceIsValid(lightmap_source_array) && lightmap_compute_depth >= lightmap_array_size) {
 		return;
 	}
@@ -113,6 +112,22 @@ static void GLM_CreateComputeLightmapArrays(void)
 	lightmap_compute_depth = lightmap_array_size;
 }
 
+// Reuse one pair of compute inputs across all layers.
+static void GLM_PrepareComputeLightmaps(void)
+{
+	compute_lightmap_t* lm;
+	int i;
+
+	GLM_CreateComputeLightmapArrays();
+	lm = Q_malloc(sizeof(*lm));
+	for (i = 0; i < lightmap_array_size && lightmaps[i].allocated[0]; ++i) {
+		R_BuildComputeLightmap(i, lm);
+		GLM_UploadComputeLightmap(i, lm);
+	}
+	Q_free(lm);
+	lightmap_compute_arrays_current = true;
+}
+
 void GLM_ComputeLightmaps(void)
 {
 	int i, start;
@@ -122,10 +137,7 @@ void GLM_ComputeLightmaps(void)
 	}
 
 	if (!lightmap_compute_arrays_current) {
-		GLM_CreateComputeLightmapArrays();
-		for (i = 0; i < lightmap_array_size && lightmaps[i].allocated[0]; ++i) {
-			GLM_UploadComputeLightmapArrays(i);
-		}
+		GLM_PrepareComputeLightmaps();
 	}
 
 	if (!R_BufferReferenceIsValid(r_buffer_brushmodel_lightstyles_ssbo)) {
@@ -196,7 +208,7 @@ void GLM_CreateLightmapTextures(void)
 
 	lightmap_compute_arrays_current = false;
 	if (R_HardwareLighting()) {
-		GLM_CreateComputeLightmapArrays();
+		GLM_PrepareComputeLightmaps();
 	}
 
 	if (R_TextureReferenceIsValid(lightmap_texture_array) && lightmap_depth >= lightmap_array_size) {
@@ -263,10 +275,6 @@ void GLM_BuildLightmap(int i)
 		0, lightmap_texture_array, 0, 0, 0, i, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, 1, format, type,
 		lightmaps[i].rawdata
 	);
-
-	if (lightmap_compute_arrays_current) {
-		GLM_UploadComputeLightmapArrays(i);
-	}
 }
 
 void GLM_UploadLightmap(int textureUnit, int lightmapnum)
