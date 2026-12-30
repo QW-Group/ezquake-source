@@ -42,7 +42,6 @@ void GLC_StateBeginMD3Draw(float alpha, qbool textured, qbool weapon, qbool addi
 void R_StateBeginDrawAliasModel(const entity_t* e, aliashdr_t* paliashdr);
 
 // gl_mesh.c
-void R_AliasModelPopulateVBO(model_t* mod, vbo_model_vert_t* aliasModelBuffer, int position);
 void R_CreateAliasModelVBO(void);
 
 void GLC_StateBeginAliasPowerupShell(qbool weapon);

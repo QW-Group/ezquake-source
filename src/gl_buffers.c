@@ -229,12 +229,9 @@ static qbool GL_CreateFixedBuffer(r_buffer_id id, buffertype_t type, const char*
 		tripleBuffer = false;
 	}
 	else if (usage == bufferusage_reuse_many_frames) {
-		storageFlags = GL_MAP_WRITE_BIT;
+		// With no initial data the caller fills the buffer in sections.
+		storageFlags = data ? GL_MAP_WRITE_BIT : GL_DYNAMIC_STORAGE_BIT;
 		useStorage = GL_Available(glBufferStorage);
-		if (!data) {
-			Sys_Error("Buffer %s flagged as constant but no initial data", name);
-			return false;
-		}
 	}
 	else if (usage == bufferusage_constant_data) {
 		storageFlags = (data ? 0 : GL_DYNAMIC_STORAGE_BIT);

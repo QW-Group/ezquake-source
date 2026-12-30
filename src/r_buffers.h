@@ -5,7 +5,6 @@
 typedef enum {
 	r_buffer_none,
 	r_buffer_aliasmodel_vertex_data,
-	r_buffer_aliasmodel_vertex_ssbo,
 	r_buffer_aliasmodel_glc_pose_data,
 	r_buffer_aliasmodel_drawcall_indirect,
 	r_buffer_aliasmodel_model_data,
