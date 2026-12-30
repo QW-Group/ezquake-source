@@ -2770,18 +2770,16 @@ static qbool CheckTrigger (void)
 	return count;
 }
 
-static int TP_TookPriority(unsigned int flag)
+// the best (lowest) priority among the given items, 0 if none has any
+static int TP_FlagPriority(const byte *priorities, unsigned int flag)
 {
 	int i, priority = 0;
 	unsigned int item_flag;
 	int item_priority;
 
-	if (!tp_tookpriorities.integer)
-		return 0;
-
 	for (i = 0; i < NUM_ITEMFLAGS; i++) {
 		item_flag = (unsigned int)1 << i;
-		item_priority = tookpriorities[i];
+		item_priority = priorities[i];
 
 		if (!(flag & item_flag) || !item_priority)
 			continue;
@@ -2791,6 +2789,11 @@ static int TP_TookPriority(unsigned int flag)
 	}
 
 	return priority;
+}
+
+static int TP_TookPriority(unsigned int flag)
+{
+	return tp_tookpriorities.integer ? TP_FlagPriority(tookpriorities, flag) : 0;
 }
 
 static qbool TP_TookPriorityCanReplace(unsigned int flag)
@@ -3042,7 +3045,7 @@ void TP_FindPoint (void)
 	entity_state_t rd_ent, best_entity;
 	qbool replacement = CL_RD_Valid();
 	entity_state_t *ent;
-	int	i, j, tempflags, entity_count;
+	int	i, j, entity_count;
 	unsigned int pointflags_dmm;
 	float best = -1, rank;
 	entity_state_t *bestent = NULL;
@@ -3075,6 +3078,8 @@ void TP_FindPoint (void)
 	pak = &cl.frames[cl.validsequence & UPDATE_MASK].packet_entities;
 	entity_count = replacement ? CL_RD_SlotLimit() : pak->num_entities;
 	for (i = 0; i < entity_count; i++) {
+		unsigned int flag;
+
 		if (replacement) {
 			const rd_client_entity_t *entity = CL_RD_Entity(i, false);
 			if (!entity)
@@ -3088,13 +3093,16 @@ void TP_FindPoint (void)
 		item = model2item[ent->modelindex];
 		if (!item || !(item->itemflag & pointflags_dmm))
 			continue;
+		flag = item->itemflag;
 		// special check for armors
-		if (item->itemflag == (it_ra|it_ya|it_ga)) {
+		if (flag == (it_ra|it_ya|it_ga)) {
 			switch (ent->skinnum) {
-					case 0: if (!(pointflags_dmm & it_ga)) continue; break;
-					case 1: if (!(pointflags_dmm & it_ya)) continue; break;
-					case 2: if (!(pointflags_dmm & it_ra)) continue; break;
+					case 0: flag = it_ga; break;
+					case 1: flag = it_ya; break;
+					case 2: flag = it_ra; break;
 			}
+			if (!(pointflags_dmm & flag))
+				continue;
 		}
 
 		VectorAdd (ent->origin, item->offset, visitem.entorg);
@@ -3105,23 +3113,8 @@ void TP_FindPoint (void)
 		if ((rank = TP_RankPoint(&visitem)) < 0)
 			continue;
 
-		if (tp_pointpriorities.value && rank != -1) {
-			tempflags = item->itemflag;
-			for (j = 1; j < NUM_ITEMFLAGS; j++)
-				if (!(tempflags & 1))
-					tempflags >>= 1;
-				else
-					break;
-
-			/* FIXME: Added to prevent potential array out of bounds.
-			 * Look into if its practically possible ... Anyway it wont
-			 * crash now in case the loop above runs out
-			 */
-			if (j == NUM_ITEMFLAGS) {
-				j--;
-			}
-			rank = pointpriorities[j];
-		}
+		if (tp_pointpriorities.value)
+			rank = TP_FlagPriority(pointpriorities, flag);
 
 		// check if we can actually see the object
 		if ((rank < best || best < 0) && TP_IsItemVisible(&visitem)) {
@@ -3135,6 +3128,9 @@ void TP_FindPoint (void)
 	state = cl.frames[cl.parsecount & UPDATE_MASK].playerstate;
 	info = cl.players;
 	for (j = 0; j < MAX_CLIENTS; j++, info++, state++) {
+		unsigned int flag;
+		qbool teammate, eyes;
+
 		if (state->messagenum != cl.parsecount || j == cl.playernum || info->spectator)
 			continue;
 
@@ -3153,13 +3149,15 @@ void TP_FindPoint (void)
 		if ((rank = TP_RankPoint(&visitem)) < 0)
 			continue;
 
+		eyes = state->modelindex && cl.model_precache[state->modelindex] && cl.model_precache[state->modelindex]->modhint == MOD_EYES;
+		teammate = !!(cl.teamplay && !strcmp(info->team, TP_PlayerTeam()));
+		flag = eyes ? it_eyes : teammate ? it_teammate : it_enemy;
+
+		if (tp_pointpriorities.value)
+			rank = TP_FlagPriority(pointpriorities, flag);
+
 		// check if we can actually see the object
 		if ((rank < best || best < 0) && TP_IsItemVisible(&visitem)) {
-			qbool teammate, eyes = false;
-
-			eyes = state->modelindex && cl.model_precache[state->modelindex] && cl.model_precache[state->modelindex]->modhint == MOD_EYES;
-			teammate = !!(cl.teamplay && !strcmp(info->team, TP_PlayerTeam()));
-
 			if (eyes && !(pointflags_dmm & it_eyes))
 				continue;
 			else if (teammate && !(pointflags_dmm & it_teammate))
