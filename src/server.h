@@ -926,7 +926,6 @@ extern char			master_rcon_password[128];
 /* Map-latched entity capacity policy. */
 extern cvar_t sv_maxedicts;
 extern cvar_t sv_mod_extensions;
-int SV_MapEdictCapacity(qbool map_loaded);
 qbool SV_EntityCapacityRequiresRD(void);
 
 void SV_SetClientExtension(client_t *client, int protocol, const char *value);
