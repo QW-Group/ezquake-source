@@ -9,7 +9,7 @@ extern byte      *shadedots;
 void R_AliasSetupLighting(entity_t *ent);
 
 void GLM_DrawAliasModelFrame(
-	entity_t* ent, model_t* model, int poseVertIndex, int poseVertIndex2, int vertsPerPose,
+	entity_t* ent, model_t* model, int poseVertIndex, int poseVertIndex2, int count, int firstIndex,
 	texture_ref texture, qbool outline, int effects, int render_effects, float lerp_fraction
 );
 

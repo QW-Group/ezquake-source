@@ -249,6 +249,8 @@ void GL_MultiDrawElementsIndirect(GLenum mode, GLenum type, const void* indirect
 void GL_DrawElementsInstancedBaseVertexBaseInstance(GLenum mode, GLsizei count, GLenum type, GLvoid* indices, GLsizei primcount, GLint basevertex, GLuint baseinstance);
 void GL_DrawElementsIndirect(GLenum mode, GLenum type, GLvoid* indirect);
 qbool GL_DrawElementsBaseVertexAvailable(void);
+void GL_DrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum type, GLvoid* indices, GLsizei primcount, GLint basevertex);
+qbool GL_DrawElementsInstancedBaseVertexAvailable(void);
 void GL_DrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei primcount);
 qbool GL_DrawArraysInstancedAvailable(void);
 

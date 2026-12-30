@@ -61,7 +61,7 @@ void GLM_DrawAlias3Model(entity_t* ent, qbool outline, qbool additive_pass)
 		int extra_fx = ((mod->modhint & MOD_VMODEL) && surfnum >= 1 ? RF_ADDITIVEBLEND : 0);
 
 		GLM_DrawAliasModelFrame(
-			ent, mod, v1, v2, 3 * surf->numTriangles,
+			ent, mod, v1, v2, 3 * surf->numTriangles, -1,
 			surfaceInfo[surfnum].texnum, outline, ent->effects, ent->renderfx | extra_fx, lerpfrac
 		);
 		v1 += 3 * surf->numTriangles;
