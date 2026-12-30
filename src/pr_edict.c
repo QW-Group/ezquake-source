@@ -832,18 +832,13 @@ static string_t ED_NewString(const char *string)
 	nuw = (char *) Hunk_AllocName (l, "edstring");
 	new_p = nuw;
 
-	for (i=0 ; i< l ; i++)
-	{
-		if (!sv.loadgame && string[i] == '\\' && string[i+1])
-		{
-			i++;
-			if (string[i] == 'n')
-				*new_p++ = '\n';
-			else
-				*new_p++ = '\\';
+	for (i = 0; i < l; i++) {
+		if (!sv.loadgame && string[i] == '\\' && (string[i+1] == 'n' || string[i+1] == '\\')) {
+			*new_p++ = string[++i] == 'n' ? '\n' : '\\';
 		}
-		else
+		else {
 			*new_p++ = string[i];
+		}
 	}
 
 	return ED_MapStringHandle(nuw);
