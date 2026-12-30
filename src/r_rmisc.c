@@ -123,6 +123,7 @@ void R_NewMapPreLoad(void)
 
 static qbool R_ParseWorldspawn(const char* entstring, worldspawn_info_t* worldspawn)
 {
+	char value[MAX_ENTITY_VALUE + 1];
 	char key[256];
 	const char* data;
 
@@ -158,38 +159,34 @@ static qbool R_ParseWorldspawn(const char* entstring, worldspawn_info_t* worldsp
 			strlcpy(key, com_token, sizeof(key));
 		}
 
-		data = COM_Parse(data);
+		data = COM_ParseEntityValue(data, value, false);
 		if (!data) {
 			return false; // error
 		}
 
 		if (!strcmp("sky", key)) {
-			strlcpy(worldspawn->skybox_name, com_token, sizeof(worldspawn->skybox_name));
+			strlcpy(worldspawn->skybox_name, value, sizeof(worldspawn->skybox_name));
 		}
 		else if (!strcmp("wateralpha", key)) {
-			worldspawn->wateralpha = atof(com_token);
+			worldspawn->wateralpha = atof(value);
 			worldspawn->wateralpha = bound(0, worldspawn->wateralpha, 1);
 		}
 		else if (!strcmp("lavaalpha", key)) {
-			worldspawn->lavaalpha = atof(com_token);
+			worldspawn->lavaalpha = atof(value);
 			worldspawn->lavaalpha = bound(0, worldspawn->lavaalpha, 1);
 		}
 		else if (!strcmp("telealpha", key)) {
-			worldspawn->telealpha = atof(com_token);
+			worldspawn->telealpha = atof(value);
 			worldspawn->telealpha = bound(0, worldspawn->telealpha, 1);
 		}
 		else if (!strcmp("slimealpha", key)) {
-			worldspawn->slimealpha = atof(com_token);
+			worldspawn->slimealpha = atof(value);
 			worldspawn->slimealpha = bound(0, worldspawn->slimealpha, 1);
 		}
 		else if (!strcmp("fog", key)) {
 			// <density> <r> <g> <b>
 			tokenizecontext_t fog;
-			char temp[MAX_COM_TOKEN];
-
-			// TokenizeString uses com_token unfortunately...
-			strlcpy(temp, com_token, sizeof(temp));
-			Cmd_TokenizeStringEx(&fog, temp);
+			Cmd_TokenizeStringEx(&fog, value);
 			if (Cmd_ArgcEx(&fog) == 4) {
 				worldspawn->fog_density = atof(Cmd_ArgvEx(&fog, 0));
 				worldspawn->fog_color[0] = atof(Cmd_ArgvEx(&fog, 1));
@@ -203,12 +200,12 @@ static qbool R_ParseWorldspawn(const char* entstring, worldspawn_info_t* worldsp
 			}
 		}
 		else if (!strcmp("skyfog", key) || !strcmp("r_skyfog", key)) {
-			worldspawn->fog_sky = atof(com_token);
+			worldspawn->fog_sky = atof(value);
 			worldspawn->fog_sky = bound(0, worldspawn->fog_sky, 1);
 		}
 		else if (!strncmp("texpart_", key, 8)) {
 			// FTE's "_texpart_<texture>" "<effect>": surfaces with the texture emit the effect
-			PScript_SetTextureEffect(key + 8, com_token);
+			PScript_SetTextureEffect(key + 8, value);
 		}
 	}
 

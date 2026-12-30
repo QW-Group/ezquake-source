@@ -125,9 +125,9 @@ void SV_SaveGame_f(void)
 	COM_DefaultExtension (fname, ".sav", sizeof(fname));
 	
 	Con_Printf ("Saving game to %s...\n", fname);
-	if (!(f = fopen (fname, "w"))) {		
+	if (!(f = fopen (fname, "wb"))) {
 		FS_CreatePath (fname);
-		if (!(f = fopen (fname, "w"))) {
+		if (!(f = fopen (fname, "wb"))) {
 			Con_Printf ("ERROR: couldn't open.\n");
 			return;
 		}
@@ -274,12 +274,16 @@ void SV_LoadGame_f(void)
 	// load the edicts out of the savegame file
 	entnum = -1;		// -1 is the globals
 	while (!feof(f)) {
+		qbool quoted = false;
+
 		for (i = 0; i < sizeof(str) - 1; i++) {
 			r = fgetc (f);
 			if (r == EOF || !r)
 				break;
 			str[i] = r;
-			if (r == '}') {
+			if (r == '"')
+				quoted = !quoted;
+			if (!quoted && r == '}') {
 				i++;
 				break;
 			}

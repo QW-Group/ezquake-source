@@ -35,6 +35,7 @@ typedef struct
 	qbool has_origin;
 	qbool has_target;
 	qbool has_targetname;
+	qbool targetname_truncated;
 } demo_spawnwarn_entity_t;
 
 typedef struct
@@ -166,7 +167,7 @@ static void CL_SpawnWarn_CollectPointData(
 		// later.
 		CL_SpawnWarn_AddTeleportTrigger(entity->target, triggers, num_triggers);
 	}
-	else if (entity->has_targetname && entity->has_origin)
+	else if (entity->has_targetname && !entity->targetname_truncated && entity->has_origin)
 	{
 		// Store possible teleport destinations; matching targetname
 		// becomes the exit.
@@ -204,6 +205,7 @@ static qbool CL_SpawnWarn_ParseEntityBlock(
 	const char **data_p,
 	demo_spawnwarn_entity_t *entity)
 {
+	char value[MAX_ENTITY_VALUE + 1];
 	char key[MAX_COM_TOKEN];
 	const char *data = *data_p;
 
@@ -227,7 +229,7 @@ static qbool CL_SpawnWarn_ParseEntityBlock(
 
 		strlcpy(key, com_token, sizeof(key));
 
-		data = COM_Parse(data);
+		data = COM_ParseEntityValue(data, value, false);
 		if (!data)
 		{
 			Con_DPrintf(
@@ -237,22 +239,23 @@ static qbool CL_SpawnWarn_ParseEntityBlock(
 
 		if (!strcmp(key, "classname"))
 		{
-			strlcpy(entity->classname, com_token, sizeof(entity->classname));
+			strlcpy(entity->classname, value, sizeof(entity->classname));
 		}
 		else if (!strcmp(key, "origin"))
 		{
-			entity->has_origin = CL_SpawnWarn_ParseEntityOrigin(com_token,
+			entity->has_origin = CL_SpawnWarn_ParseEntityOrigin(value,
 				entity->origin);
 		}
 		else if (!strcmp(key, "target"))
 		{
-			entity->has_target = true;
-			strlcpy(entity->target, com_token, sizeof(entity->target));
+			entity->has_target = strlcpy(entity->target, value, sizeof(entity->target)) < sizeof(entity->target);
 		}
 		else if (!strcmp(key, "targetname"))
 		{
+			// A named trigger stays named even when we cannot match its full name.
 			entity->has_targetname = true;
-			strlcpy(entity->targetname, com_token, sizeof(entity->targetname));
+			entity->targetname_truncated = strlcpy(entity->targetname, value,
+				sizeof(entity->targetname)) >= sizeof(entity->targetname);
 		}
 	}
 }

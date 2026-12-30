@@ -191,6 +191,8 @@ extern	char	com_token[MAX_COM_TOKEN];
 extern	qbool	com_eof;
 typedef enum {TTP_UNKNOWN, TTP_STRING} com_tokentype_t;
 
+#define MAX_ENTITY_VALUE 4096
+const char *COM_ParseEntityValue(const char *data, char value[MAX_ENTITY_VALUE + 1], qbool savegame);
 const char *COM_Parse(const char *data);
 const char* COM_ParseEx(const char* data, qbool curlybraces);
 char *COM_ParseToken (const char *data, const char *punctuation);
