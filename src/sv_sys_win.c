@@ -368,7 +368,7 @@ int main(int argc, char **argv)
 	double oldtime, now;
 
 	SetConsoleCtrlHandler(Sys_StopServer, TRUE);
-	Host_Init(argc, argv, 64 * 1024 * 1024);
+	Host_Init(argc, argv, DEFAULT_STANDALONE_SERVER_MEMORY);
 
 	oldtime = Sys_DoubleTime();
 	while (!InterlockedCompareExchange(&server_done, 0, 0)) {

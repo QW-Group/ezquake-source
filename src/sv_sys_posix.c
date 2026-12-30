@@ -211,7 +211,7 @@ int main(int argc, char **argv)
 	Host_Init(argc, argv, DEFAULT_MEM_SIZE);
 	SV_Frame(0.1); // Send the initial MVDSV heartbeat before polling.
 #else
-	Host_Init(argc, argv, 64 * 1024 * 1024);
+	Host_Init(argc, argv, DEFAULT_STANDALONE_SERVER_MEMORY);
 #endif
 	oldtime = Sys_DoubleTime();
 	while (!server_done) {

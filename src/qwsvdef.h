@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // qwsvdef.h -- primary header for server
 
+#define DEFAULT_STANDALONE_SERVER_MEMORY (64 * 1024 * 1024)
 
 //define	PARANOID			// speed sapping error checking
 

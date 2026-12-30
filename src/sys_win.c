@@ -59,8 +59,12 @@ _declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 __attribute__((dllexport)) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #endif
 
-#define MINIMUM_WIN_MEMORY	0x0c00000
-#define MAXIMUM_WIN_MEMORY	0xfffffff
+#define MINIMUM_DEFAULT_WIN_MEMORY	0x0c00000
+#ifdef _WIN64
+#define MAXIMUM_DEFAULT_WIN_MEMORY	DEFAULT_CLIENT_MEMORY_64BIT
+#else
+#define MAXIMUM_DEFAULT_WIN_MEMORY	0xfffffff
+#endif
 
 #define PAUSE_SLEEP		50				// sleep time on pause or minimization
 #define NOT_FOCUS_SLEEP	20				// sleep time when not focus
@@ -1053,14 +1057,14 @@ int WINAPI WinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLin
 
 	memsize = lpBuffer.dwAvailPhys;
 
-	if (memsize < MINIMUM_WIN_MEMORY)
-		memsize = MINIMUM_WIN_MEMORY;
+	if (memsize < MINIMUM_DEFAULT_WIN_MEMORY)
+		memsize = MINIMUM_DEFAULT_WIN_MEMORY;
 
 	if (memsize < (lpBuffer.dwTotalPhys >> 1))
 		memsize = lpBuffer.dwTotalPhys >> 1;
 
-	if (memsize > MAXIMUM_WIN_MEMORY)
-		memsize = MAXIMUM_WIN_MEMORY;
+	if (memsize > MAXIMUM_DEFAULT_WIN_MEMORY)
+		memsize = MAXIMUM_DEFAULT_WIN_MEMORY;
 
 	tevent = CreateEvent (NULL, FALSE, FALSE, NULL);
 	if (!tevent)
