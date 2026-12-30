@@ -51,6 +51,9 @@ $Id: cl_parse.c,v 1.135 2007-10-28 19:56:44 qqshka Exp $
 #include "r_part_script.h"
 #include "cl_tent.h"
 #include "csqc_client.h"
+#ifndef CLIENTONLY
+#include "server.h"
+#endif
 
 int CL_LoginImageId(const char* name);
 
@@ -740,6 +743,19 @@ void VWepModel_NextDownload (void)
 // Set when Map_NextDownload has checked for the map, so the models skip it.
 static qbool map_checked;
 
+static cmodel_t *CL_ExternalClipModel(int index)
+{
+	const char *name = cl.model_name[index];
+
+#ifndef CLIENTONLY
+	// A local reconnect keeps the server's hunk and its precached hulls.
+	if (com_serveractive && sv.model_precache[index] && !strcmp(sv.model_precache[index], name)) {
+		return sv.models[index];
+	}
+#endif
+	return CM_LoadExternalModel(name);
+}
+
 void Model_NextDownload (void) 
 {
 	int	i;
@@ -784,6 +800,10 @@ void Model_NextDownload (void)
 
 		if (cl.model_name[i][0] == '*') {
 			cl.clipmodels[i] = CM_InlineModel(cl.model_name[i]);
+		}
+		else if (i > 1 && (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+			&& !strcasecmp(COM_FileExtension(cl.model_name[i]), "bsp")) {
+			cl.external_clipmodels[i] = CL_ExternalClipModel(i);
 		}
 	}
 

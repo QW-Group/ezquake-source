@@ -706,6 +706,7 @@ typedef struct {
 	struct sfx_s	*sound_precache[MAX_SOUNDS];
 
 	cmodel_t	*clipmodels[MAX_MODELS];
+	cmodel_t	*external_clipmodels[MAX_MODELS]; // Only solid when specified by RD.
 	unsigned	map_checksum2;
 
 	static_sound_t	static_sounds[MAX_STATIC_SOUNDS];
