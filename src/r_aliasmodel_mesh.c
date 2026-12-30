@@ -375,6 +375,14 @@ void R_CreateAliasModelVBO(void)
 	int required_vbo_length = 4;
 	int i;
 
+#ifdef RENDERER_OPTION_CLASSIC_OPENGL
+	// Fixed-function rendering interpolates each pose from the model's CPU vertices.
+	if (!R_GLSLAliasModelRendering()) {
+		GLC_AllocateAliasPoseBuffer();
+		return;
+	}
+#endif
+
 	for (i = 1; i < MAX_MODELS; ++i) {
 		R_AddAliasModelVertices(cl.model_precache[i], &required_vbo_length);
 	}
