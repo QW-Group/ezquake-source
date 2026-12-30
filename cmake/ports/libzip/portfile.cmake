@@ -11,6 +11,11 @@ vcpkg_from_github(
     SHA512 "${archive_hash}"
 )
 
+# MinGW-w64 before v14 lacks DWORD_MAX in intsafe.h.
+if(VCPKG_TARGET_IS_MINGW)
+    vcpkg_replace_string("${SOURCE_PATH}/lib/zip_source_file_win32_named.c" "DWORD_MAX" "MAXDWORD")
+endif()
+
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
