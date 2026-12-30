@@ -554,14 +554,15 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inchannels, int inwidth, in
 	int outwidth;
 	int outchannels = 1; // inchannels;
 
+	scale = inrate / (double)shw->khz;
+
 	// the resampler steps through the input in 16.16 fixed point
-	if (inrate <= 0 || inrate / (double)shw->khz >= 32767)
+	if (inrate <= 0 || scale >= 32767)
 	{
 		Com_Printf ("%s has an unsupported sample rate (%i)\n", sfx->name, inrate);
 		return;
 	}
 
-	scale = shw->khz / (double)inrate;
 	if (s_loadas8bit.integer < 0)
 		outwidth = 2;
 	else if (s_loadas8bit.integer)
@@ -569,13 +570,14 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inchannels, int inwidth, in
 	else
 		outwidth = inwidth;
 
-	if (insamps < 0 || floor(insamps * scale) > MAX_SFX_SAMPLES)
+	if (insamps < 0 || floor(insamps / scale) > MAX_SFX_SAMPLES)
 	{
 		Com_Printf ("%s is too long to load\n", sfx->name);
 		return;
 	}
 
-	outsamps = insamps * scale;
+	// the same count the resampler makes, so the cache holds exactly what it writes
+	outsamps = insamps / scale;
 	len = outsamps * outwidth * outchannels;
 
 	sc = sfx->buf = Q_malloc(len + sizeof(sfxcache_t));
@@ -591,7 +593,7 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inchannels, int inwidth, in
 	if (inloopstart == -1 || outsamps == 0) // the mixer cannot loop an empty sound
 		sc->loopstart = -1;
 	else
-		sc->loopstart = inloopstart * scale;
+		sc->loopstart = inloopstart / scale;
 
 	SND_ResampleStream (data, 
 		inrate, 
