@@ -57,6 +57,7 @@ static int menuqc_new_cvars;
 const csqcvm_namedbuiltins_t menuqc_named_builtins = { menuqc_names, CSQCVM_BUILTIN_NAMED_UNKNOWN, "menu" };
 
 extern double connect_time;
+extern void IN_DeactivateMouse(void);
 
 /* float(string ext) checkextension = #1 */
 static void MenuQC_Checkextension(void)
@@ -522,11 +523,50 @@ static qbool MenuQC_IsWebAddress(const char *url)
 	return true;
 }
 
+// Keep the caller waiting for the answer so openurl still reports SDL_OpenURL's result.
+// SDL's X11 dialog does not wrap long lines. Never offer to open a truncated address.
+static qbool MenuQC_ConfirmURL(const char *url)
+{
+	enum {
+		URL_CANCEL,
+		URL_OPEN,
+		WIDTH = 64,
+		MAX_URL = 1024
+	};
+	static const SDL_MessageBoxButtonData buttons[] = {
+		{ SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, URL_CANCEL, "Cancel" },
+		{ 0, URL_OPEN, "Open in browser" }
+	};
+	char message[MAX_URL + MAX_URL / WIDTH + 1];
+	SDL_MessageBoxData box = { SDL_MESSAGEBOX_INFORMATION, SDL_GetKeyboardFocus(), "ezQuake - Open external link?", message, SDL_arraysize(buttons), buttons, NULL };
+	int choice = URL_CANCEL;
+	size_t i, n = 0;
+
+	if (strlen(url) > MAX_URL) {
+		Con_Printf("openurl: address too long to display\n");
+		return false;
+	}
+	for (i = 0; url[i]; i++) {
+		if (i && i % WIDTH == 0) {
+			message[n++] = '\n';
+		}
+		message[n++] = url[i];
+	}
+	message[n] = 0;
+	// Release the input grab for the dialog. IN_Frame restores it if needed.
+	IN_DeactivateMouse();
+	if (!SDL_ShowMessageBox(&box, &choice)) {
+		Con_Printf("openurl: %s\n", SDL_GetError());
+		return false;
+	}
+	return choice == URL_OPEN;
+}
+
 /*
  float(string url) openurl = #0
- Opens an http or https address in the user's browser. Only while the module is told of a
- key or a click, and once for each, so no page opens by itself. True when the system took
- the address, which doesn't tell that the page loaded.
+ Asks before opening an http or https address in the browser. Only once while the
+ module is told of a key or click. False on cancel or failure. True when the system
+ took the address, which doesn't tell that the page loaded.
 */
 static void MenuQC_Openurl(void)
 {
@@ -544,6 +584,9 @@ static void MenuQC_Openurl(void)
 	}
 	if (!MenuQC_TakeKeyPress()) {
 		Con_DPrintf("openurl: only for a key or a click\n");
+		return;
+	}
+	if (!MenuQC_ConfirmURL(url)) {
 		return;
 	}
 	if (!SDL_OpenURL(url)) {
