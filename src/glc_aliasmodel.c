@@ -80,6 +80,7 @@ static void GLC_ConfigureAliasModelState(void)
 	if (gl_program_aliasmodels.integer) {
 		R_GenVertexArray(vao_aliasmodel);
 		GLC_VAOSetVertexBuffer(vao_aliasmodel, r_buffer_aliasmodel_vertex_data);
+		GLC_VAOSetIndexBuffer(vao_aliasmodel, r_buffer_aliasmodel_index_data);
 		GLC_VAOEnableVertexPointer(vao_aliasmodel, 3, GL_FLOAT, sizeof(vbo_model_vert_t), VBO_FIELDOFFSET(vbo_model_vert_t, position));
 		GLC_VAOEnableNormalPointer(vao_aliasmodel, 3, GL_FLOAT, sizeof(vbo_model_vert_t), VBO_FIELDOFFSET(vbo_model_vert_t, normal));
 		GLC_VAOEnableTextureCoordPointer(vao_aliasmodel, 0, 2, GL_FLOAT, sizeof(vbo_model_vert_t), VBO_FIELDOFFSET(vbo_model_vert_t, texture_coords));

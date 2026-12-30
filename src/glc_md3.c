@@ -121,13 +121,13 @@ static void GLC_DrawMD3Frame(const entity_t* ent, const float* modelColor, md3He
 	int vertsPerFrame = ent->model->vertsInVBO / pheader->numFrames;
 	int first_vert_f1 = vertsPerFrame * frame1;
 	int first_vert_f2 = vertsPerFrame * frame2;
-	vbo_model_vert_t* verts1 = &vbo_buffer[first_vert_f1];
-	vbo_model_vert_t* verts2 = &vbo_buffer[first_vert_f2];
+	const uint32_t* indexes;
 	qbool limit_lerp = false; // r_lerpmuzzlehack.integer && (ent->model->renderfx & RF_LIMITLERP);
 
 	if (!vbo_buffer) {
 		return;
 	}
+	indexes = MD3_TempIndexes(ent->model);
 
 	MD3_ForEachSurface(pheader, surf, surfnum) {
 		vec3_t interpolated_verts;
@@ -136,8 +136,7 @@ static void GLC_DrawMD3Frame(const entity_t* ent, const float* modelColor, md3He
 		numverts = surf->numTriangles * 3;
 
 		if (additive_surface != additive_pass) {
-			verts1 += numverts;
-			verts2 += numverts;
+			indexes += numverts;
 			continue;
 		}
 
@@ -147,6 +146,8 @@ static void GLC_DrawMD3Frame(const entity_t* ent, const float* modelColor, md3He
 
 		GLC_Begin(GL_TRIANGLES);
 		for (i = 0; i < numverts; ++i) {
+			const vbo_model_vert_t* verts1 = &vbo_buffer[first_vert_f1 + *indexes];
+			const vbo_model_vert_t* verts2 = &vbo_buffer[first_vert_f2 + *indexes];
 			float lerpfrac = lerpfracDefault;
 
 			if (limit_lerp && !VectorL2Compare(verts1->position, verts2->position, ALIASMODEL_MAX_LERP_DISTANCE)) {
@@ -173,12 +174,18 @@ static void GLC_DrawMD3Frame(const entity_t* ent, const float* modelColor, md3He
 			glTexCoord2f(verts1->texture_coords[0], verts1->texture_coords[1]);
 			GLC_Vertex3fv(interpolated_verts);
 
-			++verts1;
-			++verts2;
+			++indexes;
 		}
 		GLC_End();
 
 		frameStats.classic.polycount[polyTypeAliasModel] += surf->numTriangles;
+	}
+}
+
+static void GLC_DrawMD3Elements(int firstIndex, int count)
+{
+	if (count) {
+		GL_DrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, (const void*)((uintptr_t)firstIndex * sizeof(uint32_t)));
 	}
 }
 
@@ -192,7 +199,7 @@ static void GLC_DrawAlias3ModelProgram(entity_t* ent, int frame1, int frame2, qb
 	int vertsPerFrame = mod->vertsInVBO / pheader->numFrames;
 	int first_vert = mod->vbo_start + vertsPerFrame * frame1;
 	int frame2_vert = mod->vbo_start + vertsPerFrame * frame2;
-	int vert_index;
+	int firstIndex;
 	surfinf_t* sinf = MD3_ExtraSurfaceInfoForModel(mhead);
 	md3Surface_t* surf;
 	int surfnum;
@@ -209,7 +216,7 @@ static void GLC_DrawAlias3ModelProgram(entity_t* ent, int frame1, int frame2, qb
 		R_ProgramUniform1f(r_program_uniform_aliasmodel_outline_glc_outlineScale, ent->outlineScale);
 		GLC_StateBeginAliasOutlineFrame(weaponmodel);
 		GLC_AliasModelBindPoses(first_vert, frame2_vert);
-		vert_index = 0;
+		firstIndex = mod->vbo_index_start;
 		MD3_ForEachSurface(pheader, surf, surfnum) {
 			// FIXME: hack for not reading shader types
 			qbool additive_surface = ((mod->modhint & MOD_VMODEL) && surfnum >= 1);
@@ -219,8 +226,8 @@ static void GLC_DrawAlias3ModelProgram(entity_t* ent, int frame1, int frame2, qb
 				continue;
 			}
 
-			GL_DrawArrays(GL_TRIANGLES, vert_index, 3 * surf->numTriangles);
-			vert_index += 3 * surf->numTriangles;
+			GLC_DrawMD3Elements(firstIndex, 3 * surf->numTriangles);
+			firstIndex += 3 * surf->numTriangles;
 		}
 	}
 	else {
@@ -239,16 +246,16 @@ static void GLC_DrawAlias3ModelProgram(entity_t* ent, int frame1, int frame2, qb
 		if (ent->r_modelalpha < 1) {
 			GLC_StateBeginDrawAliasZPass(ent->renderfx & RF_WEAPONMODEL);
 			GLC_AliasModelBindPoses(first_vert, frame2_vert);
-			vert_index = 0;
+			firstIndex = mod->vbo_index_start;
 			MD3_ForEachSurface(pheader, surf, surfnum) {
-				GL_DrawArrays(GL_TRIANGLES, vert_index, 3 * surf->numTriangles);
-				vert_index += 3 * surf->numTriangles;
+				GLC_DrawMD3Elements(firstIndex, 3 * surf->numTriangles);
+				firstIndex += 3 * surf->numTriangles;
 			}
 		}
 
 		GLC_StateBeginDrawAliasFrameProgram(sinf->texnum, null_texture_reference, ent->renderfx, ent->custom_model, ent->r_modelalpha, additive_pass);
 		GLC_AliasModelBindPoses(first_vert, frame2_vert);
-		vert_index = 0;
+		firstIndex = mod->vbo_index_start;
 		MD3_ForEachSurface(pheader, surf, surfnum) {
 			// FIXME: hack for not reading shader types
 			qbool additive_surface = ((mod->modhint & MOD_VMODEL) && surfnum >= 1);
@@ -264,9 +271,9 @@ static void GLC_DrawAlias3ModelProgram(entity_t* ent, int frame1, int frame2, qb
 					renderer.TextureUnitBind(0, sinf[surfnum].texnum);
 				}
 
-				GL_DrawArrays(GL_TRIANGLES, vert_index, 3 * surf->numTriangles);
+				GLC_DrawMD3Elements(firstIndex, 3 * surf->numTriangles);
 			}
-			vert_index += 3 * surf->numTriangles;
+			firstIndex += 3 * surf->numTriangles;
 		}
 		R_ProgramUse(r_program_none);
 	}
@@ -356,7 +363,7 @@ static void GLC_DrawAlias3ModelPowerupShellProgram(model_t * mod, md3Header_t * 
 	R_ProgramUniform4fv(r_program_uniform_aliasmodel_shell_glc_scroll, GLC_PowerupShell_ScrollParams());
 	R_ProgramUniform1f(r_program_uniform_aliasmodel_shell_glc_lerpFraction, lerpfrac);
 	GLC_AliasModelBindPoses(first_vert, frame2_vert);
-	GL_DrawArrays(GL_TRIANGLES, 0, vertsPerFrame);
+	GLC_DrawMD3Elements(mod->vbo_index_start, mod->indexesInVBO);
 	R_ProgramUse(r_program_none);
 }
 

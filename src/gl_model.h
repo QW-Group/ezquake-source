@@ -573,6 +573,8 @@ typedef struct model_s {
 	unsigned int        vbo_start;
 	int                 vbo_build; // the build of the alias model buffers that took its vertices
 	int                 vertsInVBO;
+	int                 vbo_index_start; // MD3, in indices relative to the shared element buffer
+	int                 indexesInVBO;   // One set for all MD3 poses
 
 	texture_ref         simpletexture_array[MAX_SIMPLE_TEXTURES];
 	int                 simpletexture_indexes[MAX_SIMPLE_TEXTURES];

@@ -1142,7 +1142,7 @@ void R_RenderEntityScene(const r_entity_scene_t *scene)
 	for (i = 0; i < scene->count; ++i) {
 		entity_t *ent = &scene->entities[i];
 
-		if (R_AliasModelInBuffers(ent->model)) {
+		if (R_AliasModelInBuffers(ent->model) && ent->model->type == mod_alias) {
 			R_DrawSceneAliasModel(ent, scene->skins ? scene->skins[i] : null_texture_reference);
 		}
 	}
@@ -1347,6 +1347,9 @@ static void R_DrawEntitiesOnList(visentlist_t *vislist, visentlist_entrytype_t t
 					}
 					break;
 				case mod_alias3:
+					if (buffers.supported && !R_AliasModelInBuffers(todraw->ent.model)) {
+						break;
+					}
 					if (type == visent_shells) {
 						renderer.DrawAlias3ModelPowerupShell(&todraw->ent);
 					}

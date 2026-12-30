@@ -685,6 +685,9 @@ void R_DrawViewModelEntity(entity_t *ent)
 			}
 			break;
 		case mod_alias3:
+			if (buffers.supported && !R_AliasModelInBuffers(ent->model)) {
+				break;
+			}
 			renderer.DrawAlias3Model(ent, false, false);
 			if (ent->effects) {
 				renderer.DrawAlias3ModelPowerupShell(ent);

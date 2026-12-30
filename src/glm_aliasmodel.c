@@ -281,7 +281,8 @@ void GLM_CreateAliasModelVAO(void)
 	GLM_ConfigureVertexAttribPointer(vao_aliasmodel, r_buffer_aliasmodel_vertex_data, 2, 3, GL_FLOAT, GL_FALSE, sizeof(vbo_model_vert_t), VBO_FIELDOFFSET(vbo_model_vert_t, normal), 0);
 	GLM_ConfigureVertexAttribIPointer(vao_aliasmodel, r_buffer_instance_number, 3, 1, GL_UNSIGNED_INT, sizeof(GLuint), 0, 1);
 
-	R_BindVertexArray(vao_none);
+	// Leave this VAO bound for the index upload, including builds with no MD3s.
+	R_BindVertexArrayElementBuffer(r_buffer_none);
 
 	{
 		GLint max_texels = 0;
