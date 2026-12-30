@@ -27,6 +27,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "sndfile.h"
 #endif
 
+// Longest sound we load, in samples. Well under the point where the mixer's int
+// play clock (paintedtime, up to 0x40000000) plus this would wrap a signed int.
+#define MAX_SFX_SAMPLES 0x08000000
+
 #define LINEARUPSCALE(in, inrate, insamps, out, outrate, outlshift, outrshift) \
 	{ \
 		scale = inrate / (double)outrate; \
@@ -550,14 +554,27 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inchannels, int inwidth, in
 	int outwidth;
 	int outchannels = 1; // inchannels;
 
+	if (inrate <= 0)
+	{
+		Com_Printf ("%s has an unsupported sample rate (%i)\n", sfx->name, inrate);
+		return;
+	}
+
 	scale = shw->khz / (double)inrate;
-	outsamps = insamps * scale;
 	if (s_loadas8bit.integer < 0)
 		outwidth = 2;
 	else if (s_loadas8bit.integer)
 		outwidth = 1;
 	else
 		outwidth = inwidth;
+
+	if (insamps < 0 || floor(insamps * scale) > MAX_SFX_SAMPLES)
+	{
+		Com_Printf ("%s is too long to load\n", sfx->name);
+		return;
+	}
+
+	outsamps = insamps * scale;
 	len = outsamps * outwidth * outchannels;
 
 	sc = sfx->buf = Q_malloc(len + sizeof(sfxcache_t));
@@ -768,6 +785,12 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 	sfviodata.filesize = filesize;
 
 	sndfile = sf_open_virtual(&sfvio, SFM_READ, &sfinfo, &sfviodata);
+
+	if (sfinfo.frames < 0 || sfinfo.frames > MAX_SFX_SAMPLES) {
+		sf_close(sndfile);
+		Com_Printf ("%s is too long to load\n", s->name);
+		return NULL;
+	}
 
 	buf = (short *)Q_malloc(sfinfo.frames * sfinfo.channels * sizeof(short));
 	sf_readf_short(sndfile, buf, sfinfo.frames);
