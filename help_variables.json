@@ -1039,12 +1039,16 @@
           "name": "0"
         },
         {
-          "description": "Shows the time you spent on server.",
+          "description": "Shows the server's time since the current map or MVD demo started, or the client's own timer if that is not available.",
           "name": "1"
         },
         {
           "description": "Shows the time of day.",
           "name": "2"
+        },
+        {
+          "description": "Shows the client uptime (mm:ss, starts over every hour).",
+          "name": "3"
         }
       ]
     },
@@ -6889,11 +6893,11 @@
           "name": "0"
         },
         {
-          "description": "Client uptime",
+          "description": "Client uptime (mm:ss, starts over every hour)",
           "name": "1"
         },
         {
-          "description": "Time spent on server",
+          "description": "Server's time since the current map or MVD demo started, or the client's own timer if that is not available",
           "name": "2"
         }
       ]
