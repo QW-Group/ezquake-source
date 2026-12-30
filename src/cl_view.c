@@ -85,7 +85,7 @@ cvar_t cl_demoplay_flash       = { "cl_demoplay_flash",      "0.33" };
 
 cvar_t v_contentblend          = { "v_contentblend",         "0.2" };
 cvar_t v_damagecshift          = { "v_damagecshift",         "0.2" };
-static cvar_t v_deathcshift = { "v_deathcshift", "0.2" };
+static cvar_t v_deathcshift = { "v_deathcshift", "0" };
 static cvar_t v_healthvignette = { "v_healthvignette", "0" };
 static cvar_t v_healthvignette_width = { "v_healthvignette_width", "5" };
 static cvar_t v_healthvignette_alpha = { "v_healthvignette_alpha", "0.5" };

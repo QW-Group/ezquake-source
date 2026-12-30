@@ -21517,7 +21517,7 @@
       "type": "float"
     },
     "v_deathcshift": {
-      "default": "0.2",
+      "default": "0",
       "desc": "Red screen tint while dead. Set to 0 to disable or 1 for full red.",
       "group-id": "39",
       "type": "float"
