@@ -13,11 +13,23 @@ typedef struct glRect_s {
 	unsigned int l, t, w, h;
 } glRect_t;
 
-typedef struct lightmap_data_s {
-	byte rawdata[4 * LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT];
+typedef struct {
 	int computeData[4 * LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT];
 	unsigned int sourcedata[4 * LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT];
+} compute_lightmap_t;
+
+typedef struct {
+	const msurface_t* surface;
+	int surfnum;
+} lightmap_surface_t;
+
+typedef struct lightmap_data_s {
+	byte rawdata[4 * LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT];
 	int allocated[LIGHTMAP_WIDTH];
+
+	lightmap_surface_t* surfaces;
+	int num_surfaces;
+	int max_surfaces;
 
 	texture_ref gl_texref;
 	glpoly_t* poly_chain;
@@ -30,6 +42,7 @@ typedef struct lightmap_data_s {
 extern lightmap_data_t* lightmaps;
 extern unsigned int lightmap_array_size;
 
+void R_BuildComputeLightmap(int i, compute_lightmap_t* lm);
 void GLM_LightmapFrameInit(void);
 void GLM_RenderDynamicLightmaps(msurface_t* surface, qbool world);
 void GLM_ComputeLightmaps(void);

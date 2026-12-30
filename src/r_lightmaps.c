@@ -773,9 +773,8 @@ static void R_BuildSurfaceDisplayList(model_t* currentmodel, msurface_t *fa)
 	R_BrushModelPolygonToTriangleStrip(poly);
 }
 
-static void R_BuildLightmapData(msurface_t* surf, int surfnum)
+static void R_BuildLightmapData(compute_lightmap_t* lm, const msurface_t* surf, int surfnum)
 {
-	lightmap_data_t* lm = &lightmaps[surf->lightmaptexturenum];
 	unsigned int smax = (surf->extents[0] >> surf->lmshift) + 1;
 	unsigned int tmax = (surf->extents[1] >> surf->lmshift) + 1;
 	unsigned int lightmap_flags;
@@ -829,9 +828,26 @@ static void R_BuildLightmapData(msurface_t* surf, int surfnum)
 	}
 }
 
+void R_BuildComputeLightmap(int i, compute_lightmap_t* lm)
+{
+	int j;
+
+	memset(lm, 0, sizeof(*lm));
+	for (j = 0; j < lightmaps[i].num_surfaces; ++j) {
+		const lightmap_surface_t* item = &lightmaps[i].surfaces[j];
+
+		// A duplicate model in the precache can repack this surface into a later layer.
+		if (item->surface->lightmaptexturenum != i) {
+			continue;
+		}
+		R_BuildLightmapData(lm, item->surface, item->surfnum);
+	}
+}
+
 static void R_LightmapCreateForSurface(msurface_t *surf, int surfnum, uint32_t flags)
 {
 	int smax, tmax;
+	lightmap_data_t* lm;
 	byte *base;
 
 	smax = (surf->extents[0] >> surf->lmshift) + 1;
@@ -849,9 +865,21 @@ static void R_LightmapCreateForSurface(msurface_t *surf, int surfnum, uint32_t f
 
 	surf->lightmaptexturenum = LightmapAllocBlock(smax, tmax, &surf->light_s, &surf->light_t);
 
-	base = lightmaps[surf->lightmaptexturenum].rawdata + (surf->light_t * LIGHTMAP_WIDTH + surf->light_s) * 4;
+	lm = &lightmaps[surf->lightmaptexturenum];
+
+	// Keep the packed surfaces for a possible switch to r_dynamic 2 mid-map.
+	if (R_UseModernOpenGL() && GL_Supported(R_SUPPORT_COMPUTE_SHADERS)) {
+		if (lm->num_surfaces == lm->max_surfaces) {
+			lm->max_surfaces = lm->max_surfaces ? lm->max_surfaces * 2 : 32;
+			lm->surfaces = Q_realloc(lm->surfaces, lm->max_surfaces * sizeof(*lm->surfaces));
+		}
+		lm->surfaces[lm->num_surfaces].surface = surf;
+		lm->surfaces[lm->num_surfaces].surfnum = surfnum;
+		++lm->num_surfaces;
+	}
+
+	base = lm->rawdata + (surf->light_t * LIGHTMAP_WIDTH + surf->light_s) * 4;
 	numdlights = 0;
-	R_BuildLightmapData(surf, surfnum);
 	R_BuildLightMap(surf, base, LIGHTMAP_WIDTH * 4, flags);
 }
 
@@ -894,6 +922,7 @@ void R_BuildLightmaps(void)
 
 	if (lightmaps) {
 		for (i = 0; i < lightmap_array_size; ++i) {
+			lightmaps[i].num_surfaces = 0;
 			lightmaps[i].drawflat_chain = NULL;
 			lightmaps[i].drawflat_chain_tail = &lightmaps[i].drawflat_chain;
 			memset(lightmaps[i].allocated, 0, sizeof(lightmaps[i].allocated));
@@ -1014,6 +1043,17 @@ void R_BuildLightmaps(void)
 	}
 }
 
+static void R_FreeLightmaps(void)
+{
+	int i;
+
+	for (i = 0; i < lightmap_array_size; ++i) {
+		Q_free(lightmaps[i].surfaces);
+	}
+	Q_free(lightmaps);
+	lightmap_array_size = 0;
+}
+
 void R_InvalidateLightmapTextures(void)
 {
 	int i;
@@ -1026,15 +1066,13 @@ void R_InvalidateLightmapTextures(void)
 		R_TextureReferenceInvalidate(lightmaps[i].gl_texref);
 	}
 
-	Q_free(lightmaps);
-	lightmap_array_size = 0;
+	R_FreeLightmaps();
 	last_lightmap_updated = 0;
 }
 
 void R_LightmapShutdown(void)
 {
-	Q_free(lightmaps);
-	lightmap_array_size = 0;
+	R_FreeLightmaps();
 
 	if (renderer.LightmapShutdown) {
 		renderer.LightmapShutdown();
