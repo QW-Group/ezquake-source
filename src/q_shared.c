@@ -850,13 +850,7 @@ static void Q_malloc_register(const char* file, int line)
 
 #endif
 
-/*
-** Q_malloc
-**
-** Use it instead of malloc so that if memory allocation fails,
-** the program exits with a message saying there's not enough memory
-** instead of crashing after trying to use a NULL pointer
-*/
+// Q_malloc returns zeroed memory and reports allocation failures via Sys_Error.
 #ifdef DEBUG_MEMORY_ALLOCATIONS
 void* Q_malloc_debug(size_t size, const char* file, int line, const char* label)
 #else
@@ -885,17 +879,14 @@ void* Q_malloc(size_t size)
 	Q_malloc_register(file, line);
 
 	p = PTR_FOR_MEMORY_BLOCK(block);
+	memset(p, 0, size);
 #else
-	void *p = malloc(size);
+	void *p = calloc(1, size);
 
 	if (!p) {
 		Sys_Error("Q_malloc: Not enough memory free; check disk space\n");
 	}
 #endif
-
-//#ifndef _DEBUG
-	memset(p, 0, size);
-//#endif
 
 	return p;
 }
