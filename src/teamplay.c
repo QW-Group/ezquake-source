@@ -3152,19 +3152,14 @@ void TP_FindPoint (void)
 		eyes = state->modelindex && cl.model_precache[state->modelindex] && cl.model_precache[state->modelindex]->modhint == MOD_EYES;
 		teammate = !!(cl.teamplay && !strcmp(info->team, TP_PlayerTeam()));
 		flag = eyes ? it_eyes : teammate ? it_teammate : it_enemy;
+		if (!(pointflags_dmm & flag))
+			continue;
 
 		if (tp_pointpriorities.value)
 			rank = TP_FlagPriority(pointpriorities, flag);
 
 		// check if we can actually see the object
 		if ((rank < best || best < 0) && TP_IsItemVisible(&visitem)) {
-			if (eyes && !(pointflags_dmm & it_eyes))
-				continue;
-			else if (teammate && !(pointflags_dmm & it_teammate))
-				continue;
-			else if (!(pointflags_dmm & it_enemy))
-				continue;
-
 			best = rank;
 			bestinfo = info;
 			beststate = state;
