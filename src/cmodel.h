@@ -108,6 +108,7 @@ byte *CM_FatPVS (vec3_t org);
 int CM_FindTouchedLeafs (const vec3_t mins, const vec3_t maxs, int leafs[], int maxleafs, int headnode, int *topnode);
 char *CM_EntityString (void);
 int CM_NumInlineModels (void);
+cmodel_t *CM_LoadExternalModel(const char *name);
 cmodel_t *CM_InlineModel (char *name);
 void CM_InvalidateMap (void);
 /* Visibility storage and optional server PHS, selected only on a fresh map load. */

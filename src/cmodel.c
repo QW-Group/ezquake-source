@@ -47,26 +47,23 @@ typedef struct cleaf_s {
 	int                visofs;           // offset into the map-owned compressed PVS, or -1
 } cleaf_t;
 
-static char			loadname[32];	// for hunk tags
+// A BSP owns its planes and hulls. Only the world supplies visibility and entities.
+typedef struct {
+	const char *tag;
+	qbool halflife;
+	cmodel_t *models;
+	mplane_t *planes;
+	cnode_t *nodes;
+	mclipnode_t *clipnodes;
+	cleaf_t *leafs;
+	int numcmodels, numplanes, numnodes, numclipnodes, numleafs, visleafs;
+} cm_geometry_t;
 
+static cm_geometry_t cm_world;
+static cmodel_t		map_cmodels[MAX_MAP_MODELS];
+static char			loadname[32];	// for hunk tags
 static char			map_name[MAX_QPATH];
 static unsigned int	map_checksum, map_checksum2;
-
-static int			numcmodels;
-static cmodel_t		map_cmodels[MAX_MAP_MODELS];
-
-static mplane_t		*map_planes;
-static int			numplanes;
-
-static cnode_t		*map_nodes;
-static int			numnodes;
-
-static mclipnode_t	*map_clipnodes;
-static int			numclipnodes;
-
-static cleaf_t		*map_leafs;
-static int			numleafs;
-static int			visleafs;
 
 static byte			*map_pvs_novis;
 static byte			*map_pvs_decompressed;
@@ -80,8 +77,6 @@ static int			map_vis_rowbytes;			// for both pvs and phs
 static int			map_vis_rowlongs;			// map_vis_rowbytes / 4
 
 static char			*map_entitystring;
-
-static qbool		map_halflife;
 
 static mphysicsnormal_t* map_physicsnormals;     // must be same number as clipnodes to save reallocations in worst case scenario
 
@@ -174,7 +169,7 @@ int CM_CachedHullPointContents(hull_t* hull, int num, vec3_t p, float* min_dist)
 	*min_dist = 999;
 	while (num >= 0) {
 		if (num < hull->firstclipnode || num > hull->lastclipnode) {
-			if (map_halflife && num == hull->lastclipnode + 1) {
+			if (cm_world.halflife && hull->planes == cm_world.planes && num == hull->lastclipnode + 1) {
 				return CONTENTS_EMPTY;
 			}
 			Sys_Error("CM_HullPointContents: bad node number");
@@ -205,7 +200,7 @@ int CM_HullPointContents(hull_t *hull, int num, vec3_t p)
 
 	while (num >= 0) {
 		if (num < hull->firstclipnode || num > hull->lastclipnode) {
-			if (map_halflife && num == hull->lastclipnode + 1) {
+			if (cm_world.halflife && hull->planes == cm_world.planes && num == hull->lastclipnode + 1) {
 				return CONTENTS_EMPTY;
 			}
 			Sys_Error("CM_HullPointContents: bad node number");
@@ -275,7 +270,7 @@ start:
 	// FIXME, check at load time
 	if (num < hull->firstclipnode || num > hull->lastclipnode)
 	{
-		if (map_halflife && num == hull->lastclipnode + 1)
+		if (cm_world.halflife && hull->planes == cm_world.planes && num == hull->lastclipnode + 1)
 			return TR_EMPTY;
 		Sys_Error ("RecursiveHullTrace: bad node number");
 	}
@@ -355,7 +350,10 @@ start:
 
 	trace->fraction = midf;
 	VectorCopy (mid, trace->endpos);
-	trace->physicsnormal = (!nearside ? num + 1 : -(num + 1));
+	// External clipnode numbers have no matching entry in the world normal table.
+	if (hull == &box_hull || hull->planes == cm_world.planes) {
+		trace->physicsnormal = !nearside ? num + 1 : -(num + 1);
+	}
 
 	return TR_BLOCKED;
 }
@@ -393,7 +391,7 @@ trace_t CM_HullTrace (hull_t *hull, vec3_t start, vec3_t end)
 
 int	CM_NumInlineModels (void)
 {
-	return numcmodels;
+	return cm_world.numcmodels;
 }
 
 char *CM_EntityString (void)
@@ -404,7 +402,7 @@ char *CM_EntityString (void)
 int CM_Leafnum (const cleaf_t *leaf)
 {
 	assert (leaf);
-	return leaf - map_leafs;
+	return leaf - cm_world.leafs;
 }
 
 int	CM_LeafAmbientLevel (const cleaf_t *leaf, int ambient_channel)
@@ -422,10 +420,10 @@ cleaf_t *CM_PointInLeaf (const vec3_t p)
 	cnode_t *node;
 	mplane_t *plane;
 
-	if (!numnodes)
+	if (!cm_world.numnodes)
 		Host_Error ("CM_PointInLeaf: numnodes == 0");
 
-	node = map_nodes;
+	node = cm_world.nodes;
 	while (1) {
 		if (node->contents < 0) {
 			return (cleaf_t *)node;
@@ -442,11 +440,11 @@ cleaf_t *CM_PointInLeaf (const vec3_t p)
 
 byte *CM_LeafPVS (const cleaf_t *leaf)
 {
-	if (leaf == map_leafs)
+	if (leaf == cm_world.leafs)
 		return map_pvs_novis;
 
 	if (map_pvs)
-		return map_pvs + (size_t)(leaf - 1 - map_leafs) * map_vis_rowbytes;
+		return map_pvs + (size_t)(leaf - 1 - cm_world.leafs) * map_vis_rowbytes;
 	if (!map_visdata || leaf->visofs == -1)
 		return map_pvs_novis;
 	return DecompressVis(map_visdata + leaf->visofs);
@@ -463,14 +461,14 @@ int CM_PVSRowBytes(void)
 */
 byte *CM_LeafPHS (const cleaf_t *leaf)
 {
-	if (leaf == map_leafs)
+	if (leaf == cm_world.leafs)
 		return map_pvs_novis;
 
 	if (!map_phs) {
 		return NULL;
 	}
 
-	return map_phs + (size_t)(leaf - 1 - map_leafs) * map_vis_rowbytes;
+	return map_phs + (size_t)(leaf - 1 - cm_world.leafs) * map_vis_rowbytes;
 }
 
 /*
@@ -536,7 +534,7 @@ byte *CM_FatPVS (vec3_t org)
 
 	fatbytes = map_vis_rowbytes;
 	memset (map_pvs_fatpvs, 0, fatbytes);
-	AddToFatPVS_r (map_nodes);
+	AddToFatPVS_r (cm_world.nodes);
 	return map_pvs_fatpvs;
 }
 
@@ -570,7 +568,7 @@ static void FindTouchedLeafs_r(const cnode_t *node)
 			}
 
 			leaf = (cleaf_t *)node;
-			leafs_list[leafs_count++] = leaf - map_leafs;
+			leafs_list[leafs_count++] = leaf - cm_world.leafs;
 			return;
 		}
 
@@ -587,7 +585,7 @@ static void FindTouchedLeafs_r(const cnode_t *node)
 		}
 		else {
 			if (leafs_topnode == -1) {
-				leafs_topnode = node - map_nodes;
+				leafs_topnode = node - cm_world.nodes;
 			}
 			FindTouchedLeafs_r(node->children[0]);
 			node = node->children[1];
@@ -608,7 +606,7 @@ int CM_FindTouchedLeafs (const vec3_t mins, const vec3_t maxs, int leafs[], int 
 	VectorCopy (mins, leafs_mins);
 	VectorCopy (maxs, leafs_maxs);
 
-	FindTouchedLeafs_r (&map_nodes[headnode]);
+	FindTouchedLeafs_r (&cm_world.nodes[headnode]);
 
 	if (leafs_overflow) {
 		leafs_count = -1;
@@ -653,11 +651,11 @@ a hull is empty. A Quake map leaves hull 3 unused, and some compilers write
 garbage there.
 =================
 */
-static int CM_SubmodelHeadNode (int modelnum, int hullnum, int headnode)
+static int CM_SubmodelHeadNode (cm_geometry_t *g, int modelnum, int hullnum, int headnode)
 {
-	int count = (hullnum == 0) ? numnodes : numclipnodes;
+	int count = (hullnum == 0) ? g->numnodes : g->numclipnodes;
 
-	if (hullnum == 3 && !map_halflife)
+	if (hullnum == 3 && !g->halflife)
 		return headnode;
 	if (headnode == count)
 		return CONTENTS_EMPTY;
@@ -672,7 +670,7 @@ static int CM_SubmodelHeadNode (int modelnum, int hullnum, int headnode)
 CM_LoadSubmodels
 =================
 */
-static void CM_LoadSubmodels (byte *buffer, int length)
+static void CM_LoadSubmodels (cm_geometry_t *g, byte *buffer, int length)
 {
 	dmodel_t *in;
 	cmodel_t *out;
@@ -691,10 +689,13 @@ static void CM_LoadSubmodels (byte *buffer, int length)
 	if (count > MAX_MAP_MODELS)
 		Host_Error ("Map has too many models (%d vs %d)", count, MAX_MAP_MODELS);
 
-	out = map_cmodels;
-	numcmodels = count;
+	if (!g->models) {
+		g->models = Hunk_AllocName(count * sizeof(*out), g->tag);
+	}
+	out = g->models;
+	g->numcmodels = count;
 
-	visleafs = LittleLong (in[0].visleafs);
+	g->visleafs = LittleLong (in[0].visleafs);
 
 	for (i = 0; i < count; i++, in++, out++)
 	{
@@ -705,16 +706,16 @@ static void CM_LoadSubmodels (byte *buffer, int length)
 			out->origin[j] = LittleFloat (in->origin[j]);
 		}
 		for (j = 0; j < MAX_MAP_HULLS; j++) {
-			out->hulls[j].planes = map_planes;
-			out->hulls[j].clipnodes = map_clipnodes;
-			out->hulls[j].firstclipnode = CM_SubmodelHeadNode (i, j, LittleLong (in->headnode[j]));
-			out->hulls[j].lastclipnode = numclipnodes - 1;
+			out->hulls[j].planes = g->planes;
+			out->hulls[j].clipnodes = g->clipnodes;
+			out->hulls[j].firstclipnode = CM_SubmodelHeadNode (g, i, j, LittleLong (in->headnode[j]));
+			out->hulls[j].lastclipnode = g->numclipnodes - 1;
 		}
 
 		VectorClear (out->hulls[0].clip_mins);
 		VectorClear (out->hulls[0].clip_maxs);
 
-		if (map_halflife)
+		if (g->halflife)
 		{
 			VectorSet (out->hulls[1].clip_mins, -16, -16, -36);
 			VectorSet (out->hulls[1].clip_maxs, 16, 16, 36);
@@ -748,44 +749,44 @@ the visible leafs, which have no visibility row. Call after CM_LoadSubmodels.
 */
 #define MAX_NODE_DEPTH 4096
 
-static void CM_SetParents (void)
+static void CM_SetParents (cm_geometry_t *g)
 {
 	int *stack, *depth;
 	int i, j, sp, root, num;
 	cnode_t *node, *child;
 
-	stack = (int *) Hunk_TempAllocMore (numnodes * sizeof(*stack));
-	depth = (int *) Hunk_TempAllocMore (numnodes * sizeof(*depth));
-	memset (depth, 0, numnodes * sizeof(*depth));
+	stack = (int *) Hunk_TempAllocMore (g->numnodes * sizeof(*stack));
+	depth = (int *) Hunk_TempAllocMore (g->numnodes * sizeof(*depth));
+	memset (depth, 0, g->numnodes * sizeof(*depth));
 
 	// node 0 first, then the submodels
-	for (i = -1; i < numcmodels; i++) {
-		root = (i < 0) ? 0 : map_cmodels[i].hulls[0].firstclipnode;
-		if (root < 0 || root >= numnodes || depth[root])
+	for (i = -1; i < g->numcmodels; i++) {
+		root = (i < 0) ? 0 : g->models[i].hulls[0].firstclipnode;
+		if (root < 0 || root >= g->numnodes || depth[root])
 			continue;
 
-		map_nodes[root].parent = NULL;
+		g->nodes[root].parent = NULL;
 		depth[root] = 1;
 		stack[0] = root;
 		sp = 1;
 
 		while (sp) {
-			node = map_nodes + stack[--sp];
+			node = g->nodes + stack[--sp];
 			for (j = 0; j < 2; j++) {
 				child = node->children[j];
 				child->parent = node;
 				if (child->contents < 0) {
-					num = (cleaf_t *)child - map_leafs;
-					if (i < 0 && num > visleafs)
+					num = (cleaf_t *)child - g->leafs;
+					if (i < 0 && num > g->visleafs)
 						Host_Error ("CM_LoadMap: world node %d reaches leaf %d past the %d visible leafs",
-							(int)(node - map_nodes), num, visleafs);
+							(int)(node - g->nodes), num, g->visleafs);
 					continue; // leafs may be shared
 				}
 
-				num = child - map_nodes;
+				num = child - g->nodes;
 				if (depth[num])
 					Host_Error ("CM_LoadMap: node %d is reached twice", num);
-				depth[num] = depth[node - map_nodes] + 1;
+				depth[num] = depth[node - g->nodes] + 1;
 				if (depth[num] > MAX_NODE_DEPTH)
 					Host_Error ("CM_LoadMap: node tree is deeper than %d", MAX_NODE_DEPTH);
 				stack[sp++] = num;
@@ -802,24 +803,24 @@ Walks each model's clip hulls from their headnodes without recursion and
 rejects a clipnode that appears twice on one path. Clipnodes may be shared.
 =================
 */
-static void CM_CheckClipHulls (void)
+static void CM_CheckClipHulls (cm_geometry_t *g)
 {
 	int *stack;
 	byte *side, *state; // state: 0 not seen, 1 on the current path, 2 done
 	int i, j, sp, num, child;
 
-	if (!numclipnodes)
+	if (!g->numclipnodes)
 		return;
 
-	stack = (int *) Hunk_TempAllocMore (numclipnodes * sizeof(*stack));
-	side = (byte *) Hunk_TempAllocMore (numclipnodes);
-	state = (byte *) Hunk_TempAllocMore (numclipnodes);
-	memset (state, 0, numclipnodes);
+	stack = (int *) Hunk_TempAllocMore (g->numclipnodes * sizeof(*stack));
+	side = (byte *) Hunk_TempAllocMore (g->numclipnodes);
+	state = (byte *) Hunk_TempAllocMore (g->numclipnodes);
+	memset (state, 0, g->numclipnodes);
 
-	for (i = 0; i < numcmodels; i++) {
+	for (i = 0; i < g->numcmodels; i++) {
 		for (j = 1; j < MAX_MAP_HULLS; j++) {
-			num = map_cmodels[i].hulls[j].firstclipnode;
-			if (num < 0 || num >= numclipnodes || state[num])
+			num = g->models[i].hulls[j].firstclipnode;
+			if (num < 0 || num >= g->numclipnodes || state[num])
 				continue;
 
 			state[num] = 1;
@@ -835,9 +836,9 @@ static void CM_CheckClipHulls (void)
 					continue;
 				}
 
-				child = map_clipnodes[num].children[side[sp - 1]++];
+				child = g->clipnodes[num].children[side[sp - 1]++];
 				// contents, a bad number left to the hull code, or checked already
-				if (child < 0 || child >= numclipnodes || state[child] == 2)
+				if (child < 0 || child >= g->numclipnodes || state[child] == 2)
 					continue;
 				if (state[child] == 1)
 					Host_Error ("CM_LoadMap: clipnode %d loops in model %d hull %d", child, i, j);
@@ -856,12 +857,12 @@ static void CM_CheckClipHulls (void)
 CM_NodePlane
 =================
 */
-static mplane_t *CM_NodePlane (int p)
+static mplane_t *CM_NodePlane (cm_geometry_t *g, int p)
 {
-	if (p < 0 || p >= numplanes)
-		Host_Error ("CM_LoadMap: bad node plane %d (%d planes)", p, numplanes);
+	if (p < 0 || p >= g->numplanes)
+		Host_Error ("CM_LoadMap: bad node plane %d (%d planes)", p, g->numplanes);
 
-	return map_planes + p;
+	return g->planes + p;
 }
 
 /*
@@ -872,22 +873,22 @@ A node child is a node (p >= 0) or a leaf (-1 - p).
 Call after CM_LoadLeafs and once numnodes is set.
 =================
 */
-static cnode_t *CM_NodeChild (int p)
+static cnode_t *CM_NodeChild (cm_geometry_t *g, int p)
 {
 	if (p >= 0) {
-		if (p >= numnodes)
-			Host_Error ("CM_LoadMap: bad node child %d (%d nodes)", p, numnodes);
-		return map_nodes + p;
+		if (p >= g->numnodes)
+			Host_Error ("CM_LoadMap: bad node child %d (%d nodes)", p, g->numnodes);
+		return g->nodes + p;
 	}
 
 	p = -1 - p;
-	if (p >= numleafs)
-		Host_Error ("CM_LoadMap: bad leaf child %d (%d leafs)", p, numleafs);
+	if (p >= g->numleafs)
+		Host_Error ("CM_LoadMap: bad leaf child %d (%d leafs)", p, g->numleafs);
 	// nodes and leafs are told apart by contents < 0
-	if (map_leafs[p].contents >= 0)
-		Host_Error ("CM_LoadMap: leaf %d has bad contents %d", p, map_leafs[p].contents);
+	if (g->leafs[p].contents >= 0)
+		Host_Error ("CM_LoadMap: leaf %d has bad contents %d", p, g->leafs[p].contents);
 
-	return (cnode_t *)(map_leafs + p);
+	return (cnode_t *)(g->leafs + p);
 }
 
 /*
@@ -895,7 +896,7 @@ static cnode_t *CM_NodeChild (int p)
 CM_LoadNodes
 =================
 */
-static void CM_LoadNodes (byte *buffer, int length)
+static void CM_LoadNodes (cm_geometry_t *g, byte *buffer, int length)
 {
 	int i, j, count, p;
 	dnode_t *in;
@@ -908,15 +909,15 @@ static void CM_LoadNodes (byte *buffer, int length)
 	count = length / sizeof(*in);
 	if (count < 1)
 		Host_Error ("CM_LoadMap: map with no nodes");
-	out = (cnode_t *) Hunk_AllocName ( count*sizeof(*out), loadname);
+	out = (cnode_t *) Hunk_AllocName ( count*sizeof(*out), g->tag);
 
-	map_nodes = out;
-	numnodes = count;
+	g->nodes = out;
+	g->numnodes = count;
 
 	for (i = 0; i < count; i++, in++, out++)
 	{
 		p = LittleLong(in->planenum);
-		out->plane = CM_NodePlane(p);
+		out->plane = CM_NodePlane(g, p);
 
 		for (j=0 ; j<2 ; j++)
 		{
@@ -925,12 +926,12 @@ static void CM_LoadNodes (byte *buffer, int length)
 			p = (unsigned short)LittleShort (in->children[j]);
 			if (p >= count)
 				p -= 0x10000;
-			out->children[j] = CM_NodeChild(p);
+			out->children[j] = CM_NodeChild(g, p);
 		}
 	}
 }
 
-static void CM_LoadNodes29a(byte *buffer, int length)
+static void CM_LoadNodes29a(cm_geometry_t *g, byte *buffer, int length)
 {
 	int i, j, count, p;
 	dnode29a_t *in;
@@ -943,23 +944,23 @@ static void CM_LoadNodes29a(byte *buffer, int length)
 	count = length / sizeof(*in);
 	if (count < 1)
 		Host_Error("CM_LoadMap: map with no nodes");
-	out = (cnode_t *)Hunk_AllocName(count * sizeof(*out), loadname);
+	out = (cnode_t *)Hunk_AllocName(count * sizeof(*out), g->tag);
 
-	map_nodes = out;
-	numnodes = count;
+	g->nodes = out;
+	g->numnodes = count;
 
 	for (i = 0; i < count; i++, in++, out++) {
 		p = LittleLong(in->planenum);
-		out->plane = CM_NodePlane(p);
+		out->plane = CM_NodePlane(g, p);
 
 		for (j = 0; j < 2; j++) {
 			p = LittleLong(in->children[j]);
-			out->children[j] = CM_NodeChild(p);
+			out->children[j] = CM_NodeChild(g, p);
 		}
 	}
 }
 
-static void CM_LoadNodesBSP2(byte *buffer, int length)
+static void CM_LoadNodesBSP2(cm_geometry_t *g, byte *buffer, int length)
 {
 	int i, j, count, p;
 	dnode_bsp2_t *in;
@@ -972,18 +973,18 @@ static void CM_LoadNodesBSP2(byte *buffer, int length)
 	count = length / sizeof(*in);
 	if (count < 1)
 		Host_Error("CM_LoadMap: map with no nodes");
-	out = (cnode_t *)Hunk_AllocName(count * sizeof(*out), loadname);
+	out = (cnode_t *)Hunk_AllocName(count * sizeof(*out), g->tag);
 
-	map_nodes = out;
-	numnodes = count;
+	g->nodes = out;
+	g->numnodes = count;
 
 	for (i = 0; i < count; i++, in++, out++) {
 		p = LittleLong(in->planenum);
-		out->plane = CM_NodePlane(p);
+		out->plane = CM_NodePlane(g, p);
 
 		for (j = 0; j < 2; j++) {
 			p = LittleLong(in->children[j]);
-			out->children[j] = CM_NodeChild(p);
+			out->children[j] = CM_NodeChild(g, p);
 		}
 	}
 }
@@ -991,7 +992,7 @@ static void CM_LoadNodesBSP2(byte *buffer, int length)
 /*
 ** CM_LoadLeafs
 */
-static void CM_LoadLeafs (byte *buffer, int length)
+static void CM_LoadLeafs (cm_geometry_t *g, byte *buffer, int length)
 {
 	dleaf_t *in;
 	cleaf_t *out;
@@ -1004,10 +1005,10 @@ static void CM_LoadLeafs (byte *buffer, int length)
 	count = length / sizeof(*in);
 	if (count < 1)
 		Host_Error ("CM_LoadMap: map with no leafs");
-	out = (cleaf_t *) Hunk_AllocName ( count*sizeof(*out), loadname);
+	out = (cleaf_t *) Hunk_AllocName ( count*sizeof(*out), g->tag);
 
-	map_leafs = out;
-	numleafs = count;
+	g->leafs = out;
+	g->numleafs = count;
 
 	for (i = 0; i < count; i++, in++, out++) {
 		p = LittleLong(in->contents);
@@ -1018,7 +1019,7 @@ static void CM_LoadLeafs (byte *buffer, int length)
 	}
 }
 
-static void CM_LoadLeafs29a (byte *buffer, int length)
+static void CM_LoadLeafs29a (cm_geometry_t *g, byte *buffer, int length)
 {
 	dleaf29a_t *in;
 
@@ -1034,10 +1035,10 @@ static void CM_LoadLeafs29a (byte *buffer, int length)
 	if (count < 1) {
 		Host_Error("CM_LoadMap: map with no leafs");
 	}
-	out = Hunk_AllocName ( count*sizeof(*out), loadname);
+	out = Hunk_AllocName ( count*sizeof(*out), g->tag);
 
-	map_leafs = out;
-	numleafs = count;
+	g->leafs = out;
+	g->numleafs = count;
 
 	for (i = 0; i < count; i++, in++, out++) {
 		p = LittleLong(in->contents);
@@ -1049,7 +1050,7 @@ static void CM_LoadLeafs29a (byte *buffer, int length)
 
 }
 
-static void CM_LoadLeafsBSP2 (byte *buffer, int length)
+static void CM_LoadLeafsBSP2 (cm_geometry_t *g, byte *buffer, int length)
 {
 	dleaf_bsp2_t *in;
 
@@ -1066,10 +1067,10 @@ static void CM_LoadLeafsBSP2 (byte *buffer, int length)
 	if (count < 1) {
 		Host_Error("CM_LoadMap: map with no leafs");
 	}
-	out = Hunk_AllocName ( count*sizeof(*out), loadname);
+	out = Hunk_AllocName ( count*sizeof(*out), g->tag);
 
-	map_leafs = out;
-	numleafs = count;
+	g->leafs = out;
+	g->numleafs = count;
 
 	for (i = 0; i < count; i++, in++, out++) {
 		p = LittleLong(in->contents);
@@ -1085,7 +1086,7 @@ static void CM_LoadLeafsBSP2 (byte *buffer, int length)
 CM_LoadClipnodes
 =================
 */
-static void CM_LoadClipnodes(byte *buffer, int length)
+static void CM_LoadClipnodes(cm_geometry_t *g, byte *buffer, int length)
 {
 	dclipnode_t *in;
 	mclipnode_t *out;
@@ -1095,15 +1096,15 @@ static void CM_LoadClipnodes(byte *buffer, int length)
 	if (length % sizeof(*in))
 		Host_Error("CM_LoadMap: funny lump size");
 	count = length / sizeof(*in);
-	out = (mclipnode_t *)Hunk_AllocName(count * sizeof(*out), loadname);
+	out = (mclipnode_t *)Hunk_AllocName(count * sizeof(*out), g->tag);
 
-	map_clipnodes = out;
-	numclipnodes = count;
+	g->clipnodes = out;
+	g->numclipnodes = count;
 
 	for (i = 0; i < count; i++, out++, in++) {
 		out->planenum = LittleLong(in->planenum);
-		if (out->planenum < 0 || out->planenum >= numplanes)
-			Host_Error("CM_LoadMap: clipnode %d has bad plane %d (%d planes)", i, out->planenum, numplanes);
+		if (out->planenum < 0 || out->planenum >= g->numplanes)
+			Host_Error("CM_LoadMap: clipnode %d has bad plane %d (%d planes)", i, out->planenum, g->numplanes);
 		// Read the children unsigned so that a map may have more than 32767
 		// clipnodes; a value past the last clipnode is a negative contents.
 		out->children[0] = (unsigned short)LittleShort(in->children[0]);
@@ -1115,7 +1116,7 @@ static void CM_LoadClipnodes(byte *buffer, int length)
 	}
 }
 
-static void CM_LoadClipnodesBSP2(byte *buffer, int length)
+static void CM_LoadClipnodesBSP2(cm_geometry_t *g, byte *buffer, int length)
 {
 	dclipnode29a_t *in;
 	mclipnode_t *out;
@@ -1125,15 +1126,15 @@ static void CM_LoadClipnodesBSP2(byte *buffer, int length)
 	if (length % sizeof(*in))
 		Host_Error("CM_LoadMap: funny lump size");
 	count = length / sizeof(*in);
-	out = Hunk_AllocName(count * sizeof(*out), loadname);
+	out = Hunk_AllocName(count * sizeof(*out), g->tag);
 
-	map_clipnodes = out;
-	numclipnodes = count;
+	g->clipnodes = out;
+	g->numclipnodes = count;
 
 	for (i = 0; i < count; i++, out++, in++) {
 		out->planenum = LittleLong(in->planenum);
-		if (out->planenum < 0 || out->planenum >= numplanes)
-			Host_Error("CM_LoadMap: clipnode %d has bad plane %d (%d planes)", i, out->planenum, numplanes);
+		if (out->planenum < 0 || out->planenum >= g->numplanes)
+			Host_Error("CM_LoadMap: clipnode %d has bad plane %d (%d planes)", i, out->planenum, g->numplanes);
 		out->children[0] = LittleLong(in->children[0]);
 		out->children[1] = LittleLong(in->children[1]);
 	}
@@ -1144,7 +1145,7 @@ static qbool CM_LoadPhysicsNormalsData(byte* data, int datalength)
 	mphysicsnormal_t* in = (mphysicsnormal_t*)(data + 8);
 	int i;
 
-	if (datalength != 8 + sizeof(map_physicsnormals[0]) * numclipnodes) {
+	if (datalength != 8 + sizeof(map_physicsnormals[0]) * cm_world.numclipnodes) {
 		return false;
 	}
 
@@ -1158,7 +1159,7 @@ static qbool CM_LoadPhysicsNormalsData(byte* data, int datalength)
 #endif
 	// Meag: previously the maximum speed was set here but I don't think it should be map-specific (?)
 
-	for (i = 0; i < numclipnodes; ++i) {
+	for (i = 0; i < cm_world.numclipnodes; ++i) {
 		map_physicsnormals[i].normal[0] = LittleFloat(in[i].normal[0]);
 		map_physicsnormals[i].normal[1] = LittleFloat(in[i].normal[1]);
 		map_physicsnormals[i].normal[2] = LittleFloat(in[i].normal[2]);
@@ -1182,7 +1183,7 @@ static void CM_LoadPhysicsNormals(byte *physnormals, int len_physnormals)
 		Cvar_SetValue(&pm_rampjump, 0);
 	}
 #endif
-	map_physicsnormals = Hunk_AllocName(numclipnodes * sizeof(map_physicsnormals[0]), loadname);
+	map_physicsnormals = Hunk_AllocName(cm_world.numclipnodes * sizeof(map_physicsnormals[0]), loadname);
 
 	// Try and load from BSPX lump
 	if (physnormals) {
@@ -1194,8 +1195,8 @@ static void CM_LoadPhysicsNormals(byte *physnormals, int len_physnormals)
 
 	// If not supplied, initialise with default values from clipnodes
 	if (!bspx_loaded) {
-		for (i = 0; i < numclipnodes; ++i) {
-			VectorCopy(map_planes[map_clipnodes[i].planenum].normal, map_physicsnormals[i].normal);
+		for (i = 0; i < cm_world.numclipnodes; ++i) {
+			VectorCopy(cm_world.planes[cm_world.clipnodes[i].planenum].normal, map_physicsnormals[i].normal);
 			map_physicsnormals[i].flags = PHYSICSNORMAL_SET;
 		}
 	}
@@ -1229,28 +1230,28 @@ CM_MakeHull0
 Deplicate the drawing hull structure as a clipping hull
 =================
 */
-static void CM_MakeHull0(void)
+static void CM_MakeHull0(cm_geometry_t *g)
 {
 	cnode_t *in, *child;
 	mclipnode_t *out;
 	int i, j, count;
 
-	in = map_nodes;
-	count = numnodes;
-	out = (mclipnode_t *)Hunk_AllocName(count * sizeof(*out), loadname);
+	in = g->nodes;
+	count = g->numnodes;
+	out = (mclipnode_t *)Hunk_AllocName(count * sizeof(*out), g->tag);
 
 	// fix up hull 0 in all cmodels
-	for (i = 0; i < numcmodels; i++) {
-		map_cmodels[i].hulls[0].clipnodes = out;
-		map_cmodels[i].hulls[0].lastclipnode = count - 1;
+	for (i = 0; i < g->numcmodels; i++) {
+		g->models[i].hulls[0].clipnodes = out;
+		g->models[i].hulls[0].lastclipnode = count - 1;
 	}
 
 	// build clipnodes from nodes
 	for (i = 0; i < count; i++, out++, in++) {
-		out->planenum = in->plane - map_planes;
+		out->planenum = in->plane - g->planes;
 		for (j = 0; j < 2; j++) {
 			child = in->children[j];
-			out->children[j] = (child->contents < 0) ? (child->contents) : (child - map_nodes);
+			out->children[j] = (child->contents < 0) ? (child->contents) : (child - g->nodes);
 		}
 	}
 }
@@ -1260,7 +1261,7 @@ static void CM_MakeHull0(void)
 CM_LoadPlanes
 =================
 */
-static void CM_LoadPlanes(byte *buffer, int length)
+static void CM_LoadPlanes(cm_geometry_t *g, byte *buffer, int length)
 {
 	int i, j, count, bits;
 	mplane_t *out;
@@ -1274,10 +1275,10 @@ static void CM_LoadPlanes(byte *buffer, int length)
 	count = length / sizeof(*in);
 	if (count < 1)
 		Host_Error("CM_LoadMap: map with no planes");
-	out = (mplane_t *)Hunk_AllocName(count * sizeof(*out), loadname);
+	out = (mplane_t *)Hunk_AllocName(count * sizeof(*out), g->tag);
 
-	map_planes = out;
-	numplanes = count;
+	g->planes = out;
+	g->numplanes = count;
 
 	for (i = 0; i < count; i++, in++, out++) {
 		bits = 0;
@@ -1303,7 +1304,7 @@ static byte *DecompressVis(const byte *in)
 {
 	const byte *end = map_visdata + map_vislength;
 	byte *out = map_pvs_decompressed;
-	int remaining = (int)(((size_t)visleafs + 7) >> 3);
+	int remaining = (int)(((size_t)cm_world.visleafs + 7) >> 3);
 	int count;
 
 	memset(out, 0, map_vis_rowbytes);
@@ -1354,14 +1355,14 @@ static void CM_BuildPVS(byte *visdata, int vis_len, cm_vispolicy_t policy)
 	int i, offset;
 	qbool expand;
 
-	if (visleafs < 0 || visleafs >= numleafs || vis_len < 0)
+	if (cm_world.visleafs < 0 || cm_world.visleafs >= cm_world.numleafs || vis_len < 0)
 		Host_Error("CM_BuildPVS: invalid visibility dimensions");
-	rowbytes = (((size_t)visleafs + 31) >> 5) * 4;
-	if (rowbytes > INT_MAX || (visleafs && rowbytes > (size_t)-1 / visleafs))
+	rowbytes = (((size_t)cm_world.visleafs + 31) >> 5) * 4;
+	if (rowbytes > INT_MAX || (cm_world.visleafs && rowbytes > (size_t)-1 / cm_world.visleafs))
 		Host_Error("CM_BuildPVS: visibility size overflow");
 	map_vis_rowbytes = (int)rowbytes;
 	map_vis_rowlongs = map_vis_rowbytes / 4;
-	map_vis_matrixbytes = rowbytes * visleafs;
+	map_vis_matrixbytes = rowbytes * cm_world.visleafs;
 	expand = CM_ExpandPVS(map_vis_matrixbytes, policy);
 	CM_AllocPVSBuffers(rowbytes);
 
@@ -1374,8 +1375,8 @@ static void CM_BuildPVS(byte *visdata, int vis_len, cm_vispolicy_t policy)
 			map_visdata = (byte *)Hunk_AllocName(vis_len, "visdata");
 			memcpy(map_visdata, visdata, vis_len);
 		}
-		for (i = 1; i <= visleafs; i++) {
-			offset = map_leafs[i].visofs;
+		for (i = 1; i <= cm_world.visleafs; i++) {
+			offset = cm_world.leafs[i].visofs;
 			if (offset < -1 || offset >= vis_len)
 				Host_Error("CM_BuildPVS: invalid visibility offset");
 		}
@@ -1383,8 +1384,8 @@ static void CM_BuildPVS(byte *visdata, int vis_len, cm_vispolicy_t policy)
 
 	if (expand) {
 		map_pvs = (byte *)Hunk_AllocName(map_vis_matrixbytes, "pvs");
-		for (i = 0; i < visleafs; i++) {
-			offset = map_leafs[i + 1].visofs;
+		for (i = 0; i < cm_world.visleafs; i++) {
+			offset = cm_world.leafs[i + 1].visofs;
 			memcpy(map_pvs + (size_t)i * rowbytes,
 				!vis_len || offset == -1 ? map_pvs_novis : DecompressVis(map_visdata + offset), rowbytes);
 		}
@@ -1394,7 +1395,7 @@ static void CM_BuildPVS(byte *visdata, int vis_len, cm_vispolicy_t policy)
 		map_vislength = 0;
 	}
 	Con_DPrintf("PVS: mode %d, %d leafs, %d bytes/row, %zu expanded bytes, %s (%d compressed bytes)\n",
-		policy, visleafs, map_vis_rowbytes, map_vis_matrixbytes,
+		policy, cm_world.visleafs, map_vis_rowbytes, map_vis_matrixbytes,
 		map_pvs ? "expanded" : "on demand", vis_len);
 }
 
@@ -1418,7 +1419,7 @@ static void CM_BuildPHS (cm_vispolicy_t policy)
 	map_phs = (byte *) Hunk_AllocName (map_vis_matrixbytes, "phs");
 	scan = map_pvs;
 	dest = (unsigned *)map_phs;
-	for (i = 0; i < visleafs; i++, dest += map_vis_rowlongs, scan += map_vis_rowbytes)
+	for (i = 0; i < cm_world.visleafs; i++, dest += map_vis_rowlongs, scan += map_vis_rowbytes)
 	{
 		// copy from pvs
 		memcpy (dest, scan, map_vis_rowbytes);
@@ -1435,7 +1436,7 @@ static void CM_BuildPHS (cm_vispolicy_t policy)
 					continue;
 				// or this pvs row into the phs
 				index1 = (j<<3) + k;
-				if (index1 >= visleafs)
+				if (index1 >= cm_world.visleafs)
 					continue;
 				src = (unsigned *)map_pvs + (size_t)index1 * map_vis_rowlongs;
 				for (l = 0; l < map_vis_rowlongs; l++)
@@ -1455,10 +1456,7 @@ void CM_InvalidateMap (void)
 	map_name[0] = 0;
 
 	// null out the pointers to turn up any attempt to call CM functions
-	map_planes = NULL;
-	map_nodes = NULL;
-	map_clipnodes = NULL;
-	map_leafs = NULL;
+	memset(&cm_world, 0, sizeof(cm_world));
 	map_pvs = NULL;
 	map_pvs_novis = NULL;
 	map_pvs_fatpvs = NULL;
@@ -1472,17 +1470,17 @@ void CM_InvalidateMap (void)
 	map_physicsnormals = NULL;
 }
 
-static vfsfile_t *CM_OpenMap(char *name, dheader_t *header)
+static vfsfile_t *CM_OpenMap(const char *name, dheader_t *header, qbool world)
 {
-#ifndef CLIENTONLY
-	extern cvar_t sv_bspversion, sv_halflifebsp;
-#endif
 	vfsfile_t *vf;
 	int i, read;
 
 	vf = FS_OpenVFS(name, "rb", FS_GAME);
 	if (!vf) {
-		Host_Error ("CM_OpenMap: %s not found", name);
+		if (world) {
+			Host_Error ("CM_OpenMap: %s not found", name);
+		}
+		return NULL;
 	}
 
 	read = VFS_READ(vf, header, sizeof(dheader_t), NULL);
@@ -1498,30 +1496,24 @@ static vfsfile_t *CM_OpenMap(char *name, dheader_t *header)
 	}
 
 	switch (header->version) {
-	case Q1_BSPVERSION:
 	case HL_BSPVERSION:
-#ifndef CLIENTONLY
-	  Cvar_SetROM(&sv_bspversion, "1");
-#endif
-	  break;
+		if (!world) {
+			VFS_CLOSE(vf);
+			return NULL;
+		}
+		break;
+	case Q1_BSPVERSION:
 	case Q1_BSPVERSION2:
 	case Q1_BSPVERSION29a:
-#ifndef CLIENTONLY
-	  Cvar_SetROM(&sv_bspversion, "2");
-#endif
-	  break;
+		break;
 	default:
 		VFS_CLOSE(vf);
-		Host_Error ("CM_OpenMap: %s has wrong version number (%i should be %i (Quake), %i (HalfLife), %i (BSP2) or %i (2PSB))",
-			name, header->version, Q1_BSPVERSION, HL_BSPVERSION, Q1_BSPVERSION2, Q1_BSPVERSION29a);
-		break;
+		if (world) {
+			Host_Error ("CM_OpenMap: %s has wrong version number (%i should be %i (Quake), %i (HalfLife), %i (BSP2) or %i (2PSB))",
+				name, header->version, Q1_BSPVERSION, HL_BSPVERSION, Q1_BSPVERSION2, Q1_BSPVERSION29a);
+		}
+		return NULL;
 	}
-
-	map_halflife = (header->version == HL_BSPVERSION);
-
-#ifndef CLIENTONLY
-	Cvar_SetROM(&sv_halflifebsp, map_halflife ? "1" : "0");
-#endif
 
 	return vf;
 }
@@ -1610,6 +1602,68 @@ static byte *CM_ReadLump(vfsfile_t *vf, lump_t *lump)
 	return out;
 }
 
+static qbool CM_ReadGeometry(vfsfile_t *vf, dheader_t *header, byte **lumps)
+{
+	static const int indices[] = { LUMP_PLANES, LUMP_LEAFS, LUMP_NODES, LUMP_CLIPNODES, LUMP_MODELS };
+	size_t i;
+
+	for (i = 0; i < sizeof(indices) / sizeof(indices[0]); i++) {
+		int k = indices[i];
+		lumps[k] = CM_ReadLump(vf, &header->lumps[k]);
+		if (!lumps[k]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void CM_LoadGeometry(cm_geometry_t *g, const dheader_t *header, byte **lumps)
+{
+	g->halflife = header->version == HL_BSPVERSION;
+	CM_LoadPlanes(g, lumps[LUMP_PLANES], header->lumps[LUMP_PLANES].filelen);
+	if (header->version == Q1_BSPVERSION29a) {
+		CM_LoadLeafs29a(g, lumps[LUMP_LEAFS], header->lumps[LUMP_LEAFS].filelen);
+		CM_LoadNodes29a(g, lumps[LUMP_NODES], header->lumps[LUMP_NODES].filelen);
+		CM_LoadClipnodesBSP2(g, lumps[LUMP_CLIPNODES], header->lumps[LUMP_CLIPNODES].filelen);
+	}
+	else if (header->version == Q1_BSPVERSION2) {
+		CM_LoadLeafsBSP2(g, lumps[LUMP_LEAFS], header->lumps[LUMP_LEAFS].filelen);
+		CM_LoadNodesBSP2(g, lumps[LUMP_NODES], header->lumps[LUMP_NODES].filelen);
+		CM_LoadClipnodesBSP2(g, lumps[LUMP_CLIPNODES], header->lumps[LUMP_CLIPNODES].filelen);
+	}
+	else {
+		CM_LoadLeafs(g, lumps[LUMP_LEAFS], header->lumps[LUMP_LEAFS].filelen);
+		CM_LoadNodes(g, lumps[LUMP_NODES], header->lumps[LUMP_NODES].filelen);
+		CM_LoadClipnodes(g, lumps[LUMP_CLIPNODES], header->lumps[LUMP_CLIPNODES].filelen);
+	}
+	CM_LoadSubmodels(g, lumps[LUMP_MODELS], header->lumps[LUMP_MODELS].filelen);
+	CM_SetParents(g);
+	CM_CheckClipHulls(g);
+	CM_MakeHull0(g);
+}
+
+// The external model shares the map's hunk lifetime but has its own hulls.
+cmodel_t *CM_LoadExternalModel(const char *name)
+{
+	dheader_t header;
+	cm_geometry_t geometry = { 0 };
+	byte *lumps[HEADER_LUMPS];
+	vfsfile_t *vf = CM_OpenMap(name, &header, false);
+	qbool valid;
+
+	if (!vf) {
+		return NULL;
+	}
+	valid = CM_CheckLumps(vf, &header) && CM_ReadGeometry(vf, &header, lumps);
+	VFS_CLOSE(vf);
+	if (valid) {
+		geometry.tag = "bspmodel";
+		CM_LoadGeometry(&geometry, &header, lumps);
+	}
+	Hunk_TempFlush();
+	return geometry.models;
+}
+
 /*
 ** CM_LoadMap
 */
@@ -1618,7 +1672,7 @@ cmodel_t *CM_LoadMap (char *name, qbool clientload, cm_vispolicy_t vispolicy,
 {
 	dheader_t header = { 0 };
 	vfsfile_t *vf;
-	byte *l_planes, *l_leafs, *l_nodes, *l_clipnodes, *l_entities, *l_models, *l_vis;
+	byte *lumps[HEADER_LUMPS], *l_entities, *l_vis;
 	bspx_header_t xheader = { 0 };
 	bspx_lump_t *xlumps;
 	byte *l_physnormals = NULL;
@@ -1634,7 +1688,7 @@ cmodel_t *CM_LoadMap (char *name, qbool clientload, cm_vispolicy_t vispolicy,
 		return &map_cmodels[0]; // still have the right version
 	}
 
-	vf = CM_OpenMap(name, &header);
+	vf = CM_OpenMap(name, &header, true);
 	if (!vf)
 	{
 		return NULL;
@@ -1652,17 +1706,25 @@ cmodel_t *CM_LoadMap (char *name, qbool clientload, cm_vispolicy_t vispolicy,
 		return NULL;
 	}
 
+#ifndef CLIENTONLY
+	{
+		extern cvar_t sv_bspversion, sv_halflifebsp;
+		qbool bsp2 = header.version == Q1_BSPVERSION2 || header.version == Q1_BSPVERSION29a;
+		Cvar_SetROM(&sv_bspversion, bsp2 ? "2" : "1");
+		Cvar_SetROM(&sv_halflifebsp, header.version == HL_BSPVERSION ? "1" : "0");
+	}
+#endif
 	COM_FileBase (name, loadname);
 
 	// Flush to temp zone to leave as much heap available to map loading as possible.
 	Hunk_TempFlush();
 
-	l_planes = CM_ReadLump(vf, &header.lumps[LUMP_PLANES]);
-	l_leafs = CM_ReadLump(vf, &header.lumps[LUMP_LEAFS]);
-	l_nodes = CM_ReadLump(vf, &header.lumps[LUMP_NODES]);
-	l_clipnodes = CM_ReadLump(vf, &header.lumps[LUMP_CLIPNODES]);
+	if (!CM_ReadGeometry(vf, &header, lumps)) {
+		VFS_CLOSE(vf);
+		Hunk_TempFlush();
+		return NULL;
+	}
 	l_entities = CM_ReadLump(vf, &header.lumps[LUMP_ENTITIES]);
-	l_models = CM_ReadLump(vf, &header.lumps[LUMP_MODELS]);
 	l_vis = CM_ReadLump(vf, &header.lumps[LUMP_VISIBILITY]);
 
 	xlumps = CM_LoadBSPX(vf, &header, &xheader);
@@ -1671,35 +1733,18 @@ cmodel_t *CM_LoadMap (char *name, qbool clientload, cm_vispolicy_t vispolicy,
 
 	VFS_CLOSE(vf);
 
-	if (!l_planes || !l_leafs || !l_nodes || !l_clipnodes || !l_entities || !l_models || !l_vis)
+	if (!l_entities || !l_vis)
 	{
+		Hunk_TempFlush();
 		return NULL;
 	}
 
 	// load into heap
-	CM_LoadPlanes (l_planes, header.lumps[LUMP_PLANES].filelen);
-	if (LittleLong(header.version) == Q1_BSPVERSION29a) {
-		CM_LoadLeafs29a(l_leafs, header.lumps[LUMP_LEAFS].filelen);
-		CM_LoadNodes29a(l_nodes, header.lumps[LUMP_NODES].filelen);
-		CM_LoadClipnodesBSP2(l_clipnodes, header.lumps[LUMP_CLIPNODES].filelen);
-	}
-	else if (LittleLong(header.version) == Q1_BSPVERSION2) {
-		CM_LoadLeafsBSP2(l_leafs, header.lumps[LUMP_LEAFS].filelen);
-		CM_LoadNodesBSP2(l_nodes, header.lumps[LUMP_NODES].filelen);
-		CM_LoadClipnodesBSP2(l_clipnodes, header.lumps[LUMP_CLIPNODES].filelen);
-	}
-	else {
-		CM_LoadLeafs(l_leafs, header.lumps[LUMP_LEAFS].filelen);
-		CM_LoadNodes(l_nodes, header.lumps[LUMP_NODES].filelen);
-		CM_LoadClipnodes(l_clipnodes, header.lumps[LUMP_CLIPNODES].filelen);
-	}
+	cm_world.tag = loadname;
+	cm_world.models = map_cmodels;
+	CM_LoadGeometry(&cm_world, &header, lumps);
 	CM_LoadEntities (l_entities, header.lumps[LUMP_ENTITIES].filelen);
-	CM_LoadSubmodels (l_models, header.lumps[LUMP_MODELS].filelen);
-	CM_SetParents ();
-	CM_CheckClipHulls ();
-
 	CM_LoadPhysicsNormals(l_physnormals, l_physnormals_len);
-	CM_MakeHull0 ();
 
 	CM_BuildPVS(l_vis, header.lumps[LUMP_VISIBILITY].filelen, vispolicy);
 
@@ -1722,7 +1767,7 @@ cmodel_t *CM_InlineModel (char *name)
 		Host_Error ("CM_InlineModel: bad name");
 
 	num = atoi (name+1);
-	if (num < 1 || num >= numcmodels)
+	if (num < 1 || num >= cm_world.numcmodels)
 		Host_Error ("CM_InlineModel: bad number");
 
 	return &map_cmodels[num];
@@ -1737,7 +1782,7 @@ void CM_Init (void)
 // Allow in-memory modifications to ground normals...
 void CM_PhysicsNormalSet(int num, float x, float y, float z, int flags)
 {
-	if (num > 0 && num <= numclipnodes) {
+	if (num > 0 && num <= cm_world.numclipnodes) {
 		VectorSet(map_physicsnormals[num - 1].normal, x, y, z);
 		map_physicsnormals[num - 1].flags = flags;
 	}
@@ -1749,7 +1794,7 @@ void CM_PhysicsNormalDump(FILE* out, float rampjump, float maxgroundspeed)
 	if (map_physicsnormals) {
 		fwrite(&rampjump, 4, 1, out);
 		fwrite(&maxgroundspeed, 4, 1, out);
-		fwrite(map_physicsnormals, sizeof(*map_physicsnormals) * numclipnodes, 1, out);
+		fwrite(map_physicsnormals, sizeof(*map_physicsnormals) * cm_world.numclipnodes, 1, out);
 	}
 }
 #endif
@@ -1763,7 +1808,7 @@ mphysicsnormal_t CM_PhysicsNormal(int num)
 
 	num = abs(num);
 
-	if (num > 0 && num <= numclipnodes) {
+	if (num > 0 && num <= cm_world.numclipnodes) {
 		ret = map_physicsnormals[num - 1];
 		if (inverse) {
 			VectorNegate(ret.normal, ret.normal);
