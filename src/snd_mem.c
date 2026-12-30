@@ -828,6 +828,12 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 		return NULL;
 	}
 
+	if (sfinfo.channels < 1 || sfinfo.channels > 2) {
+		sf_close(sndfile);
+		Com_Printf("%s has an unsupported number of channels (%i)\n", s->name, sfinfo.channels);
+		return NULL;
+	}
+
 	buf = (short *)Q_malloc(sfinfo.frames * sfinfo.channels * sizeof(short));
 	sf_readf_short(sndfile, buf, sfinfo.frames);
 	cue_count = 0;
@@ -853,12 +859,6 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 	}
 
 	sf_close(sndfile);
-
-	if (sfinfo.channels < 1 || sfinfo.channels > 2) {
-		Com_Printf("%s has an unsupported number of channels (%i)\n", s->name, sfinfo.channels);
-		Q_free(buf);
-		return NULL;
-	}
 
 	ResampleSfx (s, sfinfo.samplerate, sfinfo.channels, sizeof(short), sfinfo.frames, loopstart, (byte *)buf);
 	Q_free(buf);
