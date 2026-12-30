@@ -333,45 +333,16 @@ Also sets bounds for inline models and NetQuake entities.
 */
 static void PF_setmodel (void)
 {
-	int			i;
-	edict_t		*e;
-	char		*m, **check;
-	cmodel_t	*mod;
+	edict_t *e = G_EDICT(OFS_PARM0);
+	char *m = G_STRING(OFS_PARM1);
+	int i = SV_FindModelIndex(m);
 
-	e = G_EDICT(OFS_PARM0);
-	m = G_STRING(OFS_PARM1);
-
-// check to see if model was properly precached
-	for (i = 0, check = sv.model_precache; i < MAX_MODELS && *check ; i++, check++)
-		if (!strcmp(*check, m))
-			goto ok;
-	PR_RunError ("PF_setmodel: no precache: %s\n", m);
-ok:
+	if (i < 0) {
+		PR_RunError("PF_setmodel: no precache: %s\n", m);
+	}
 
 	e->v->model = G_INT(OFS_PARM1);
-	e->v->modelindex = i;
-
-	if (m[0] == '*') {
-		mod = CM_InlineModel(m);
-	}
-	else if (pr_nqprogs) {
-		mod = sv.models[i];
-	}
-	else {
-		// QuakeWorld mods set their own bounds on external models.
-		return;
-	}
-
-	if (mod) {
-		VectorCopy(mod->mins, e->v->mins);
-		VectorCopy(mod->maxs, e->v->maxs);
-	}
-	else {
-		VectorSet(e->v->mins, -16, -16, -16);
-		VectorSet(e->v->maxs, 16, 16, 16);
-	}
-	VectorSubtract(e->v->maxs, e->v->mins, e->v->size);
-	SV_LinkEdict(e, false);
+	SV_SetModelIndex(e, i);
 }
 
 /*
@@ -2306,8 +2277,6 @@ void PF_WriteEntity (void)
 }
 
 //=============================================================================
-
-int SV_ModelIndex (char *name);
 
 void PF_makestatic (void)
 {

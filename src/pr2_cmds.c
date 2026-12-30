@@ -305,33 +305,18 @@ Also sets size, mins, and maxs for inline bmodels
 */
 void PF2_setmodel(edict_t *e, char *m)
 {
-	char		**check;
-	int		i;
-	cmodel_t	*mod;
+	int i;
 
-	if (!m)
+	if (!m) {
 		m = "";
-	// check to see if model was properly precached
-	for (i = 0, check = sv.model_precache; i < MAX_MODELS && *check; i++, check++)
-		if (!strcmp(*check, m))
-			break;
-
-	if (i == MAX_MODELS || !*check)
+	}
+	i = SV_FindModelIndex(m);
+	if (i < 0) {
 		PR2_RunError("no precache: %s\n", m);
-
-	PR2_SetEntityString_model(e, &e->v->model, m);
-	e->v->modelindex = i;
-
-	// if it is an inline model, get the size information for it
-	if (m[0] == '*')
-	{
-		mod = CM_InlineModel (m);
-		VectorCopy(mod->mins, e->v->mins);
-		VectorCopy(mod->maxs, e->v->maxs);
-		VectorSubtract(mod->maxs, mod->mins, e->v->size);
-		SV_LinkEdict(e, false);
 	}
 
+	PR2_SetEntityString_model(e, &e->v->model, m);
+	SV_SetModelIndex(e, i);
 }
 
 /*
@@ -1455,8 +1440,6 @@ void PF2_WriteEntity(int to, int data)
 }
 
 //=============================================================================
-
-int SV_ModelIndex(char *name);
 
 /*
 ==================
