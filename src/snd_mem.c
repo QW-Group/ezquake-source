@@ -27,6 +27,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "sndfile.h"
 #endif
 
+// Longest sound we load, in samples. Well under the point where the mixer's int
+// play clock (paintedtime, up to 0x40000000) plus this would wrap a signed int.
+#define MAX_SFX_SAMPLES 0x08000000
+
 #define LINEARUPSCALE(in, inrate, insamps, out, outrate, outlshift, outrshift) \
 	{ \
 		scale = inrate / (double)outrate; \
@@ -112,6 +116,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 	{ \
 		scale = outrate / (double)inrate; \
 		infrac = floor(scale * 65536); \
+		outsamps = insamps / (inrate / (double)outrate); \
 		inaccum = 0; \
 		insamps--; \
 		outsampleft = 0; \
@@ -125,6 +130,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 				outsampleft += (infrac - inaccum) * (*in); \
 				*out = outsampleft >> (16 - outlshift + outrshift); \
 				out++; \
+				outsamps--; \
 				outsampleft = inaccum * (*in); \
 			} \
 			else \
@@ -133,13 +139,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 			insamps--; \
 		} \
 		outsampleft += (0xFFFF - inaccum) * (*in);\
-		*out = outsampleft >> (16 - outlshift + outrshift); \
+		if (outsamps > 0) \
+			*out = outsampleft >> (16 - outlshift + outrshift); \
 	}
 
 #define LINEARDOWNSCALESTEREO(in, inrate, insamps, out, outrate, outlshift, outrshift) \
 	{ \
 		scale = outrate / (double)inrate; \
 		infrac = floor(scale * 65536); \
+		outsamps = insamps / (inrate / (double)outrate); \
 		inaccum = 0; \
 		insamps--; \
 		outsampleft = 0; \
@@ -156,6 +164,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 				out[0] = outsampleft >> (16 - outlshift + outrshift); \
 				out[1] = outsampright >> (16 - outlshift + outrshift); \
 				out += 2; \
+				outsamps--; \
 				outsampleft = inaccum * in[0]; \
 				outsampright = inaccum * in[1]; \
 			} \
@@ -169,14 +178,18 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 		} \
 		outsampleft += (0xFFFF - inaccum) * in[0];\
 		outsampright += (0xFFFF - inaccum) * in[1];\
-		out[0] = outsampleft >> (16 - outlshift + outrshift); \
-		out[1] = outsampright >> (16 - outlshift + outrshift); \
+		if (outsamps > 0) \
+		{ \
+			out[0] = outsampleft >> (16 - outlshift + outrshift); \
+			out[1] = outsampright >> (16 - outlshift + outrshift); \
+		} \
 	}
 
 #define LINEARDOWNSCALESTEREOTOMONO(in, inrate, insamps, out, outrate, outlshift, outrshift) \
 	{ \
 		scale = outrate / (double)inrate; \
 		infrac = floor(scale * 65536); \
+		outsamps = insamps / (inrate / (double)outrate); \
 		inaccum = 0; \
 		insamps--; \
 		outsampleft = 0; \
@@ -190,6 +203,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 				outsampleft += (infrac - inaccum) * ((in[0] + in[1]) >> 1); \
 				*out = outsampleft >> (16 - outlshift + outrshift); \
 				out++; \
+				outsamps--; \
 				outsampleft = inaccum * ((in[0] + in[1]) >> 1); \
 			} \
 			else \
@@ -198,7 +212,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 			insamps--; \
 		} \
 		outsampleft += (0xFFFF - inaccum) * ((in[0] + in[1]) >> 1);\
-		*out = outsampleft >> (16 - outlshift + outrshift); \
+		if (outsamps > 0) \
+			*out = outsampleft >> (16 - outlshift + outrshift); \
 	}
 
 #define STANDARDRESCALE(in, inrate, insamps, out, outrate, outlshift, outrshift) \
@@ -279,7 +294,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 	}
 
 // SND_ResampleStream: takes a sound stream and converts with given parameters. Limited to
-// 8-16-bit signed samples. Stereo input is mixed down for the mono sound cache.
+// 8-16-bit signed conversions and mono-to-mono/stereo-to-stereo/stereo-to-mono conversions.
 // Not an in-place algorithm.
 void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int insamps, void *out, int outrate, int outwidth, int outchannels, int resampstyle)
 {
@@ -486,7 +501,13 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 						STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out8, outrate, 0, 0)
 				}
 				else // downsample
-					STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out8, outrate, 0, 0)
+				{
+					// equal rates get here too, and need no filter
+					if (resampstyle > 1 && inrate != outrate)
+						LINEARDOWNSCALESTEREOTOMONO(in8, inrate, insamps, out8, outrate, 0, 0)
+					else
+						STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out8, outrate, 0, 0)
+				}
 			}
 			else
 			{
@@ -500,7 +521,12 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 						STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out16, outrate, 8, 0)
 				}
 				else // downsample
-					STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out16, outrate, 8, 0)
+				{
+					if (resampstyle > 1)
+						LINEARDOWNSCALESTEREOTOMONO(in8, inrate, insamps, out16, outrate, 8, 0)
+					else
+						STANDARDRESCALESTEREOTOMONO(in8, inrate, insamps, out16, outrate, 8, 0)
+				}
 			}
 		}
 		else // 16-bit
@@ -515,7 +541,13 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 						STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out16, outrate, 0, 0)
 				}
 				else // downsample
-					STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out16, outrate, 0, 0)
+				{
+					// equal rates get here too, and need no filter
+					if (resampstyle > 1 && inrate != outrate)
+						LINEARDOWNSCALESTEREOTOMONO(in16, inrate, insamps, out16, outrate, 0, 0)
+					else
+						STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out16, outrate, 0, 0)
+				}
 			}
 			else 
 			{
@@ -529,7 +561,12 @@ void SND_ResampleStream (void *in, int inrate, int inwidth, int inchannels, int 
 						STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out8, outrate, 0, 8)
 				}
 				else // downsample
-					STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out8, outrate, 0, 8)
+				{
+					if (resampstyle > 1)
+						LINEARDOWNSCALESTEREOTOMONO(in16, inrate, insamps, out8, outrate, 0, 8)
+					else
+						STANDARDRESCALESTEREOTOMONO(in16, inrate, insamps, out8, outrate, 0, 8)
+				}
 			}
 		}
 	}
@@ -550,14 +587,30 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inchannels, int inwidth, in
 	int outwidth;
 	int outchannels = 1; // inchannels;
 
-	scale = shw->khz / (double)inrate;
-	outsamps = insamps * scale;
+	scale = inrate / (double)shw->khz;
+
+	// the resampler steps through the input in 16.16 fixed point
+	if (inrate <= 0 || scale >= 32767)
+	{
+		Com_Printf ("%s has an unsupported sample rate (%i)\n", sfx->name, inrate);
+		return;
+	}
+
 	if (s_loadas8bit.integer < 0)
 		outwidth = 2;
 	else if (s_loadas8bit.integer)
 		outwidth = 1;
 	else
 		outwidth = inwidth;
+
+	if (insamps < 0 || floor(insamps / scale) > MAX_SFX_SAMPLES)
+	{
+		Com_Printf ("%s is too long to load\n", sfx->name);
+		return;
+	}
+
+	// the same count the resampler makes, so the cache holds exactly what it writes
+	outsamps = insamps / scale;
 	len = outsamps * outwidth * outchannels;
 
 	sc = sfx->buf = Q_malloc(len + sizeof(sfxcache_t));
@@ -570,10 +623,10 @@ static void ResampleSfx (sfx_t *sfx, int inrate, int inchannels, int inwidth, in
 	sc->format.width = outwidth;
 	sc->format.speed = shw->khz;
 	sc->total_length = outsamps;
-	if (inloopstart == -1)
-		sc->loopstart = inloopstart;
+	if (inloopstart == -1 || outsamps == 0) // the mixer cannot loop an empty sound
+		sc->loopstart = -1;
 	else
-		sc->loopstart = inloopstart * scale;
+		sc->loopstart = inloopstart / scale;
 
 	SND_ResampleStream (data, 
 		inrate, 
@@ -769,6 +822,18 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 
 	sndfile = sf_open_virtual(&sfvio, SFM_READ, &sfinfo, &sfviodata);
 
+	if (sfinfo.frames < 0 || sfinfo.frames > MAX_SFX_SAMPLES) {
+		sf_close(sndfile);
+		Com_Printf ("%s is too long to load\n", s->name);
+		return NULL;
+	}
+
+	if (sfinfo.channels < 1 || sfinfo.channels > 2) {
+		sf_close(sndfile);
+		Com_Printf("%s has an unsupported number of channels (%i)\n", s->name, sfinfo.channels);
+		return NULL;
+	}
+
 	buf = (short *)Q_malloc(sfinfo.frames * sfinfo.channels * sizeof(short));
 	sf_readf_short(sndfile, buf, sfinfo.frames);
 	cue_count = 0;
@@ -781,12 +846,12 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 		sf_command(sndfile, SFC_GET_CUE, &sfcues, sizeof(sfcues)) ;
 
 		// A cue point alone loops from the cue to the end of the data;
-		// a "mark" label only shortens the loop.
+		// a "mark" label only shortens the loop, and one below 1 sample is ignored.
 		if ((sf_count_t)sfcues.cue_points[0].sample_offset < sfinfo.frames) {
 			loopstart = sfcues.cue_points[0].sample_offset;
 		}
-		if (loopstart >= 0 && S_FindCuePointSampleLength(sndfile, sfcues.cue_points[0].position, &loop_sample_count)) {
-			if (loopstart + loop_sample_count > sfinfo.frames) {
+		if (loopstart >= 0 && S_FindCuePointSampleLength(sndfile, sfcues.cue_points[0].position, &loop_sample_count) && loop_sample_count > 0) {
+			if (loop_sample_count > sfinfo.frames - loopstart) {
 				Sys_Error("Sound %s has a bad loop length", s->name);
 			}
 			sfinfo.frames = loopstart + loop_sample_count;
@@ -794,12 +859,6 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 	}
 
 	sf_close(sndfile);
-
-	if (sfinfo.channels < 1 || sfinfo.channels > 2) {
-		Com_Printf("%s has an unsupported number of channels (%i)\n", s->name, sfinfo.channels);
-		Q_free(buf);
-		return NULL;
-	}
 
 	ResampleSfx (s, sfinfo.samplerate, sfinfo.channels, sizeof(short), sfinfo.frames, loopstart, (byte *)buf);
 	Q_free(buf);

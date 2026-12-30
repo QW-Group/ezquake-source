@@ -79,6 +79,7 @@ typedef struct channel_s {
 
 #define CHANNEL_FLAG_VOICE (1 << 0)
 #define CHANNEL_FLAG_NOPAN (1 << 1) // same volume on every speaker, distance still applies
+#define CHANNEL_FLAG_ANYCHANNEL (1 << 2) // replaces a sound of the same entity on any channel
 
 typedef struct wavinfo_s {
 	int		rate;
@@ -103,9 +104,9 @@ void S_Update (vec3_t origin, vec3_t v_forward, vec3_t v_right, vec3_t v_up);
 sfx_t *S_PrecacheSound (char *sample);
 void S_PaintChannels(int endtime);
 
-void S_StartLocalSound(sfx_t *sfx, int channel, float volume);
 void S_LocalSound (char *s);
 void S_LocalSoundWithVol(char *sound, float volume);
+void S_LocalSoundChannel(char *sound, int channel, float volume);
 sfxcache_t *S_LoadSound (sfx_t *s);
 #define RAW_SOURCE_QIZMO_VOICE MAX_CLIENTS
 #define RAW_SOURCE_DEMO_VOICE_COUNT 12
