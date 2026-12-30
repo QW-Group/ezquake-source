@@ -48,6 +48,8 @@ static const csqcvm_builtinname_t menuqc_names[] = {
 	{ "findentityfield", MENUQC_BUILTIN_FINDENTITYFIELD },
 	{ "entityfieldref", MENUQC_BUILTIN_ENTITYFIELDREF },
 	{ "openurl", MENUQC_BUILTIN_OPENURL },
+	{ "uri_auth_new", MENUQC_BUILTIN_URI_AUTH_NEW },
+	{ "uri_auth_get", MENUQC_BUILTIN_URI_AUTH_GET },
 	{ NULL, 0 }
 };
 

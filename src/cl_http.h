@@ -3,7 +3,7 @@ cl_http.h -- HTTP and HTTPS requests of the client
 
 The requests run on the main thread and end in a callback from CL_HTTP_Frame.
 Only http and https are followed, also after a redirect; certificates are
-verified; no cookies or credentials are sent. Client only.
+verified. An optional bearer token is confined to its HTTPS origin. Client only.
 */
 
 #ifndef CL_HTTP_H
@@ -26,6 +26,8 @@ typedef void (*cl_http_done_t)(void *ctx, int status, cl_http_error_t error, cha
 
 typedef struct cl_http_request_s {
 	const char *url; // http:// or https://
+	const char *auth_origin; // HTTPS origin without a trailing slash, or NULL
+	const char *bearer; // copied on start, never sent to another origin
 	const char *content_type; // NULL for a GET, else a POST of body
 	const char *body;
 	size_t body_len;
@@ -34,6 +36,9 @@ typedef struct cl_http_request_s {
 	cl_http_done_t done;
 	void *ctx;
 } cl_http_request_t;
+
+// An HTTPS origin with an optional port, without a path, query or fragment.
+qbool CL_HTTP_ValidOrigin(const char *origin);
 
 // The request's handle, 0 when it cannot be made.
 unsigned int CL_HTTP_Start(const cl_http_request_t *request);

@@ -346,6 +346,13 @@
   "cl_chatsound": {
     "description": "Legacy alias for the cvar `s_chat_custom`. Controls which chat tiers play custom sounds (0 = none, 1 = mm1 & mm2, 2 = mm2 only). Prefer `s_chat_custom` in new configs."
   },
+  "cl_cred_delete": {
+    "description": "Forgets a saved menu HTTP credential on this computer. Use cl_cred_list to find the slot. This does not sign out other devices.",
+    "syntax": "<slot>"
+  },
+  "cl_cred_list": {
+    "description": "Lists the slots and sites of the menu's HTTP credentials without showing the tokens."
+  },
   "cl_messages": {
     "description": "Prints amount and size of messages sent from server to ezQuake client."
   },

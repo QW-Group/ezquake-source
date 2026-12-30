@@ -83,6 +83,13 @@ void MenuQC_RegisterServerListBuiltins(struct pr1vm_s *vm);
 // Forgets the module's view, masks, sort and custom keys.
 void MenuQC_ClearServerList(void);
 
+// menuqc_auth.c
+struct cl_http_request_s;
+void MenuQC_AuthInit(void);
+void MenuQC_AuthShutdown(void);
+void MenuQC_RegisterAuthBuiltins(struct pr1vm_s *vm);
+qbool MenuQC_Authenticate(struct cl_http_request_s *request, float keyid);
+
 // menuqc_web.c
 void MenuQC_RegisterWebBuiltins(struct pr1vm_s *vm);
 // Passes each finished request to the module.

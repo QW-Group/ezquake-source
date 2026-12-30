@@ -30,6 +30,7 @@ typedef struct cl_http_s {
 	size_t max_bytes;
 	cl_http_error_t error; // why the write callback stopped the transfer
 	qbool skipped; // the write callback stopped a body that is not kept
+	char *auth_origin; // redirects must stay here when sending a bearer token
 	char *location; // the reply's first Location header
 	cl_http_done_t done;
 	void *ctx;
@@ -60,6 +61,30 @@ static qbool CL_HTTP_HeaderValue(const char *s)
 		}
 	}
 	return true;
+}
+
+qbool CL_HTTP_ValidOrigin(const char *origin)
+{
+	CURLU *u;
+	qbool ok;
+
+	if (strncasecmp(origin, "https://", 8) || !origin[8] || strpbrk(origin + 8, "/?#@\\%") || !CL_HTTP_HeaderValue(origin)) {
+		return false;
+	}
+	if (!(u = curl_url())) {
+		return false;
+	}
+	ok = curl_url_set(u, CURLUPART_URL, origin, CURLU_DISALLOW_USER) == CURLUE_OK;
+	curl_url_cleanup(u);
+	return ok;
+}
+
+// Require the whole authority, including any explicit port, on every hop.
+static qbool CL_HTTP_AtOrigin(const char *url, const char *origin)
+{
+	size_t n = strlen(origin);
+
+	return !strncasecmp(url, origin, n) && (!url[n] || strchr("/?#", url[n]));
 }
 
 static size_t CL_HTTP_Write(char *data, size_t size, size_t count, void *user)
@@ -149,6 +174,7 @@ static void CL_HTTP_Free(cl_http_t *r)
 		curl_easy_cleanup(r->curl);
 	}
 	curl_slist_free_all(r->headers);
+	Q_free(r->auth_origin);
 	Q_free(r->location);
 	if (r->body) {
 		cl_http_memory -= r->len;
@@ -202,7 +228,7 @@ static qbool CL_HTTP_Redirect(cl_http_t *r, CURLcode *result)
 	CURLcode set;
 	long left = 0;
 
-	if (!url || !CL_HTTP_Scheme(url) || ++r->redirects > CL_HTTP_REDIRECTS) {
+	if (!url || !CL_HTTP_Scheme(url) || (r->auth_origin && !CL_HTTP_AtOrigin(url, r->auth_origin)) || ++r->redirects > CL_HTTP_REDIRECTS) {
 		Con_DPrintf("HTTP: redirect not followed\n");
 		Q_free(url);
 		return false;
@@ -339,6 +365,17 @@ static qbool CL_HTTP_Setup(cl_http_t *r, const cl_http_request_t *q)
 	curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, CL_HTTP_Header);
 	curl_easy_setopt(c, CURLOPT_HEADERDATA, r);
 	curl_easy_setopt(c, CURLOPT_PRIVATE, (char *)r);
+	if (q->auth_origin || q->bearer) {
+		if (!q->auth_origin || !q->bearer || !*q->bearer || !CL_HTTP_HeaderValue(q->bearer) ||
+			!CL_HTTP_ValidOrigin(q->auth_origin) || !CL_HTTP_AtOrigin(q->url, q->auth_origin)) {
+			return false;
+		}
+		if (curl_easy_setopt(c, CURLOPT_HTTPAUTH, (long)CURLAUTH_BEARER) != CURLE_OK ||
+			curl_easy_setopt(c, CURLOPT_XOAUTH2_BEARER, q->bearer) != CURLE_OK) {
+			return false;
+		}
+		r->auth_origin = Q_strdup(q->auth_origin);
+	}
 	if (!q->content_type) {
 		return true;
 	}
