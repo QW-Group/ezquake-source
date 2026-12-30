@@ -368,15 +368,9 @@ char 		*com_args_original;
 
 com_tokentype_t com_tokentype;
 
-//Parse a token out of a string
-static const char* COM_ParseText(const char *data, qbool curlybraces, qbool blockcomments)
+static const char *COM_SkipWhitespace(const char *data, qbool blockcomments)
 {
 	unsigned char c;
-	int len;
-	int quotes;
-
-	len = 0;
-	com_token[0] = 0;
 
 	if (!data) {
 		return NULL;
@@ -409,9 +403,23 @@ static const char* COM_ParseText(const char *data, qbool curlybraces, qbool bloc
 			}
 		}
 		else {
-			break;
+			return data;
 		}
 	}
+}
+
+// Parse a token out of a string
+static const char* COM_ParseText(const char *data, qbool curlybraces, qbool blockcomments)
+{
+	unsigned char c;
+	int len = 0;
+	int quotes;
+
+	com_token[0] = 0;
+	data = COM_SkipWhitespace(data, blockcomments);
+	if (!data)
+		return NULL;
+	c = *data;
 
 	// handle quoted strings specially
 	if (c == '\"' || (c == '{' && curlybraces) ) {
@@ -477,6 +485,42 @@ const char* COM_ParseEx(const char *data, qbool curlybraces)
 const char* COM_Parse(const char* data)
 {
 	return COM_ParseText(data, false, true);
+}
+
+// Entity values must fit in full. Leave the command and key token limits alone.
+const char *COM_ParseEntityValue(const char *data, char value[MAX_ENTITY_VALUE + 1], qbool savegame)
+{
+	size_t len = 0;
+	qbool quoted;
+
+	data = COM_SkipWhitespace(data, true);
+	if (!data || *data == '}')
+		return NULL;
+
+	quoted = *data == '"';
+	if (quoted)
+		data++;
+
+	while (*data) {
+		if (quoted && *data == '"') {
+			// Saved strings represent a literal quote with two quotes.
+			if (!savegame || data[1] != '"')
+				break;
+			data++;
+		}
+		else if (!quoted && strchr(" \t\r\n", *data)) {
+			break;
+		}
+
+		if (len == MAX_ENTITY_VALUE)
+			return NULL;
+		value[len++] = *data++;
+	}
+	if (quoted && !*data)
+		return NULL;
+
+	value[len] = 0;
+	return quoted ? data + 1 : data;
 }
 
 #define DEFAULT_PUNCTUATION "(,{})(\':;=!><&|+"

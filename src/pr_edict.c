@@ -590,8 +590,20 @@ void ED_Write (FILE *f, edict_t *ed)
 		if (j == type_size[type])
 			continue;
 
-		fprintf (f,"\"%s\" ",name);
-		fprintf (f,"\"%s\"\n", PR_UglyValueString((etype_t)d->type, (eval_t *)v));
+		fprintf(f, "\"%s\" \"", name);
+		// Write strings without the fixed-size PR_UglyValueString buffer.
+		if (type == ev_string) {
+			const char *p = PR1_GetString(((eval_t *)v)->string);
+			for (; *p; p++) {
+				// Double literal quotes. Backslashes are already part of the QuakeC value.
+				if (*p == '"')
+					fputc(*p, f);
+				fputc(*p, f);
+			}
+		}
+		else
+			fputs(PR_UglyValueString((etype_t)d->type, (eval_t *)v), f);
+		fputs("\"\n", f);
 	}
 
 	fprintf (f, "}\n");
@@ -820,18 +832,13 @@ static string_t ED_NewString(const char *string)
 	nuw = (char *) Hunk_AllocName (l, "edstring");
 	new_p = nuw;
 
-	for (i=0 ; i< l ; i++)
-	{
-		if (string[i] == '\\' && i < l-1)
-		{
-			i++;
-			if (string[i] == 'n')
-				*new_p++ = '\n';
-			else
-				*new_p++ = '\\';
+	for (i = 0; i < l; i++) {
+		if (!sv.loadgame && string[i] == '\\' && (string[i+1] == 'n' || string[i+1] == '\\')) {
+			*new_p++ = string[++i] == 'n' ? '\n' : '\\';
 		}
-		else
+		else {
 			*new_p++ = string[i];
+		}
 	}
 
 	return ED_MapStringHandle(nuw);
@@ -926,6 +933,7 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 	qbool		anglehack;
 	qbool		init;
 	char		keyname[256];
+	char		value[MAX_ENTITY_VALUE + 1];
 
 	init = false;
 
@@ -956,12 +964,9 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 		strlcpy (keyname, com_token, sizeof(keyname));
 
 		// parse value
-		data = COM_Parse (data);
+		data = COM_ParseEntityValue(data, value, sv.loadgame);
 		if (!data)
-			SV_Error ("ED_ParseEntity: EOF without closing brace");
-
-		if (com_token[0] == '}')
-			SV_Error ("ED_ParseEntity: closing brace without data");
+			SV_Error("ED_ParseEdict: invalid value for %s (maximum %d bytes)", keyname, MAX_ENTITY_VALUE);
 
 		init = true;
 
@@ -973,7 +978,11 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 		if (!strcmp(keyname, "colormod"))
 		{
 			float v[3];
-			int ret = sscanf(com_token, "%f %f %f", &v[0], &v[1], &v[2]);
+			int ret;
+
+			if (strlen(value) >= MAX_COM_TOKEN - 1)
+				SV_Error("ED_ParseEdict: oversized colormod");
+			ret = sscanf(value, "%f %f %f", &v[0], &v[1], &v[2]);
 			if (ret == 3 && v[0] > 0.0f && v[1] > 0.0f && v[2] > 0.0f)
 			{
 				ent->xv.colourmod[0] = max(0.0f, v[0]);
@@ -990,14 +999,17 @@ const char *ED_ParseEdict (const char *data, edict_t *ent)
 			continue;
 		}
 
+		if ((key->type & ~DEF_SAVEGLOBAL) != ev_string && strlen(value) >= MAX_COM_TOKEN - 1)
+			SV_Error("ED_ParseEdict: oversized %s", keyname);
+
 		if (anglehack)
 		{
 			char	temp[32];
-			strlcpy (temp, com_token, sizeof(temp));
-			snprintf (com_token, MAX_COM_TOKEN, "0 %s 0", temp);
+			strlcpy (temp, value, sizeof(temp));
+			snprintf (value, sizeof(value), "0 %s 0", temp);
 		}
 
-		if (!ED_ParseEpair ((void *)ent->v, key, com_token))
+		if (!ED_ParseEpair ((void *)ent->v, key, value))
 			SV_Error ("ED_ParseEdict: parse error");
 	}
 
