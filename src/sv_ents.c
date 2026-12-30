@@ -667,15 +667,20 @@ static void SV_EmitNailUpdate (sizebuf_t *msg, qbool recorder)
 //=============================================================================
 
 
+typedef enum {
+	SV_DELTA_UPDATE,
+	SV_DELTA_ADD,
+	SV_DELTA_STATIC
+} sv_delta_mode_t;
+
 /*
 ==================
 SV_WriteDelta
 
-Writes part of a packetentities message.
-Can delta from either a baseline or a previous packet_entity
+Returns true if a delta was written from a baseline or a previous packet entity.
 ==================
 */
-void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force)
+static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_state_t *to, sizebuf_t *msg, sv_delta_mode_t mode)
 {
 	int bits, i;
 #ifdef PROTOCOL_VERSION_FTE
@@ -740,13 +745,13 @@ void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, s
 		if (oldnum && !from->number) {
 			to->number = oldnum;
 		}
-		return;
+		return false;
 	}
 
-	//
-	// write the message
-	//
-	if (!to->number)
+	// FTEQW appends unnumbered statics and replaces statics with a matching nonzero ID.
+	if (mode == SV_DELTA_STATIC)
+		to->number = 0;
+	else if (!to->number)
 		SV_Error("Unset entity number");
 
 #ifdef PROTOCOL_VERSION_FTE
@@ -802,11 +807,11 @@ void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, s
 
 #ifdef PROTOCOL_VERSION_FTE
 	if (evenmorebits && (fte_extensions & required_extensions) != required_extensions) {
-		return;
+		return false;
 	}
 #endif
-	if (!bits && !force) {
-		return;		// nothing to send!
+	if (!bits && mode == SV_DELTA_UPDATE) {
+		return false;
 	}
 	i = (to->number & U_CHECKMOREBITS) | (bits&~U_CHECKMOREBITS);
 	if (i & U_REMOVE)
@@ -881,6 +886,21 @@ void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, s
 		MSG_WriteByte (msg, to->colourmod[2]);
 	}
 #endif
+	return true;
+}
+
+void SV_WriteSpawnDelta(client_t *client, sizebuf_t *msg, int command, const entity_state_t *state)
+{
+	entity_state_t from = { 0 };
+	entity_state_t to = *state;
+	sv_delta_mode_t mode = command == svc_fte_spawnstatic2 ? SV_DELTA_STATIC : SV_DELTA_ADD;
+	int start = msg->cursize;
+
+	MSG_WriteByte(msg, command);
+	if (!SV_WriteDelta(client, &from, &to, msg, mode)) {
+		// Skip the command too if the client cannot receive this delta.
+		msg->cursize = start;
+	}
 }
 
 /* Removal records use four bytes for extended entity IDs, two otherwise. */
@@ -1038,21 +1058,21 @@ static void SV_EmitPacketEntities(client_t *client, sv_packet_entities_t *to, si
 		else
 		{
 			const int entity_limit = msg->maxsize;
-			int before = msg->cursize;
 			qbool existing = newnum == oldnum;
+			qbool written = false;
 
 			/* Leave room for pending removals and the terminator. */
 			msg->maxsize -= reserved + 2;
 			if ((existing || known_count < max_entities)
 				&& msg->cursize + ENTITY_DELTA_RESERVE_BYTES <= msg->maxsize)
 			{
-				entity_state_t *base = existing ? &from->entities[oldindex] : &EDICT_NUM(newnum)->e.baseline;
-				SV_WriteDelta(client, base, &to->entities[newindex], msg, !existing);
+				const entity_state_t *base = existing ? &from->entities[oldindex] : &EDICT_NUM(newnum)->e.baseline;
+				written = SV_WriteDelta(client, base, &to->entities[newindex], msg, existing ? SV_DELTA_UPDATE : SV_DELTA_ADD);
 			}
 			msg->maxsize = entity_limit;
 
 			/* Record emitted state; retain deferred entries and omit unsent additions. */
-			if (msg->cursize != before)
+			if (written)
 			{
 				sent.entities[sent.num_entities++] = to->entities[newindex];
 				if (!existing)

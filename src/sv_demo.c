@@ -2010,7 +2010,6 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 	// static entities
 	{
 		int i, j;
-		entity_state_t from = { 0 };
 
 		for (i = 0; i < sv.static_entity_count; ++i) {
 			entity_state_t* s = &sv.static_entities[i];
@@ -2032,8 +2031,7 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 					SV_Error("RD MVD static record does not fit");
 			}
 			else if (demo.recorder.fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
-				MSG_WriteByte(&buf, svc_fte_spawnstatic2);
-				SV_WriteDelta(&demo.recorder, &from, s, &buf, true);
+				SV_WriteSpawnDelta(&demo.recorder, &buf, svc_fte_spawnstatic2, s);
 			}
 			else if (s->modelindex < 256) {
 				MSG_WriteByte(&buf, svc_spawnstatic);
@@ -2075,8 +2073,7 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 					SV_Error("RD MVD baseline record does not fit");
 			}
 			else if (demo.recorder.fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
-				MSG_WriteByte(&buf, svc_fte_spawnbaseline2);
-				SV_WriteDelta(&demo.recorder, &empty_baseline, s, &buf, true);
+				SV_WriteSpawnDelta(&demo.recorder, &buf, svc_fte_spawnbaseline2, s);
 			}
 			else if (s->modelindex < 256) {
 				MSG_WriteByte(&buf, svc_spawnbaseline);

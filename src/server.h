@@ -1332,7 +1332,7 @@ void SV_SaveGame_f (void);
 void SV_LoadGame_f (void);
 
 //
-void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force);
+void SV_WriteSpawnDelta(client_t *client, sizebuf_t *msg, int command, const entity_state_t *state);
 qbool SV_SkipCommsBotMessage(client_t* client);
 
 //

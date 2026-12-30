@@ -924,8 +924,6 @@ static void Cmd_PreSpawn_f (void)
 	}
 
 	if (buf < sv.static_entity_count) {
-		entity_state_t from = { 0 };
-
 		while (buf < sv.static_entity_count) {
 			entity_state_t* s = &sv.static_entities[buf];
 
@@ -950,8 +948,7 @@ static void Cmd_PreSpawn_f (void)
 				}
 			}
 			else if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
-				MSG_WriteByte(&sv_client->netchan.message, svc_fte_spawnstatic2);
-				SV_WriteDelta(sv_client, &from, s, &sv_client->netchan.message, true);
+				SV_WriteSpawnDelta(sv_client, &sv_client->netchan.message, svc_fte_spawnstatic2, s);
 			}
 			else if (s->modelindex < 256) {
 				MSG_WriteByte(&sv_client->netchan.message, svc_spawnstatic);
@@ -995,8 +992,7 @@ static void Cmd_PreSpawn_f (void)
 				}
 			}
 			else if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
-				MSG_WriteByte(&sv_client->netchan.message, svc_fte_spawnbaseline2);
-				SV_WriteDelta(sv_client, &empty_baseline, s, &sv_client->netchan.message, true);
+				SV_WriteSpawnDelta(sv_client, &sv_client->netchan.message, svc_fte_spawnbaseline2, s);
 			}
 			else if (s->modelindex < 256) {
 				MSG_WriteByte(&sv_client->netchan.message, svc_spawnbaseline);
