@@ -35,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // flush demo cache if we have less than this free bytes
 #define DEMO_FLUSH_CACHE_IF_LESS_THAN_THIS	65536
 #define DEMO_STAGING_DIR ".recording"
+#define SV_DEMO_FORMAT_DEFAULT "rd"
 
 /* This slot has no valid player state to use as a delta base. Frame zero is valid. */
 #define MVD_NO_PLAYER_FRAME (-1)
@@ -63,7 +64,7 @@ cvar_t  sv_demoIdlefps      = {"sv_demoIdlefps",    "10"};
 cvar_t  sv_demoPings        = {"sv_demopings",      "3"};
 cvar_t  sv_demoMaxSize      = {"sv_demoMaxSize",    "20480", 0, SV_SizeLimitOnChange};
 cvar_t  sv_demoExtraNames   = {"sv_demoExtraNames", "0"};
-cvar_t sv_demo_format = {"sv_demo_format", "auto", CVAR_NONE, OnChange_demo_format};
+cvar_t sv_demo_format = {"sv_demo_format", SV_DEMO_FORMAT_DEFAULT, CVAR_NONE, OnChange_demo_format};
 cvar_t sv_demo_rd_predinfo = {"sv_demo_rd_predinfo", "0"};
 
 cvar_t	sv_demoPrefix		= {"sv_demoPrefix",		""};
@@ -1300,8 +1301,8 @@ void SV_MVD_ConfigureMap(void)
 
 	/* A user-created cvar can predate registration and bypass OnChange. */
 	if (SV_MVD_SelectFormat(format, MAX_LEGACY_EDICTS) < 0) {
-		Con_Printf("Invalid sv_demo_format; using auto for this map.\n");
-		format = "auto";
+		format = SV_DEMO_FORMAT_DEFAULT;
+		Con_Printf("Invalid sv_demo_format; using %s for this map.\n", format);
 	}
 	sv.demo_format = SV_MVD_SelectFormat(format, sv.max_edicts);
 	sv.demo_rd_predinfo = sv_demo_rd_predinfo.value != 0;

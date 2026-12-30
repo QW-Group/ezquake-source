@@ -19968,10 +19968,10 @@
       "type": ""
     },
     "sv_demo_format": {
-      "default": "auto",
+      "default": "rd",
       "desc": "Select the MVD file and QTV stream format for the next map.",
       "group-id": "43",
-      "remarks": "Latched per map, including new recording destinations. Selection uses supported map capacity, not the number of occupied slots. RD playback and QTV forwarding require compatible consumers.",
+      "remarks": "The format applies to all recordings and streams started on that map. Auto uses the map capacity, regardless of how many slots are occupied. RD playback and QTV forwarding require compatible consumers.",
       "type": "enum",
       "values": [
         {
