@@ -50,6 +50,18 @@ when developing. Should an option not activate as expected, removing the build d
 and starting over is always a failsafe. Static dependencies are [cached elsewhere](#Caches)
 and will not have to be rebuilt if only the build directory is removed.
 
+## Hunk memory
+
+The 64-bit client defaults to a 512 MiB hunk, shared with the built-in server.
+The 32-bit client keeps its 256 MiB default. On Windows these values are
+upper limits for the automatic setting, which depends on system memory.
+The standalone server defaults to 64 MiB.
+
+Use `-mem` to set the size in MiB or `-heapsize` to set it in KiB.
+For example, `-mem 512` and `-heapsize 524288` are equivalent.
+If several options are present, `-mem` takes precedence over `-heapsize`,
+and both take precedence over `-minmemory`.
+
 ## Standalone dedicated server
 
 On Linux, FreeBSD and macOS, the dedicated server presets use CMake 3.25 or

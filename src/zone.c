@@ -216,11 +216,7 @@ void *Hunk_AllocName(size_t size, const char *name)
 		{
 			Hunk_Print(true);
 		}
-#ifdef SERVERONLY
-		Sys_Error("Hunk_AllocName: Not enough RAM allocated. Try starting using \"-mem 64\" (or more) on the command line.");
-#else
-		Sys_Error("Hunk_AllocName: Not enough RAM allocated. Try starting using \"-mem 128\" (or more) on the command line.");
-#endif
+		Sys_Error("Hunk_AllocName: Not enough space in the %.1f MiB hunk. Increase -mem (in MiB).", hunk_size / (1024.0 * 1024.0));
 	}
 
 	h = (hunk_t *)(hunk_base + hunk_low_used);
@@ -292,11 +288,7 @@ static void *Hunk_HighAllocName(size_t size, char *name)
 	size = Hunk_BlockSize(size, HUNK_HEADER_SIZE + HUNK_TEMP_REDZONE);
 
 	if (hunk_size - hunk_low_used - hunk_high_used < size) {
-#ifdef SERVERONLY
-		Sys_Error("Hunk_HighAllocName: Not enough RAM allocated. Try starting using \"-mem 64\" (or more) on the command line.");
-#else
-		Sys_Error("Hunk_HighAllocName: Not enough RAM allocated. Try starting using \"-mem 128\" (or more) on the command line.");
-#endif
+		Sys_Error("Hunk_HighAllocName: Not enough space in the %.1f MiB hunk. Increase -mem (in MiB).", hunk_size / (1024.0 * 1024.0));
 	}
 
 	hunk_high_used += size;

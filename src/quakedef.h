@@ -38,6 +38,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "client.h"
 #include "qtv.h"
 
+#define DEFAULT_CLIENT_MEMORY_64BIT (512 * 1024 * 1024)
+#define DEFAULT_CLIENT_MEMORY_32BIT (256 * 1024 * 1024)
+
 // particles
 typedef enum trail_type_s {
 	ROCKET_TRAIL, GRENADE_TRAIL, ALT_ROCKET_TRAIL, BLOOD_TRAIL, BIG_BLOOD_TRAIL,

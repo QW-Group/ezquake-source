@@ -433,7 +433,7 @@ int main(int argc, char **argv)
 	if (!(noconinput = COM_CheckParm(cmdline_param_client_nostdinput)))
 		fcntl(0, F_SETFL, fcntl (0, F_GETFL, 0) | FNDELAY);
 
-	Host_Init (argc, argv, 256 * 1024 * 1024);
+	Host_Init (argc, argv, sizeof(void *) == 8 ? DEFAULT_CLIENT_MEMORY_64BIT : DEFAULT_CLIENT_MEMORY_32BIT);
 
 	oldtime = Sys_DoubleTime ();
 	while (1) {
