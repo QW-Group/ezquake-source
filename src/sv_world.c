@@ -91,7 +91,7 @@ testing object's origin to get a point to use with the returned hull.
 */
 hull_t *SV_HullForEntity (edict_t *ent, vec3_t mins, vec3_t maxs, vec3_t offset)
 {
-	vec3_t size, hullmins, hullmaxs;
+	vec3_t hullmins, hullmaxs;
 	cmodel_t *model;
 	hull_t *hull;
 
@@ -109,13 +109,7 @@ hull_t *SV_HullForEntity (edict_t *ent, vec3_t mins, vec3_t maxs, vec3_t offset)
 		if (!model)
 			SV_Error ("SOLID_BSP with a non-bsp model");
 
-		VectorSubtract (maxs, mins, size);
-		if (size[0] < 3)
-			hull = &model->hulls[0];
-		else if (size[0] <= 32)
-			hull = &model->hulls[1];
-		else
-			hull = &model->hulls[2];
+		hull = CM_ModelHullForSize (model, mins, maxs);
 
 		// calculate an offset value to center the origin
 		VectorSubtract (hull->clip_mins, mins, offset);

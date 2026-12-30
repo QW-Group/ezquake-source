@@ -202,7 +202,7 @@ extern cvar_t mvd_autotrack, mvd_moreinfo, mvd_status, cl_weaponpreselect, cl_we
 extern cvar_t demo_format, sys_highpriority, cl_window_caption, vid_flashonactivity;
 void Sys_RegisterQWURLProtocol_f(void);
 #endif
-extern cvar_t scr_autoid, crosshairalpha, amf_hidenails, amf_hiderockets, gl_anisotropy, gl_lumatextures, gl_textureless, gl_colorlights, scr_conalpha, scr_conback, gl_clear, gl_powerupshells,
+extern cvar_t scr_autoid, crosshairalpha, amf_hidenails, amf_hiderockets, gl_anisotropy, gl_lumatextures, gl_textureless, gl_colorlights, scr_conalpha, scr_conback, scr_concolor, gl_clear, gl_powerupshells,
 	scr_teaminfo
 ;
 
@@ -233,7 +233,7 @@ const char* con_completion_format_enum[] = {
 };
 	
 const char* scr_conback_enum[] = {
-	"Off", "On Load", "Always", };
+	"Picture", "Map on Load", "Map Always", "Solid Color" };
 
 const char* s_khz_enum[] = {
 	"11 kHz", "11", "22 kHz", "22", "44 kHz", "44"
@@ -1086,7 +1086,8 @@ setting settview_arr[] = {
 	ADDSET_NUMBER	("Size", scr_consize, 0, 1, 0.1),
 	ADDSET_NUMBER	("Speed", scr_conspeed, 1000, 9999, 1000),
 	ADDSET_NUMBER	("Alpha", scr_conalpha, 0, 1, 0.1),
-	ADDSET_NAMED	("Map Preview", scr_conback, scr_conback_enum),
+	ADDSET_NAMED	("Background", scr_conback, scr_conback_enum),
+	ADDSET_STRING	("Solid Color (RGB)", scr_concolor),
 	ADDSET_NAMED	("Fun Chars Mode", con_funchars_mode, funcharsmode_enum),
 	ADDSET_NAMED	("Colored Text", scr_coloredText, coloredtext_enum),
 	ADDSET_NUMBER	("Notify Time", con_notifytime, 0.5, 16, 0.5),

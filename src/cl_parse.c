@@ -457,7 +457,7 @@ int CL_CalcNetStatistics(
     res->lost_netlimit = lost_netlimit * 100.0 / (q-p);
     res->lost_lost     = lost_lost     * 100.0 / samples_sent;
     res->lost_rate     = lost_rate     * 100.0 / samples_sent;
-    res->bandwidth_in  = lost_delta    * 100.0 / samples_sent;
+    res->lost_delta    = lost_delta    * 100.0 / samples_sent;
 
     res->size_out = size_sent      / (float)samples_sent;
     res->size_in  = size_received  / (float)samples_received;
@@ -2623,6 +2623,7 @@ void CL_ProcessServerInfo (void)
 	{
 		cl.gametime = 0;
 		cl.gamestarttime = Sys_DoubleTime();
+		cl.gamestartsequence = cls.netchan.incoming_sequence;
 
 		if (cls.mvdplayback) {
 			MVD_GameStart();
@@ -3600,8 +3601,10 @@ void CL_ParseStufftext (void)
 		}
 	}
 
-	// Any processing after this point will be ignored if not tracking the target player
-	if (cls.state == ca_active && CL_Demo_SkipMessage(true))
+	// Any processing after this point will be ignored if not tracking the target player.
+	// Weapon stats are the exception: each line names its player, and a skipped one would
+	// leave the old numbers until that player uses the weapon again.
+	if (cls.state == ca_active && CL_Demo_SkipMessage(true) && strncmp(s, "//wps ", sizeof("//wps ") - 1))
 		return;
 
 	if (!strncmp(s, "//wps ", sizeof("//wps ") - 1) || !strncmp(s, "alias ", 6) || !strncmp(s, "cmd mapslist_dl ", sizeof("cmd mapslist_dl ") - 1) || !strncmp(s, "cmd cmdslist_dl ", sizeof("cmd cmdslist_dl ") - 1)) {

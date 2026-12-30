@@ -3349,14 +3349,30 @@ static qbool CL_OpenUnpackedDemo(void *data, size_t length)
 	return true;
 }
 
-// Open a compressed demo and return its unpacked name on success.
-static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpacked_path_length)
+static const char *CL_ZipDemoPath(const char *path, char *archive, size_t size)
 {
-	//
-	// Check if the demo is in a zip file and if so, try to extract it before playing.
-	//
+	const char *p;
+
+	for (p = path; *p; ++p) {
+		if ((*p == '/' || *p == '\\') && p - path >= 4 && !strncasecmp(p - 4, ".zip", 4)) {
+			size_t length = p - path;
+			if (length >= size) {
+				return NULL;
+			}
+			memcpy(archive, path, length);
+			archive[length] = '\0';
+			return p + 1;
+		}
+	}
+	return NULL;
+}
+
+// Return the unpacked name, or the original name to continue the normal search.
+// A broken GZIP must not fall back to a different demo with the same base name.
+static char *CL_UnpackAndOpenDemo(char *play_path, char *unpacked_path, int unpacked_path_length)
+{
 	char archive_path[MAX_PATH];
-	char inzip_path[MAX_PATH];
+	const char *inzip_path;
 
 	//
 	// Is it a GZip file?
@@ -3365,56 +3381,44 @@ static qbool CL_UnpackAndOpenDemo(char *play_path, char* unpacked_path, int unpa
 	{
 		// Find the file on disk as a plain demo is found, then unpack it to memory
 		size_t unpacked_length;
-		void* unpacked_bytes = NULL;
+		void *unpacked_bytes;
 		char* packed_path;
 		vfsfile_t* packed_file = CL_Open_Demo_File(play_path, true, &packed_path);
 
-		if (packed_file) {
-			VFS_CLOSE(packed_file);
-			unpacked_bytes = FS_GZipUnpackToMemory(packed_path, &unpacked_length);
+		if (!packed_file) {
+			return play_path;
+		}
+		VFS_CLOSE(packed_file);
+		unpacked_bytes = FS_GZipUnpackToMemory(packed_path, &unpacked_length);
+		if (!unpacked_bytes || !CL_OpenUnpackedDemo(unpacked_bytes, unpacked_length)) {
+			return NULL;
 		}
 
-		if (unpacked_bytes && CL_OpenUnpackedDemo(unpacked_bytes, unpacked_length)) {
-			COM_StripExtension(play_path, unpacked_path, unpacked_path_length);
-			// If it doesn't have an extension, default to .mvd
-			if (!COM_FileExtension(unpacked_path)[0]) {
-				COM_ForceExtensionEx(unpacked_path, ".mvd", unpacked_path_length);
-			}
-			return true;
+		COM_StripExtension(play_path, unpacked_path, unpacked_path_length);
+		if (!COM_FileExtension(unpacked_path)[0]) {
+			COM_ForceExtensionEx(unpacked_path, ".mvd", unpacked_path_length);
 		}
-
-		return false;
+		return unpacked_path;
 	}
 
-	//
-	// Check if the path is in the format "c:\quake\bla\demo.zip\some_demo.mvd" and split it up.
-	//
-	if (FS_ZipBreakupArchivePath("zip", play_path, archive_path, sizeof(archive_path), inzip_path, sizeof(inzip_path)) < 0) {
-		return false;
+	inzip_path = CL_ZipDemoPath(play_path, archive_path, sizeof(archive_path));
+	if (!inzip_path) {
+		return play_path;
 	}
 
-	//
-	// Extract the ZIP file.
-	//
 	{
-		void* unpacked_bytes = NULL;
-		size_t unpacked_length = 0;
-		// Open the zip file.
-		unzFile zip_file = FS_ZipUnpackOpenFile(archive_path);
+		size_t unpacked_length;
+		fs_zip_t *zip = FS_ZipOpen(archive_path, NULL);
+		void *unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip, inzip_path, PTRDIFF_MAX, &unpacked_length);
 
-		// Try extracting the zip file.
-		unpacked_bytes = FS_ZipUnpackOneFileToMemory(zip_file, inzip_path, &unpacked_length);
-
-		// Close the zip file.
-		FS_ZipUnpackCloseFile(zip_file);
-
+		FS_ZipClose(zip);
 		if (unpacked_bytes && CL_OpenUnpackedDemo(unpacked_bytes, unpacked_length)) {
 			strlcpy(unpacked_path, COM_SkipPath(inzip_path), unpacked_path_length);
-			return true;
+			return unpacked_path;
 		}
 
 		Com_Printf("Failed to unpack the demo file \"%s\" to memory\n", inzip_path);
-		return false;
+		return play_path;
 	}
 }
 #endif // WITH_ZIP
@@ -3962,9 +3966,8 @@ static void CL_StartDemoCommand(void)
 	// Save the name the user specified.
 	real_name = Cmd_Argv(1);
 
-	// Leave room for the extension when trying alternate demo formats.
-	if (strlen (real_name) > MAX_OSPATH - 4) {
-		Com_Printf ("Path is too long (%d characters, max is %d)\n", strlen (real_name), MAX_OSPATH - 4);
+	if (strlen(real_name) > MAX_PLAYDEMO_PATH) {
+		Com_Printf("Path is too long (%zu characters, max is %d)\n", strlen(real_name), MAX_PLAYDEMO_PATH);
 		key_dest = failure_dest;
 		return;
 	}
@@ -3973,11 +3976,9 @@ static void CL_StartDemoCommand(void)
 	Host_EndGame();
 
 #ifdef WITH_ZIP
-	//
-	// Unpack the demo if it's zipped or gzipped. And get the path to the unpacked demo file.
-	//
-	if (CL_UnpackAndOpenDemo(Cmd_Argv(1), unpacked_path, sizeof(unpacked_path))) {
-		real_name = unpacked_path;
+	real_name = CL_UnpackAndOpenDemo(real_name, unpacked_path, sizeof(unpacked_path));
+	if (!real_name) {
+		goto open_failed;
 	}
 #endif // WITH_ZIP
 
@@ -4035,14 +4036,15 @@ static void CL_StartDemoCommand(void)
 		}
 	}
 
-	// Failed to open the demo from any path :(
 	if (!playbackfile) {
-		Com_Printf ("Error: Couldn't open %s\n", Cmd_Argv(1));
-		key_dest = failure_dest;
-		return;
+		goto open_failed;
 	}
-
 	CL_DemoStartPlayback(name);
+	return;
+
+open_failed:
+	Com_Printf("Error: Couldn't open %s\n", Cmd_Argv(1));
+	key_dest = failure_dest;
 }
 
 static void CL_DemoStartPlayback(const char* name)

@@ -151,6 +151,20 @@ hull_t *CM_HullForBox (vec3_t mins, vec3_t maxs)
 	return &box_hull;
 }
 
+// the hull of a map model that fits a moving box best, by the width of the box
+hull_t *CM_ModelHullForSize(cmodel_t *model, vec3_t mins, vec3_t maxs)
+{
+	float width = maxs[0] - mins[0];
+
+	if (width < 3) {
+		return &model->hulls[0];
+	}
+	if (width <= 32) {
+		return &model->hulls[1];
+	}
+	return &model->hulls[2];
+}
+
 int CM_CachedHullPointContents(hull_t* hull, int num, vec3_t p, float* min_dist)
 {
 	mclipnode_t* node;

@@ -1360,6 +1360,101 @@ void PR1_GameClientPostThink(int spec)
 
 //=============================================================================
 
+#define MAX_INPUT_MSEC	1000	// the client moves by no more than this either
+
+// where a client command is written to and read from
+static struct {
+	float *timelength; // seconds
+	float *angles;
+	float *movevalues; // forward, side, up
+	float *buttons;
+	float *impulse;
+	float *sequence;
+} client_input;
+
+static namedglobal_t named_globals[] = {
+	{ "input_timelength", ev_float, &client_input.timelength },
+	{ "input_angles", ev_vector, &client_input.angles },
+	{ "input_movevalues", ev_vector, &client_input.movevalues },
+	{ "input_buttons", ev_float, &client_input.buttons },
+	{ "input_impulse", ev_float, &client_input.impulse },
+	{ "input_sequence", ev_float, &client_input.sequence },
+};
+
+void PR_ClearNamedGlobals(void)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_LEN(named_globals); i++) {
+		VectorClear(named_globals[i].own);
+		*named_globals[i].pointer = named_globals[i].own;
+	}
+}
+
+namedglobal_t *PR_FindNamedGlobal(const char *name)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_LEN(named_globals); i++) {
+		if (!strcmp(named_globals[i].name, name)) {
+			return &named_globals[i];
+		}
+	}
+
+	return NULL;
+}
+
+void PR_SetClientInput(const usercmd_t *ucmd, int sequence)
+{
+	*client_input.timelength = ucmd->msec / 1000.0f;
+	VectorCopy(ucmd->angles, client_input.angles);
+	client_input.movevalues[0] = ucmd->forwardmove;
+	client_input.movevalues[1] = ucmd->sidemove;
+	client_input.movevalues[2] = ucmd->upmove;
+	*client_input.buttons = ucmd->buttons;
+	*client_input.impulse = ucmd->impulse;
+	*client_input.sequence = sequence;
+}
+
+// returns the length of the command in msec, which can be more than ucmd->msec holds
+int PR_GetClientInput(usercmd_t *ucmd)
+{
+	memset(ucmd, 0, sizeof(*ucmd));
+	VectorCopy(client_input.angles, ucmd->angles);
+	ucmd->forwardmove = (short)boundf(-32768, client_input.movevalues[0], 32767);
+	ucmd->sidemove = (short)boundf(-32768, client_input.movevalues[1], 32767);
+	ucmd->upmove = (short)boundf(-32768, client_input.movevalues[2], 32767);
+	ucmd->buttons = (byte)boundf(0, *client_input.buttons, 255);
+	ucmd->impulse = (byte)boundf(0, *client_input.impulse, 255);
+
+	return Q_rint(boundf(0, *client_input.timelength * 1000, MAX_INPUT_MSEC));
+}
+
+void PR1_FindNamedGlobals(void)
+{
+	extern ddef_t *ED_FindGlobal(char *name);
+	ddef_t *def;
+	int i;
+
+	if (!progs) {
+		return;
+	}
+
+	for (i = 0; i < ARRAY_LEN(named_globals); i++) {
+		def = ED_FindGlobal(named_globals[i].name);
+		if (def && (def->type & ~DEF_SAVEGLOBAL) == named_globals[i].type) {
+			*named_globals[i].pointer = &pr_globals[def->ofs];
+		}
+	}
+}
+
+void PR1_GameClientRunCommand(void)
+{
+	PR_ExecuteProgram(mod_RunClientCommand);
+}
+
+//=============================================================================
+
 qbool PR1_ClientSay(int isTeamSay, char *message)
 {
 	qbool ret = false;

@@ -9,7 +9,9 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-git submodule update --init --recursive
+if (Test-Path ".git") {
+    git submodule update --init --recursive
+}
 
 if (-not (Test-Path "vcpkg/.git")) {
     if (-not (Test-Path "version.json")) {
@@ -25,15 +27,22 @@ if (-not (Test-Path "vcpkg/.git")) {
     }
 
     $vcpkgVersion = $versionData.vcpkg
+    if (-not $vcpkgVersion) {
+        Show-MessageBox "Could not extract vcpkg version from version.json."
+        exit 1
+    }
 
     if (Test-Path "vcpkg") {
         Remove-Item -Recurse -Force "vcpkg"
     }
 
-    git clone --branch $vcpkgVersion --depth 1 https://github.com/microsoft/vcpkg.git "vcpkg"
-    $cloneExitCode = $LASTEXITCODE
-
-    if ($cloneExitCode -ne 0) {
+    # Release archives can pin a commit between vcpkg tags.
+    git init -q vcpkg
+    if ($LASTEXITCODE -eq 0) { git -C vcpkg remote add origin https://github.com/microsoft/vcpkg.git }
+    if ($LASTEXITCODE -eq 0) { git -C vcpkg fetch --depth 1 origin $vcpkgVersion }
+    if ($LASTEXITCODE -eq 0) { git -C vcpkg checkout --detach FETCH_HEAD }
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -Recurse -Force "vcpkg" -ErrorAction SilentlyContinue
         Show-MessageBox "Checkout of vcpkg failed."
         exit 1
     }

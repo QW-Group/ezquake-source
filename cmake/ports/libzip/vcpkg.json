@@ -1,0 +1,12 @@
+{
+  "name": "libzip",
+  "version": "1.12.1",
+  "description": "A C library for reading, creating, and modifying zip archives.",
+  "homepage": "https://github.com/nih-at/libzip",
+  "license": "BSD-3-Clause",
+  "dependencies": [
+    { "name": "vcpkg-cmake", "host": true },
+    { "name": "vcpkg-cmake-config", "host": true },
+    "zlib"
+  ]
+}

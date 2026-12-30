@@ -30,7 +30,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "qwsvdef.h"
 #else
 #include "quakedef.h"
-#include "utils.h"
 #include "fmod.h"
 #include "r_texture.h"
 #include "rulesets.h"
@@ -42,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "fs.h"
 #include "vfs.h"
 #include <inttypes.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <time.h>
 #ifdef _WIN32
@@ -639,8 +639,10 @@ static void FS_AddUserPaks(char *dir, searchpath_t *parent)
 		snprintf (pakfile, sizeof (pakfile), "%s.pak", userdirfile);
 		FS_AddPak(dir, pakfile, parent, NULL);
 #ifdef WITH_ZIP
-		snprintf (pakfile, sizeof (pakfile), "%s.pk3", userdirfile);
-		FS_AddPak(dir, pakfile, parent, NULL);
+		if (parent->funcs == &osfilefuncs) {
+			snprintf (pakfile, sizeof (pakfile), "%s.pk3", userdirfile);
+			FS_AddPak(dir, pakfile, parent, NULL);
+		}
 #endif // WITH_ZIP
 	}
 #endif
@@ -1571,7 +1573,7 @@ int FS_GZipPack(char *source_path, char *destination_path)
 
 // gzread can report clean EOF for a truncated stream that fills the output
 // buffer exactly. Require a verified trailer for every concatenated member.
-static qbool FS_GZipInflate(FILE *source, FILE *dest)
+static qbool FS_GZipInflate(FILE *source, qbool (*write_block)(void *, const byte *, size_t), void *dest)
 {
 	unsigned char input[CHUNK], output[CHUNK];
 	z_stream stream = { 0 };
@@ -1605,12 +1607,17 @@ static qbool FS_GZipInflate(FILE *source, FILE *dest)
 		}
 
 		produced = sizeof(output) - stream.avail_out;
-		if (fwrite(output, 1, produced, dest) != produced) {
+		if (produced && !write_block(dest, output, produced)) {
 			break;
 		}
 	}
 
 	return inflateEnd(&stream) == Z_OK && complete;
+}
+
+static qbool FS_GZipWriteFile(void *dest, const byte *data, size_t count)
+{
+	return fwrite(data, 1, count, dest) == count;
 }
 
 int FS_GZipUnpack(char *source_path, char *destination_path)
@@ -1629,7 +1636,7 @@ int FS_GZipUnpack(char *source_path, char *destination_path)
 		return 0;
 	}
 
-	complete = FS_GZipInflate(source, dest) && !ferror(dest);
+	complete = FS_GZipInflate(source, FS_GZipWriteFile, dest) && !ferror(dest);
 	if (fclose(dest) != 0) {
 		complete = false;
 	}
@@ -1639,265 +1646,58 @@ int FS_GZipUnpack(char *source_path, char *destination_path)
 #define GZIP_MEMORY_DEFAULT   (4 * 1024 * 1024)
 #define GZIP_MEMORY_INCREMENT (2 * 1024 * 1024)
 
-void* FS_GZipUnpackToMemory(char* source_path, size_t* unpacked_length)
-{
-	byte* memory = NULL;
-	size_t actual_length = 0;
-	size_t allocated_length = 0;
-	gzFile gzip_file;
+typedef struct {
+	byte *data;
+	size_t length, capacity;
+} gzip_buffer_t;
 
-	gzip_file = gzopen(source_path, "rb");
-	if (gzip_file == NULL) {
+static qbool FS_GZipWriteMemory(void *dest, const byte *data, size_t count)
+{
+	gzip_buffer_t *buffer = dest;
+
+	if (count > PTRDIFF_MAX - buffer->length) {
+		return false;
+	}
+	if (count > buffer->capacity - buffer->length) {
+		size_t capacity = min(buffer->capacity + GZIP_MEMORY_INCREMENT, (size_t)PTRDIFF_MAX);
+		byte *grown = Q_tryrealloc(buffer->data, capacity);
+
+		if (!grown) {
+			return false;
+		}
+		buffer->data = grown;
+		buffer->capacity = capacity;
+	}
+	memcpy(buffer->data + buffer->length, data, count);
+	buffer->length += count;
+	return true;
+}
+
+void *FS_GZipUnpackToMemory(char *source_path, size_t *unpacked_length)
+{
+	FILE *source = fopen(source_path, "rb");
+	gzip_buffer_t buffer = { 0 };
+	qbool complete;
+
+	if (!source) {
 		return NULL;
 	}
 
-	// Unpack.
-	memory = Q_malloc_named(GZIP_MEMORY_DEFAULT, source_path);
-	allocated_length = GZIP_MEMORY_DEFAULT;
-	{
-		unsigned char out[CHUNK];
-		int retval; // bytes output
-
-		while ((retval = gzread(gzip_file, out, CHUNK)) > 0) {
-			if (actual_length + retval > allocated_length) {
-				// Need to increase memory buffer
-				byte* new_memory = Q_realloc_named(memory, allocated_length + GZIP_MEMORY_INCREMENT, source_path);
-
-				// Failed to reallocate, clean-up and error
-				if (new_memory == NULL) {
-					gzclose(gzip_file);
-					Q_free(memory);
-					return NULL;
-				}
-
-				// Carry on
-				memory = new_memory;
-				allocated_length = allocated_length + GZIP_MEMORY_INCREMENT;
-			}
-			memcpy(memory + actual_length, out, retval);
-			actual_length += retval;
-		}
-
-		gzclose(gzip_file);
-
-		if (unpacked_length) {
-			*unpacked_length = actual_length;
-		}
-		return memory;
+	buffer.capacity = GZIP_MEMORY_DEFAULT;
+	buffer.data = Q_tryrealloc(NULL, buffer.capacity);
+	complete = buffer.data && FS_GZipInflate(source, FS_GZipWriteMemory, &buffer) && !ferror(source);
+	if (fclose(source) != 0 || !complete) {
+		Q_free(buffer.data);
+		return NULL;
 	}
+
+	if (unpacked_length) {
+		*unpacked_length = buffer.length;
+	}
+	return buffer.data;
 }
 
 #endif // WITH_ZLIB
-
-#if defined(WITH_ZIP) && !defined(SERVERONLY)
-
-void *FS_ZipUnpackOneFileToMemory(unzFile zip_file, const char *filename_inzip, size_t *unpacked_length)
-{
-	unz_file_info	file_info;
-	byte*           extracted_file = NULL;
-	unsigned int    position = 0;
-
-	if (filename_inzip == NULL || zip_file == NULL) {
-		return NULL;
-	}
-
-	// Locate the file.
-	if (unzLocateFile(zip_file, filename_inzip, 0) != UNZ_OK) {
-		return NULL;
-	}
-
-	// unzLocateFile has set the current file
-	if (unzGetCurrentFileInfo(zip_file, &file_info, NULL, 0, NULL, 0, NULL, 0) != UNZ_OK) {
-		return NULL;
-	}
-
-	extracted_file = Q_malloc(file_info.uncompressed_size);
-	if (extracted_file == NULL) {
-		return NULL;
-	}
-	*unpacked_length = file_info.uncompressed_size;
-
-	//
-	// Extract the file.
-	//
-	{
-		int	bytes_read = 0;
-
-		if (unzOpenCurrentFile(zip_file) != UNZ_OK) {
-			Q_free(extracted_file);
-			return NULL;
-		}
-
-		do
-		{
-			if (position >= file_info.uncompressed_size) {
-				break;
-			}
-
-			// Read the decompressed data from the zip file.
-			bytes_read = unzReadCurrentFile(zip_file, extracted_file + position, file_info.uncompressed_size - position);
-
-			if (bytes_read > 0) {
-				position += bytes_read;
-			}
-		} while (bytes_read > 0);
-
-		//
-		// Close the zip file
-		//
-		unzCloseCurrentFile(zip_file);
-	}
-
-	return extracted_file;
-}
-
-int FS_ZipBreakupArchivePath (char *archive_extension,			// The extension of the archive type we're looking fore "zip" for example.
-							   char *path,						// The path that should be broken up into parts.
-							   char *archive_path,				// The buffer that should contain the archive path after the breakup.
-							   int archive_path_size,			// The size of the archive path buffer.
-							   char *inzip_path,				// The buffer that should contain the inzip path after the breakup.
-							   int inzip_path_size)				// The size of the inzip path buffer.
-{
-	char *archive_path_found = NULL;
-	char *inzip_path_found = NULL;
-	char regexp[MAX_PATH];
-	size_t result_length = 0;
-
-	snprintf(regexp, sizeof(regexp), "(.*?\\.%s)(\\\\|/)(.*)", archive_extension);
-
-	// Get the archive path.
-	if (Utils_RegExpGetGroup (regexp, path, (const char **) &archive_path_found, &result_length, 1))
-	{
-		strlcpy (archive_path, archive_path_found, archive_path_size);
-
-		// Get the path of the demo in the zip.
-		if (Utils_RegExpGetGroup (regexp, path, (const char **) &inzip_path_found, &result_length, 3))
-		{
-			strlcpy (inzip_path, inzip_path_found, inzip_path_size);
-			Utils_RegExpFreeSubstring(archive_path_found);
-			Utils_RegExpFreeSubstring(inzip_path_found);
-			return 1;
-		}
-	}
-
-	Utils_RegExpFreeSubstring(archive_path_found);
-	Utils_RegExpFreeSubstring(inzip_path_found);
-
-	return -1;
-}
-
-//
-// Does the given path point to a zip file?
-//
-qbool FS_IsArchive (const char *zip_path)
-{
-	return (!strcasecmp(COM_FileExtension (zip_path), "zip"));
-}
-
-unzFile FS_ZipUnpackOpenFile (const char *zip_path)
-{
-	return unzOpen (zip_path);
-}
-
-int FS_ZipUnpackCloseFile (unzFile zip_file)
-{
-	if (zip_file == NULL)
-	{
-		return UNZ_OK;
-	}
-
-	return unzClose (zip_file);
-}
-
-//
-// Creates a directory entry from a unzip fileinfo struct.
-//
-static void FS_ZipMakeDirent (sys_dirent *ent, char *filename_inzip, unz_file_info *unzip_fileinfo)
-{
-	// Save the name.
-    strlcpy(ent->fname, filename_inzip, sizeof(ent->fname));
-    ent->fname[MAX_PATH_LENGTH-1] = 0;
-
-	ent->size = unzip_fileinfo->uncompressed_size;
-
-    // Get the filetime.
-	ent->time.wYear = unzip_fileinfo->tmu_date.tm_year;
-	ent->time.wMonth = unzip_fileinfo->tmu_date.tm_mon + 1;
-	ent->time.wDay = unzip_fileinfo->tmu_date.tm_mday;
-	ent->time.wHour = unzip_fileinfo->tmu_date.tm_hour;
-	ent->time.wMinute = unzip_fileinfo->tmu_date.tm_min;
-
-	// FIXME: There is no directory structure inside of zip files, but the files are named as if there is.
-	// that is, if the file is in the root it will be named "file" in the zip file info. If it's in a directory
-	// it will be named "dir/file". So we could find out if it's a directory or not by checking the filename here.
-	ent->directory = 0;
-	ent->hidden = 0;
-}
-
-// Gets the details about the file and save them in the sys_dirent struct.
-static int FS_ZipGetDetails (unzFile zip_file, sys_dirent *ent)
-{
-	int error = UNZ_OK;
-	char filename_inzip[MAX_PATH_LENGTH];
-	unz_file_info unzip_fileinfo;
-
-	error = unzGetCurrentFileInfo (zip_file,
-		&unzip_fileinfo,						// File info.
-		filename_inzip, sizeof(filename_inzip), // The files name will be copied to this.
-		NULL, 0, NULL, 0);						// Extras + comment stuff. We don't care about this.
-
-	if (error != UNZ_OK)
-	{
-		return error;
-	}
-
-	// Populate the directory entry object.
-	FS_ZipMakeDirent (ent, filename_inzip, &unzip_fileinfo);
-
-	return error;
-}
-
-int FS_ZipGetFirst (unzFile zip_file, sys_dirent *ent)
-{
-	int error = UNZ_OK;
-
-	// Go to the first file in the zip.
-	if ((error = unzGoToFirstFile (zip_file)) != UNZ_OK)
-	{
-		return error;
-	}
-
-	// Get details.
-	if ((error = FS_ZipGetDetails(zip_file, ent)) != UNZ_OK)
-	{
-		return error;
-	}
-
-	return 1;
-}
-
-int FS_ZipGetNextFile (unzFile zip_file, sys_dirent *ent)
-{
-	int error = UNZ_OK;
-
-	// Get the next file.
-	error = unzGoToNextFile (zip_file);
-
-	if (error == UNZ_END_OF_LIST_OF_FILE || error != UNZ_OK)
-	{
-		return error;
-	}
-
-	// Get details.
-	if ((error = FS_ZipGetDetails(zip_file, ent)) != UNZ_OK)
-	{
-		return error;
-	}
-
-	return 1;
-}
-
-#endif // WITH_ZIP
 
 //============================================================================
 
@@ -1944,11 +1744,13 @@ static void FS_AddPathHandle(char *probablepath, searchpathfuncs_t *funcs, void 
 		FS_AddDataFiles(probablepath, search, "pak", &packfilefuncs);//q1/hl/h2/q2
 	//pk2s never existed.
 #ifdef WITH_ZIP
-	if (loadstuff & FS_LOAD_FILE_PK3)
-		FS_AddDataFiles(probablepath, search, "pk3", &zipfilefuncs);	//q3 + offspring
-	if (loadstuff & FS_LOAD_FILE_PK4)
-		FS_AddDataFiles(probablepath, search, "pk4", &zipfilefuncs);	//q4
-	//we could easily add zip, but it's friendlier not to
+	// Nested PK3/PK4 files must not override their containing package.
+	if (funcs == &osfilefuncs) {
+		if (loadstuff & FS_LOAD_FILE_PK3)
+			FS_AddDataFiles(probablepath, search, "pk3", &zipfilefuncs);
+		if (loadstuff & FS_LOAD_FILE_PK4)
+			FS_AddDataFiles(probablepath, search, "pk4", &zipfilefuncs);
+	}
 #endif
 
 	if (loadstuff & FS_LOAD_FROM_PAKLST)
@@ -2400,7 +2202,7 @@ static qbool FS_MapPackage_IsLitPath(const char *name)
 // The server supplies the archive, so it may add map content only, and an image
 // or model only where no format of it is installed, as the loaders take the
 // first format they find. Must run before the package is linked.
-static qbool FS_MapPackage_Accept(const char *name, unsigned long size)
+static qbool FS_MapPackage_Accept(const char *name, int64_t size)
 {
 	const char *ext;
 
@@ -2480,7 +2282,7 @@ static void FS_MapPackage_Open(const char *bspname)
 	}
 
 	map_package_seen = map_package_accepted = 0;
-	if (!(handle = FSZIP_LoadFromVFS(vf, bspname, FS_MapPackage_Accept))) {
+	if (!(handle = FSZIP_LoadFromVFS(vf, bspname, end, FS_MapPackage_Accept))) {
 		Com_DPrintf("%s: the data after the map is not a usable zip archive\n", bspname);
 		VFS_CLOSE(vf);
 		return;

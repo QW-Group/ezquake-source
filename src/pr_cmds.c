@@ -2680,6 +2680,17 @@ void PF_setpause (void)
 		SV_TogglePause (NULL, 1);
 }
 
+// void(entity ent) runstandardplayerphysics = #347;
+// Moves the entity by the command in the input_* globals.
+static void PF_runstandardplayerphysics(void)
+{
+	edict_t *ent = EDICT_NUM(G_EDICTNUM(OFS_PARM0));
+	usercmd_t ucmd;
+	int msec = PR_GetClientInput(&ucmd);
+
+	SV_RunPlayerPhysics(ent, &ucmd, msec);
+}
+
 // EXT_CSQC, DP's addstat
 // void(float num, float type, .__variant fld) clientstat = #232;
 // Sends each player its own value of fld as stat num. Some mods register
@@ -3093,6 +3104,7 @@ static struct { int num; builtin_t func; } ext_builtins[] =
 {335, PF_particleeffectnum},	// float(string effectname) particleeffectnum
 {336, PF_trailparticles},	// void(float effectnum, entity ent, vector start, vector end) trailparticles
 {337, PF_pointparticles},	// void(float effectnum, vector org, optional vector dir, optional float count) pointparticles
+{347, PF_runstandardplayerphysics},	// void(entity ent) runstandardplayerphysics
 {427, PF_te_explosion2},	// void(vector org, float color, float colorlength) te_explosion2
 {440, PF_clientcommand},	// void(entity e, string s) clientcommand
 {441, PF_tokenize},		// float(string s) tokenize

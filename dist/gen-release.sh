@@ -11,7 +11,6 @@ mkdir release
 cd release
 
 EZQ_DIR=$(git rev-parse --absolute-git-dir)
-VCPKG_DIR=$(git -C "${TOP_DIR}/vcpkg" rev-parse --absolute-git-dir)
 QWPROT_DIR=$(git -C "${TOP_DIR}/src/qwprot" rev-parse --absolute-git-dir)
 
 GIT_REVISION=$(git --git-dir="${EZQ_DIR}" rev-list HEAD --count)
@@ -20,7 +19,7 @@ GIT_DESCRIBE=$(git --git-dir="${EZQ_DIR}" describe --tags)
 GIT_COMMIT_DATE=$(git --git-dir="${EZQ_DIR}" log -1 --format=%cI)
 GIT_COMMIT_TIMESTAMP=$(git --git-dir="${EZQ_DIR}" log -1 --format=%cd --date=format-local:%Y%m%d%H%M.%S)
 
-VCPKG_TAG=$(git --git-dir="${VCPKG_DIR}" describe --tags)
+VCPKG_COMMIT=$(git --git-dir="${EZQ_DIR}" rev-parse HEAD:vcpkg)
 
 EZQ_NAME="ezquake-source-${GIT_DESCRIBE}"
 EZQ_TAR="${EZQ_NAME}.tar"
@@ -29,7 +28,7 @@ EZQ_CHECKSUM="${EZQ_NAME}/checksum"
 
 QWPROT_TAR="qwprot.tar"
 
-echo "* Release: ${GIT_DESCRIBE} (rev: ${GIT_REVISION}, vcpkg: ${VCPKG_TAG})"
+echo "* Release: ${GIT_DESCRIBE} (rev: ${GIT_REVISION}, vcpkg: ${VCPKG_COMMIT})"
 
 echo "* Creating ${EZQ_TAR}"
 git --git-dir="${EZQ_DIR}" archive --format=tar --prefix="${EZQ_NAME}/" HEAD > "${EZQ_TAR}"
@@ -48,7 +47,7 @@ cat > "${EZQ_VERSION}" <<EOF
   "revision": ${GIT_REVISION},
   "commit": "${GIT_COMMIT_HASH}",
   "date": "${GIT_COMMIT_DATE}",
-  "vcpkg": "${VCPKG_TAG}"
+  "vcpkg": "${VCPKG_COMMIT}"
 }
 EOF
 

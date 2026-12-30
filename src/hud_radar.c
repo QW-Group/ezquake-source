@@ -803,6 +803,10 @@ static void Radar_DrawEntities(int x, int y, float scale, float player_size, int
 		int entity_p_y = 0;
 
 		for (i = 0; i < stats_important_ents->count; i++) {
+			if (!StatsGrid_HoldItemInUse(&stats_important_ents->list[i])) {
+				continue;
+			}
+
 			entity_p_x = x + Q_rint((map_x_slope * 8 * stats_important_ents->list[i].origin[0] + map_x_intercept) * scale);
 			entity_p_y = y + Q_rint((map_y_slope * 8 * stats_important_ents->list[i].origin[1] + map_y_intercept) * scale);
 

@@ -662,7 +662,7 @@ void PM_CategorizePosition(void)
 		cont = PM_PointContents (point);
 		if (cont <= CONTENTS_WATER) {
 			pmove.waterlevel = 2;
-			point[2] = pmove.origin[2] + 22;
+			point[2] = pmove.origin[2] + (player_mins[2] + 24 + 22);
 			cont = PM_PointContents (point);
 			if (cont <= CONTENTS_WATER) {
 				pmove.waterlevel = 3;
@@ -766,7 +766,7 @@ static void PM_CheckWaterJump (void)
 	VectorNormalize (flatforward);
 
 	VectorMA (pmove.origin, 24, flatforward, spot);
-	spot[2] += 8;
+	spot[2] += 8 + 24 + player_mins[2];
 	cont = PM_PointContents_AllBSPs (spot);
 	if (cont != CONTENTS_SOLID)
 		return;

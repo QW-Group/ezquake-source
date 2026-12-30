@@ -668,6 +668,7 @@ typedef struct {
 	qbool		servertime_works;	///< Does the server actually send STAT_TIME/svc_time?
 	double		gametime;			///< match duration
 	double		gamestarttime;		///< this gets saved on match start
+	int			gamestartsequence;	///< incoming_sequence at the match start
 	double		gamepausetime;		///< this gets increased during the pause
 
 
@@ -969,6 +970,7 @@ void NQD_ReadPackets (void);
 void NQD_SetSpectatorFlags (void);
 
 // cl_demo.c
+#define MAX_PLAYDEMO_PATH (MAX_OSPATH - 4) // Leave room for alternate extensions.
 qbool CL_GetDemoMessage (void);
 void CL_WriteSetDemoMessage (void);
 void CL_WriteDemoCmd (usercmd_t *pcmd);

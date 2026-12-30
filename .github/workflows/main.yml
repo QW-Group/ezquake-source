@@ -33,7 +33,7 @@ jobs:
             configurePreset: macos-arm64
             buildPreset: macos-arm64-release
             artifact: ezQuake.zip
-            packages: &macos-packages ["autoconf", "automake", "libtool"]
+            packages: &macos-packages ["autoconf", "autoconf-archive", "automake", "libtool"]
             container: null
           - product: ezQuake
             platform: macOS-x64
@@ -50,7 +50,7 @@ jobs:
             buildPreset: dynamic-release
             artifact: ezQuake-x86_64.AppImage
             cflags: "-march=nehalem"
-            packages: ["build-essential", "ca-certificates", "cmake", "curl", "file", "git", "libc-ares-dev", "libcurl4-openssl-dev", "libexpat1-dev", "libfreetype-dev", "libfuse3-dev", "libjansson-dev", "libjpeg-dev", "libminizip-dev", "libopus-dev", "libpcre2-dev", "libpng-dev", "libsdl3-0", "libsdl3-dev", "libsndfile1-dev", "libspeex-dev", "libspeexdsp-dev", "ninja-build", "unzip"]
+            packages: ["build-essential", "ca-certificates", "cmake", "curl", "file", "git", "libc-ares-dev", "libcurl4-openssl-dev", "libexpat1-dev", "libfreetype-dev", "libfuse3-dev", "libjansson-dev", "libjpeg-dev", "libopus-dev", "libpcre2-dev", "libpng-dev", "libsdl3-0", "libsdl3-dev", "libsndfile1-dev", "libspeex-dev", "libspeexdsp-dev", "ninja-build", "libzip-dev", "unzip", "zlib1g-dev"]
             container:
               image: debian:testing
               options: --privileged
@@ -71,40 +71,39 @@ jobs:
           - product: ezquakesv
             platform: linux-x86_64
             os: ubuntu-latest
-            configurePreset: dynamic
-            buildPreset: dynamic-release
+            configurePreset: static
+            buildPreset: static-release
+            vcpkgTriplet: x64-linux-ezquakesv
             artifact: ezquakesv.tar
             cflags: "-march=nehalem"
-            packages: &linux-server-packages ["build-essential", "ca-certificates", "cmake", "git", "libc-ares-dev", "libcurl4-openssl-dev", "libminizip-dev", "libpcre2-dev", "ninja-build", "pkg-config", "zlib1g-dev"]
-            container: &linux-server-container
-              image: debian:bookworm
+            container: debian:bookworm
           - product: ezquakesv
             platform: linux-arm64
             os: ubuntu-24.04-arm
-            configurePreset: server-only
-            buildPreset: server-only-release
+            configurePreset: static
+            buildPreset: static-release
+            vcpkgTriplet: arm64-linux-ezquakesv
             artifact: ezquakesv.tar
-            packages: *linux-server-packages
-            container: *linux-server-container
+            container: debian:bookworm
           - product: ezquakesv
             platform: linux-armhf
             os: ubuntu-24.04
-            configurePreset: server-only
-            buildPreset: server-only-release
+            configurePreset: static
+            buildPreset: static-release
+            vcpkgTriplet: arm-linux-ezquakesv
             artifact: ezquakesv.tar
-            container: *linux-server-container
-            debianArchitecture: armhf
-            crossCompiler: arm-linux-gnueabihf-gcc
+            crossCompiler: g++-arm-linux-gnueabihf
+            container: debian:bookworm
           - product: ezquakesv
             platform: linux-i686
             os: ubuntu-24.04
-            configurePreset: server-only
-            buildPreset: server-only-release
+            configurePreset: static
+            buildPreset: static-release
+            vcpkgTriplet: x86-linux-ezquakesv
             artifact: ezquakesv.tar
             cflags: "-msse2 -mfpmath=sse"
-            container: *linux-server-container
-            debianArchitecture: i386
-            crossCompiler: i686-linux-gnu-gcc
+            crossCompiler: g++-i686-linux-gnu
+            container: debian:bookworm
 
     name: ${{ matrix.product }}-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
@@ -112,24 +111,21 @@ jobs:
 
     steps:
     - name: Prepare Linux environment
+      if: runner.os == 'Linux' && !matrix.vcpkgTriplet
       run: |
         apt-get -qq update && apt-get -qq install --no-install-recommends ${{ join(matrix.packages, ' ') }}
-        git config --global --add safe.directory $PWD
-      if: runner.os == 'Linux' && !matrix.crossCompiler
+        git config --global --add safe.directory "$PWD"
 
-    - name: Prepare Linux cross-compilation
-      if: matrix.crossCompiler
+    - name: Prepare Linux server environment
+      if: matrix.vcpkgTriplet
       env:
-        TARGET_ARCH: ${{ matrix.debianArchitecture }}
-        CROSS_COMPILER: ${{ matrix.crossCompiler }}
         DEBIAN_FRONTEND: noninteractive
+        CROSS_COMPILER: ${{ matrix.crossCompiler }}
       run: |
-        dpkg --add-architecture "$TARGET_ARCH"
         apt-get -qq update
         apt-get -qq install --no-install-recommends \
-          build-essential ca-certificates cmake git ninja-build pkg-config \
-          "gcc-${CROSS_COMPILER%-gcc}" "libcurl4-openssl-dev:$TARGET_ARCH" \
-          "libminizip-dev:$TARGET_ARCH" "libpcre2-dev:$TARGET_ARCH" "zlib1g-dev:$TARGET_ARCH"
+          build-essential ca-certificates cmake curl git ninja-build pkg-config \
+          autoconf automake libtool perl tar unzip zip zstd ${CROSS_COMPILER:+"$CROSS_COMPILER"}
         git config --global --add safe.directory "$PWD"
 
     - name: Prepare macOS environment
@@ -142,6 +138,21 @@ jobs:
         submodules: true
         # To get correct revision which is needed by server to detect certain client bugs
         fetch-depth: 0
+
+    - name: Check whether the libzip overlay is still needed
+      if: matrix.configurePreset == 'macos-arm64'
+      continue-on-error: true
+      shell: python3 {0}
+      run: |
+        import json
+        from pathlib import Path
+
+        def version(root):
+            manifest = Path(root) / "ports/libzip/vcpkg.json"
+            return tuple(map(int, json.loads(manifest.read_text())["version"].split(".")))
+
+        if version("vcpkg") >= version("cmake"):
+            print("::warning::Pinned vcpkg now provides libzip at or above the overlay version. Remove cmake/ports/libzip and this check.")
 
     - name: Fetch upstream tags for version metadata
       run: |
@@ -175,12 +186,12 @@ jobs:
       uses: QW-Group/cache-vcpkg@ced63d6050d6f60ade6269fec5dd891f3d7e4b2e
       with:
         vcpkg-root: vcpkg
-        cache-key-prefix: vcpkg-${{ matrix.configurePreset }}
+        cache-key-prefix: vcpkg-${{ matrix.vcpkgTriplet && format('ezquakesv-{0}', matrix.platform) || matrix.configurePreset }}
         installed-dir: build-${{ matrix.configurePreset }}/vcpkg_installed
-      if: runner.os != 'Linux'
+      if: runner.os != 'Linux' || matrix.vcpkgTriplet
 
     - name: Run CMake
-      if: ${{ !matrix.crossCompiler }}
+      if: ${{ !matrix.vcpkgTriplet }}
       uses: lukka/run-cmake@v10
       with:
         configurePreset: ${{ matrix.configurePreset }}
@@ -190,23 +201,29 @@ jobs:
       env:
         CFLAGS: ${{ matrix.cflags }}
 
-    - name: Cross-compile the 32-bit Linux server
-      if: matrix.crossCompiler
+    - name: Build Linux server
+      if: matrix.vcpkgTriplet
+      shell: bash
       env:
-        TARGET_ARCH: ${{ matrix.debianArchitecture }}
-        CROSS_COMPILER: ${{ matrix.crossCompiler }}
-        CONFIGURE_PRESET: ${{ matrix.configurePreset }}
-        BUILD_PRESET: ${{ matrix.buildPreset }}
+        VCPKG_FORCE_SYSTEM_BINARIES: '1'
+        VCPKG_DISABLE_METRICS: '1'
+        TRIPLET: ${{ matrix.vcpkgTriplet }}
         CFLAGS: ${{ matrix.cflags }}
       run: |
-        multiarch=$(dpkg-architecture -a "$TARGET_ARCH" -qDEB_HOST_MULTIARCH)
-        # Read package metadata for the target libraries instead of the build host.
-        export PKG_CONFIG_LIBDIR="/usr/lib/$multiarch/pkgconfig:/usr/share/pkgconfig"
-        cmake --preset "$CONFIGURE_PRESET" -DGIT_SUBMODULE=OFF \
-          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
-          -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR="${CROSS_COMPILER%%-*}" \
-          -DCMAKE_C_COMPILER="$CROSS_COMPILER" -DCMAKE_LIBRARY_PATH="/usr/lib/$multiarch"
-        cmake --build --preset "$BUILD_PRESET" --target ezquakesv --parallel
+        extra=()
+        case "$TRIPLET" in
+          arm-linux-ezquakesv)
+            extra=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=armv7l
+                   -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc -DMATH:STRING=m)
+            ;;
+          x86-linux-ezquakesv)
+            extra=(-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$PWD/cmake/triplets/i686-toolchain.cmake"
+                   -DMATH:STRING=m)
+            ;;
+        esac
+        cmake --preset static -DEZQUAKE_SERVER_ONLY=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
+          -DVCPKG_TARGET_TRIPLET="$TRIPLET" "${extra[@]}"
+        cmake --build --preset static-release --target ezquakesv --parallel
 
     - name: Generate Linux AppImage
       run: |
@@ -221,10 +238,20 @@ jobs:
       working-directory: build-${{ matrix.configurePreset }}/Release
       if: matrix.product == 'ezQuake' && runner.os == 'macOS'
 
-    - name: Preserve server executable bit
-      if: matrix.product == 'ezquakesv' && runner.os != 'Windows'
+    - name: Package Linux server
+      if: matrix.vcpkgTriplet
       working-directory: build-${{ matrix.configurePreset }}/Release
-      run: tar -cf ezquakesv.tar ezquakesv
+      env:
+        TRIPLET: ${{ matrix.vcpkgTriplet }}
+      run: |
+        mkdir -p licenses
+        for notice in ../vcpkg_installed/"$TRIPLET"/share/*/copyright; do
+          port=$(basename "$(dirname "$notice")")
+          cp "$notice" "licenses/$port.txt"
+        done
+        grep -q 'Redistributions in binary form' licenses/pcre2.txt
+        tar -cf ezquakesv.tar ezquakesv licenses
+        tar -tvf ezquakesv.tar
 
     - name: Archive build
       uses: actions/upload-artifact@v7
@@ -265,7 +292,7 @@ jobs:
         release: "14.5"
         prepare: |
           # Skip the pkg rwhich file index, most of the install time.
-          PKG_RWHICH_DATABASE=no pkg install -y cmake-core curl git minizip ninja pcre2 pkgconf
+          PKG_RWHICH_DATABASE=no pkg install -y cmake-core curl git libzip ninja pcre2 pkgconf
         run: |
           git config --global --add safe.directory "$PWD"
           cmake --preset server-only -DCMAKE_COMPILE_WARNING_AS_ERROR=ON

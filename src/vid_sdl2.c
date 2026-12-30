@@ -1637,11 +1637,6 @@ static void VID_SDL_Init(void)
 
 static void VID_SwapBuffers (void)
 {
-	SDL_GL_SwapWindow(sdl_window);
-}
-
-static void VID_SwapBuffersWithVsyncFix(void)
-{
 	double time_before_swap;
 
 	time_before_swap = Sys_DoubleTime();
@@ -1704,12 +1699,7 @@ void R_EndRendering(void)
     }
 
 	if (!scr_skipupdate || block_drawing) {
-		if (vid_vsync_lag_fix.integer > 0) {
-			VID_SwapBuffersWithVsyncFix();
-		}
-		else {
-			VID_SwapBuffers(); 
-		}
+		VID_SwapBuffers();
 	}
 
 	buffers.EndFrame();

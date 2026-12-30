@@ -288,19 +288,10 @@ source_group(TREE ${SOURCE_DIR} PREFIX "Header Files/server" FILES ${server_head
 find_package(Threads REQUIRED)
 
 # Args: target name, pkg-config name, vcpkg package name, vcpkg target name, extra args
-check_dependency(MiniZip  "minizip"    "unofficial-minizip" "unofficial::minizip::minizip" REQUIRED)
+check_dependency(LibZip   "libzip>=1.7.3" "libzip"           "libzip::zip"                  REQUIRED CONFIG)
 check_dependency(PCRE2    "libpcre2-8" "PCRE2"              "pcre2::pcre2-8-static"        REQUIRED)
 check_dependency(cURL     "libcurl"    "CURL"               "CURL::libcurl"                REQUIRED CONFIG)
 check_dependency(zlib     "zlib"       "ZLIB"               "ZLIB::ZLIB"                   REQUIRED)
-
-if(USE_SYSTEM_LIBS AND HAVE_MINIZIP)
-    find_path(EZQUAKE_MINIZIP_INCLUDE_DIR
-            NAMES unzip.h
-            HINTS ${MiniZip_INCLUDE_DIRS}
-            PATH_SUFFIXES minizip
-            REQUIRED
-    )
-endif()
 
 if(EZQUAKE_SERVER_ONLY)
     if(WIN32)
@@ -331,7 +322,6 @@ if(EZQUAKE_SERVER_ONLY)
     endif()
     target_include_directories(ezquakesv PRIVATE
             ${QWPROT_SOURCE_DIR}
-            ${EZQUAKE_MINIZIP_INCLUDE_DIR}
     )
     target_compile_definitions(ezquakesv PRIVATE
             SERVERONLY USE_PR2 SV_HAS_CSQC WITH_NQPROGS WITH_VOICECHAT WWW_INTEGRATION
@@ -340,7 +330,7 @@ if(EZQUAKE_SERVER_ONLY)
     )
     target_link_libraries(ezquakesv PRIVATE
             git_version ${CMAKE_DL_LIBS}
-            Dep::PCRE2 Dep::cURL Dep::zlib Dep::MiniZip Threads::Threads
+            Dep::PCRE2 Dep::cURL Dep::LibZip Dep::zlib Threads::Threads
             $<$<PLATFORM_ID:Windows>:ws2_32;shell32>
     )
     if(MATH AND NOT MSVC)
@@ -1005,7 +995,6 @@ add_executable(ezquake ${TARGET_TYPE}
 
 target_include_directories(ezquake PRIVATE
         ${SOURCE_DIR}/qwprot/src
-        ${EZQUAKE_MINIZIP_INCLUDE_DIR}
 )
 
 target_compile_definitions(ezquake PRIVATE
@@ -1038,12 +1027,16 @@ target_compile_definitions(ezquake PRIVATE
         PCRE2_CODE_UNIT_WIDTH=8
 )
 
-include(FetchContent)
-FetchContent_Declare(libqwz
-    GIT_REPOSITORY https://github.com/osm/libqwz.git
-    GIT_TAG v1.0.0
-)
-FetchContent_MakeAvailable(libqwz)
+if(USE_SYSTEM_LIBS)
+    include(FetchContent)
+    FetchContent_Declare(libqwz
+        GIT_REPOSITORY https://github.com/QW-Group/libqwz.git
+        GIT_TAG v1.0.2
+    )
+    FetchContent_MakeAvailable(libqwz)
+else()
+    find_package(libqwz CONFIG REQUIRED)
+endif()
 
 target_link_libraries(ezquake PRIVATE
         $<$<BOOL:${RENDERER_MODERN_OPENGL}>:shaders_modern>
@@ -1051,10 +1044,11 @@ target_link_libraries(ezquake PRIVATE
         shaders_shared
         documentation
         git_version
-        qwz
+        libqwz::qwz
 
         ${CMAKE_DL_LIBS}
 
+        Dep::LibZip
         Dep::zlib
         Dep::cURL
         Dep::Cares
@@ -1065,7 +1059,6 @@ target_link_libraries(ezquake PRIVATE
         Dep::Jansson
         Dep::SndFile
         Dep::PNG
-        Dep::MiniZip
 
         $<$<BOOL:${HAVE_FREETYPE}>:Dep::FreeType>
 

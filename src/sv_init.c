@@ -39,6 +39,7 @@ ctxinfo_t _localinfo_;
 
 int fofs_items2;
 int fofs_maxspeed, fofs_gravity;
+int fofs_pmove_flags;
 int fofs_movement;
 int fofs_vw_index;
 int fofs_hideentity;
@@ -347,6 +348,7 @@ void SV_ShutdownGame(void)
 		PR_GameShutDown();
 	}
 	PR_UnLoadProgs();
+	PR_ClearNamedGlobals();
 
 	if (sv.edicts)
 	{
@@ -551,6 +553,7 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	fofs_items2 = ED_FindFieldOffset ("items2"); // ZQ_ITEMS2 extension
 	fofs_maxspeed = ED_FindFieldOffset ("maxspeed");
 	fofs_gravity = ED_FindFieldOffset ("gravity");
+	fofs_pmove_flags = ED_FindFieldOffset ("pmove_flags");
 	fofs_movement = ED_FindFieldOffset ("movement");
 	fofs_vw_index = ED_FindFieldOffset ("vw_index");
 	fofs_hideentity = ED_FindFieldOffset ("hideentity");
@@ -604,6 +607,8 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 	mod_ParseClientCommand = ED_FindFunctionOffset ("SV_ParseClientCommand");
 	GE_PausedTic = ED_FindFunctionOffset ("GE_PausedTic");
 	GE_ShouldPause = ED_FindFunctionOffset ("GE_ShouldPause");
+	mod_RunClientCommand = ED_FindFunctionOffset ("SV_RunClientCommand");
+	PR1_FindNamedGlobals ();
 
 	// fill sv.mapname and sv.modelname with new map name
 	strlcpy (sv.mapname, mapname, sizeof(sv.mapname));

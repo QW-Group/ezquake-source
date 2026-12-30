@@ -49,6 +49,10 @@ void		PR2_GameClientPreThink(int spec);
 #define PR_GameClientPreThink PR2_GameClientPreThink
 void		PR2_GameClientPostThink(int spec);
 #define PR_GameClientPostThink PR2_GameClientPostThink
+qbool		PR2_HasClientRunCommand(void);
+#define PR_HasClientRunCommand PR2_HasClientRunCommand
+void		PR2_GameClientRunCommand(int spec, int sequence);
+#define PR_GameClientRunCommand PR2_GameClientRunCommand
 qbool		PR2_ClientCmd(void);
 #define PR_ClientCmd PR2_ClientCmd
 void		PR2_ClientKill(void);

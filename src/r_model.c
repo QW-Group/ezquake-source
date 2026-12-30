@@ -317,10 +317,15 @@ static model_t *Mod_LoadModelEx(model_t *mod, qbool crash, qbool tolerant)
 	if (namelen >= 4 && (!strcmp(mod->name + namelen - 4, ".mdl") ||
 		(namelen >= 9 && mod->name[5] == 'b' && mod->name[6] == '_' && !strcmp(mod->name + namelen - 4, ".bsp"))) &&
 		Rulesets_AllowAssetReplacement(mod->name)) {
-		char newname[MAX_QPATH];
-		COM_StripExtension(mod->name, newname, sizeof(newname));
-		COM_DefaultExtension(newname, ".md3", sizeof(newname));
-		buf = (unsigned *)FS_LoadGameTempFile(newname, &filesize);
+		// an .md3 has no skin of its own, all of its textures are external ones:
+		// it is not looked for where the ruleset keeps those from the model
+		Mod_AddModelFlags(mod);
+		if (!RuleSets_DisallowExternalTexture(mod)) {
+			char newname[MAX_QPATH];
+			COM_StripExtension(mod->name, newname, sizeof(newname));
+			COM_DefaultExtension(newname, ".md3", sizeof(newname));
+			buf = (unsigned *)FS_LoadGameTempFile(newname, &filesize);
+		}
 	}
 
 	// load the file
