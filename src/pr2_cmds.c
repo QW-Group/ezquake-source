@@ -211,26 +211,15 @@ void PF2_precache_sound(char *s)
 
 void PF2_precache_model(char *s)
 {
-	int 	i;
-
 	if (sv.state != ss_loading)
 		PR2_RunError("PF_Precache_*: Precache can only be done in spawn "
 		             "functions");
 
 	PR2_CheckEmptyString(s);
 
-	for (i = 0; i < MAX_MODELS; i++)
-	{
-		if (!sv.model_precache[i])
-		{
-			sv.model_precache[i] = s;
-			return;
-		}
-		if (!strcmp(sv.model_precache[i], s))
-			return;
+	if (!SV_PrecacheModel(s)) {
+		PR2_RunError("PF_precache_model: overflow");
 	}
-
-	PR2_RunError ("PF_precache_model: overflow");
 }
 
 intptr_t PF2_precache_vwep_model(char *s)
@@ -316,33 +305,18 @@ Also sets size, mins, and maxs for inline bmodels
 */
 void PF2_setmodel(edict_t *e, char *m)
 {
-	char		**check;
-	int		i;
-	cmodel_t	*mod;
+	int i;
 
-	if (!m)
+	if (!m) {
 		m = "";
-	// check to see if model was properly precached
-	for (i = 0, check = sv.model_precache; i < MAX_MODELS && *check; i++, check++)
-		if (!strcmp(*check, m))
-			break;
-
-	if (i == MAX_MODELS || !*check)
+	}
+	i = SV_FindModelIndex(m);
+	if (i < 0) {
 		PR2_RunError("no precache: %s\n", m);
-
-	PR2_SetEntityString_model(e, &e->v->model, m);
-	e->v->modelindex = i;
-
-	// if it is an inline model, get the size information for it
-	if (m[0] == '*')
-	{
-		mod = CM_InlineModel (m);
-		VectorCopy(mod->mins, e->v->mins);
-		VectorCopy(mod->maxs, e->v->maxs);
-		VectorSubtract(mod->maxs, mod->mins, e->v->size);
-		SV_LinkEdict(e, false);
 	}
 
+	PR2_SetEntityString_model(e, &e->v->model, m);
+	SV_SetModelIndex(e, i);
 }
 
 /*
@@ -1466,8 +1440,6 @@ void PF2_WriteEntity(int to, int data)
 }
 
 //=============================================================================
-
-int SV_ModelIndex(char *name);
 
 /*
 ==================

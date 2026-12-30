@@ -51,25 +51,88 @@ int fofs_alpha;
 int fofs_traileffectnum;
 int fofs_emiteffectnum;
 
-/*
-================
-SV_ModelIndex
-
-================
-*/
-int SV_ModelIndex (char *name)
+// Return the matching slot, the first free slot, or MAX_MODELS if full.
+static int SV_ModelSlot(const char *name)
 {
 	int i;
 
-	if (!name || !name[0])
-		return 0;
-
-	for (i=0 ; i<MAX_MODELS && sv.model_precache[i] ; i++)
-		if (!strcmp(sv.model_precache[i], name))
+	for (i = 0; i < MAX_MODELS; i++) {
+		if (!sv.model_precache[i] || !strcmp(sv.model_precache[i], name)) {
 			return i;
-	if (i==MAX_MODELS || !sv.model_precache[i])
-		SV_Error ("SV_ModelIndex: model %s not precached", name);
+		}
+	}
+	return MAX_MODELS;
+}
+
+// Let each VM report a missing precache through its own error handler.
+int SV_FindModelIndex(const char *name)
+{
+	int i = SV_ModelSlot(name);
+
+	return i < MAX_MODELS && sv.model_precache[i] ? i : -1;
+}
+
+int SV_ModelIndex(const char *name)
+{
+	int i;
+
+	if (!name || !name[0]) {
+		return 0;
+	}
+
+	i = SV_FindModelIndex(name);
+	if (i < 0) {
+		SV_Error("SV_ModelIndex: model %s not precached", name);
+	}
 	return i;
+}
+
+qbool SV_PrecacheModel(char *name)
+{
+	int i = SV_ModelSlot(name);
+
+	if (i == MAX_MODELS) {
+		return false;
+	}
+	if (sv.model_precache[i]) {
+		return true;
+	}
+
+	sv.model_precache[i] = name;
+	// SV_SpawnServer already installed the world and its inline models.
+	if (i > 1 && name[0] != '*' && !strcasecmp(COM_FileExtension(name), "bsp")) {
+		sv.models[i] = CM_LoadExternalModel(name);
+	}
+	return true;
+}
+
+void SV_SetModelIndex(edict_t *ent, int index)
+{
+	char *name = sv.model_precache[index];
+	cmodel_t *model = sv.models[index];
+
+	ent->v->modelindex = index;
+
+	// QuakeWorld mods set their own bounds on external models.
+	if (name[0] != '*' && !pr_nqprogs) {
+		return;
+	}
+
+	// Validate extra *n names precached by the mod as before.
+	if (!model && name[0] == '*') {
+		model = CM_InlineModel(name);
+	}
+
+	if (model) {
+		VectorCopy(model->mins, ent->v->mins);
+		VectorCopy(model->maxs, ent->v->maxs);
+	}
+	else {
+		VectorSet(ent->v->mins, -16, -16, -16);
+		VectorSet(ent->v->maxs, 16, 16, 16);
+	}
+	VectorSubtract(ent->v->maxs, ent->v->mins, ent->v->size);
+	SV_LinkEdict(ent, false);
 }
 
 /*

@@ -3157,6 +3157,7 @@ void CL_SetSolidEntities (void)
 	for (i = 0; i < (CL_RD_Valid() ? cl.rd->slot_limit : pak->num_entities); i++)
 	{
 		entity_state_t projected;
+		cmodel_t *model;
 		const rd_client_entity_t *rd = NULL;
 		if (CL_RD_Valid()) {
 			rd = CL_RD_Entity(i, false);
@@ -3188,14 +3189,18 @@ void CL_SetSolidEntities (void)
 		if (!state->modelindex)
 			continue;
 
-		if (cl.clipmodels[state->modelindex])
-		{
+		model = cl.clipmodels[state->modelindex];
+		// Negative skins can also mark non-blocking volumes as ES_SOLID_BSP.
+		if (!model && rd && rd->state.skinnum >= 0) {
+			model = cl.external_clipmodels[state->modelindex];
+		}
+		if (model) {
 			if (pmove.numphysent == MAX_PHYSENTS) {
 				CL_PhysentOverflow();
 				break;
 			}
 
-			pmove.physents[pmove.numphysent].model = cl.clipmodels[state->modelindex];
+			pmove.physents[pmove.numphysent].model = model;
 #if defined(FTE_PEXT_TRANS)
 			pmove.physents[pmove.numphysent].is_transparent =
 				state->trans > 0 && state->trans < 255 ? true : false;

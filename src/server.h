@@ -1025,7 +1025,10 @@ int SV_GenerateUserID (void);
 //
 // sv_init.c
 //
-int SV_ModelIndex (char *name);
+int SV_FindModelIndex(const char *name);
+int SV_ModelIndex(const char *name);
+qbool SV_PrecacheModel(char *name);
+void SV_SetModelIndex(edict_t *ent, int index);
 void SV_FlushSignon (void);
 void SV_ShutdownGame(void);
 void SV_SpawnServer (char *server, qbool devmap, char* entityfile, qbool loading_savegame);
