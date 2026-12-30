@@ -2292,6 +2292,9 @@ Notice this list takes into account ctf/tf as well. Dm players don't worry about
 #define default_pointflags ((unsigned int) (it_powerups|it_players|it_armor|it_weapons|it_mh|it_pack| \
 				it_rockets|it_cells|it_sentry|it_disp|it_flag|it_runes))
 
+// items that tp_took and tp_pickup leave out
+#define point_only_flags ((unsigned int) (it_sentry|it_disp|it_players))
+
 unsigned int pkflags = default_pkflags;
 unsigned int tookflags = default_tookflags;
 unsigned int pointflags = default_pointflags;
@@ -2299,10 +2302,13 @@ byte tookpriorities[NUM_ITEMFLAGS];
 byte pointpriorities[NUM_ITEMFLAGS];
 static byte pkpriorities[NUM_ITEMFLAGS]; // tp_pickup only filters, its order decides nothing
 
-static void DumpFlagCommand(FILE *f, char *name, unsigned int flags, unsigned int default_flags)
+static void DumpFlagCommand(FILE *f, char *name, unsigned int flags, unsigned int all_flags, unsigned int default_flags, const byte *priorities)
 {
-	int i;
-	unsigned int all_flags = UINT_MAX;
+	const struct { const char *name; unsigned int flags; } groups[] = {
+		{ "all", all_flags }, { "default", default_flags }, { "powerups", it_powerups }, { "weapons", it_weapons },
+		{ "armor", it_armor }, { "ammo", it_ammo }, { "players", it_players }, { "runes", it_runes }
+	};
+	int i, priority;
 
 	fprintf(f, "%s ", name);
 
@@ -2310,50 +2316,43 @@ static void DumpFlagCommand(FILE *f, char *name, unsigned int flags, unsigned in
 		fprintf(f, "none\n");
 		return;
 	}
-	if (flags == all_flags) {
-		fprintf(f, "all\n");
-		return;
-	} else if (flags == default_flags) {
-		fprintf(f, "default\n");
-		return;
-	}
 
-	if ((flags & it_powerups) == it_powerups) {
-		fprintf(f, "powerups ");
-		flags &= ~it_powerups;
-	}
-	if ((flags & it_weapons) == it_weapons) {
-		fprintf(f, "weapons ");
-		flags &= ~it_weapons;
-	}
-	if ((flags & it_armor) == it_armor) {
-		fprintf(f, "armor ");
-		flags &= ~it_armor;
-	}
-	if ((flags & it_ammo) == it_ammo) {
-		fprintf(f, "ammo ");
-		flags &= ~it_ammo;
-	}
-	if ((flags & it_players) == it_players) {
-		fprintf(f, "players ");
-		flags &= ~it_players;
-	}
-	if ((flags & it_runes) == it_runes) {
-		fprintf(f, "runes ");
-		flags &= ~it_runes;
-	}
-	for (i = 0; i < NUM_ITEMFLAGS; i++) {
-		if (flags & (1u << i))
-			fprintf (f, "%s ", pknames[i]);
+	for (priority = 0; priority <= UCHAR_MAX; priority++) {
+		unsigned int same = 0, later = 0;
+
+		for (i = 0; i < NUM_ITEMFLAGS; i++) {
+			if (!(flags & (1u << i)))
+				continue;
+			if (priorities[i] == priority)
+				same |= 1u << i;
+			else if (priorities[i] > priority)
+				later |= 1u << i;
+		}
+
+		// Items with the same priority mostly came from one name, and need that name to share it again.
+		// The name may cover later items too: they are written after it and get their own priority then.
+		for (i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
+			unsigned int part = same & groups[i].flags;
+			qbool several = (part & (part - 1)) != 0;
+
+			if (several && part == (groups[i].flags & ~later)) {
+				fprintf(f, "%s ", groups[i].name);
+				same &= ~part;
+			}
+		}
+		for (i = 0; i < NUM_ITEMFLAGS; i++) {
+			if (same & (1u << i))
+				fprintf(f, "%s ", pknames[i]);
+		}
 	}
 	fprintf(f, "\n");
 }
 
 void DumpFlagCommands(FILE *f)
 {
-	DumpFlagCommand(f, "tp_pickup   ", pkflags, default_pkflags);
-	DumpFlagCommand(f, "tp_took     ", tookflags, default_tookflags);
-	DumpFlagCommand(f, "tp_point    ", pointflags, default_pointflags);
+	DumpFlagCommand(f, "tp_pickup   ", pkflags, ~point_only_flags, default_pkflags, pkpriorities);
+	DumpFlagCommand(f, "tp_took     ", tookflags, ~point_only_flags, default_tookflags, tookpriorities);
+	DumpFlagCommand(f, "tp_point    ", pointflags, UINT_MAX, default_pointflags, pointpriorities);
 }
 
 static void FlagCommand(unsigned int* flags, unsigned int defaultflags)
@@ -2467,7 +2466,7 @@ static void FlagCommand(unsigned int* flags, unsigned int defaultflags)
 		}
 
 		if (flags != &pointflags) {
-			flag &= ~(it_sentry | it_disp | it_players);
+			flag &= ~point_only_flags;
 		}
 
 		if (removeflag) {
