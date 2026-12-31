@@ -74,6 +74,7 @@ typedef struct {
 
 static pscript_traceent_t traceents[MAX_PHYSENTS];
 static int numtraceents;
+static qbool traceents_dirty;
 
 typedef struct {
 	pscript_type_t *ptype;
@@ -184,8 +185,8 @@ pscript_type_t *PScript_InwaterType(pscript_type_t *ptype, vec3_t org)
 	return ptype;
 }
 
-// Resolve again at trace time: a packet may replace a model or remove a solid
-// before its temp entities run and before the brush list is rebuilt.
+// Resolve the current slot at trace time. Only RD identifies an external
+// brush as solid, and negative skins can mark non-blocking volumes.
 static cmodel_t *PScript_EntityClipModel(int number, int modelindex)
 {
 	const rd_client_entity_t *rd = NULL;
@@ -207,8 +208,14 @@ static cmodel_t *PScript_EntityClipModel(int number, int modelindex)
 	return model;
 }
 
-// Rebuilds the brush entities PScript_TraceLine tests from the latest packet
-// entities, as CL_SetSolidEntities does for prediction. Once per host frame.
+// A temp entity can trace immediately after an RD update, before the next
+// particle frame. Refresh origins and membership together on the first trace.
+void PScript_InvalidateTraceEntities(void)
+{
+	traceents_dirty = true;
+}
+
+// Rebuild from the latest packet entities, as CL_SetSolidEntities does.
 void PScript_RebuildTraceEntities(void)
 {
 	packet_entities_t *pak;
@@ -216,6 +223,7 @@ void PScript_RebuildTraceEntities(void)
 	int i, count, number, modelindex;
 	qbool rd;
 
+	traceents_dirty = false;
 	numtraceents = 0;
 	if (cls.state < ca_onserver || !cl.clipmodels[1]) {
 		return;
@@ -298,6 +306,9 @@ float PScript_TraceLine(vec3_t start, vec3_t end, vec3_t impact, vec3_t normal, 
 		return 1;
 	}
 
+	if (traceents_dirty) {
+		PScript_RebuildTraceEntities();
+	}
 	PScript_TraceHull(&cl.clipmodels[1]->hulls[0], vec3_origin, start, end, &fraction, impact, normal);
 
 	for (j = 0; j < 3; j++) {

@@ -790,6 +790,10 @@ void CL_PrecacheModelCollision(int index)
 	if (index <= 1 || index >= MAX_MODELS || !cl.clipmodels[1]) {
 		return;
 	}
+	// A slot may have lost its old hull, even if the new model is missing.
+	if (CL_RD_Valid()) {
+		PScript_InvalidateTraceEntities();
+	}
 	model = cl.model_precache[index];
 	if (!model || model->needload || model->type == mod_unknown) {
 		return; // Missing downloads and invalid-file stubs have no collision model.
