@@ -159,6 +159,8 @@ void Mod_ClearAll(void)
 	model_t	*mod;
 
 	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++) {
+		// An MD3 replacement can outlive the hunk holding the original BSP.
+		mod->external_clipmodel = NULL;
 		if (mod->type != mod_alias && mod->type != mod_alias3 && mod->type != mod_sprite) {
 			mod->needload = true;
 			Mod_ClearVisBuffers(mod);

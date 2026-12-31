@@ -102,6 +102,8 @@ void PScript_Init(void);
 void PScript_Shutdown(void);
 void PScript_NewMap(void);
 void PScript_ClearParticles(void);
+void PScript_ClearModelDecals(int modelindex);
+void PScript_InvalidateTraceEntities(void);
 void PScript_BeginFrame(void);
 void PScript_DrawParticles(void);
 void PScript_EndFrame(void);

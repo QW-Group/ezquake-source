@@ -1080,6 +1080,7 @@ int CL_CalcNetStatistics(
 int CL_CalcNet (void);
 void CL_ParseServerMessage (void);
 void CL_ParseFTEPrecache(void);
+void CL_PrecacheModelCollision(int index); // server index or a retained negative CSQC index
 void CL_NewTranslation (int slot);
 qbool CL_Download_ValidateFilename(const char *filename);
 qbool CL_CheckOrDownloadFile(const char *filename);

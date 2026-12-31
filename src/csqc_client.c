@@ -423,19 +423,27 @@ static int s_wire_model_count;
 static char s_module_sound_names[CSQC_MAX_MODULE_SOUNDS][MAX_QPATH];
 static int s_module_sound_count;
 
-// Returns true when the name is already known or can be added without exceeding the
-// cap; false means "treat as a stub / skip".
-qbool CSQC_Client_AllowWireModelName(const char *name)
+static qbool CSQC_Client_KnownWireModel(const char *name)
 {
 	int i;
 
-	if (!name || !name[0] || strlen(name) >= MAX_QPATH) {
-		return false;
-	}
 	for (i = 0; i < s_wire_model_count; i++) {
 		if (!strcmp(s_wire_model_names[i], name)) {
 			return true;
 		}
+	}
+	return false;
+}
+
+// Returns true when the name is already known or can be added without exceeding the
+// cap; false means "treat as a stub / skip".
+qbool CSQC_Client_AllowWireModelName(const char *name)
+{
+	if (!name || !name[0] || strlen(name) >= MAX_QPATH) {
+		return false;
+	}
+	if (CSQC_Client_KnownWireModel(name)) {
+		return true;
 	}
 	if (s_wire_model_count >= CSQC_MAX_WIRE_MODELS) {
 		return false;
@@ -2465,6 +2473,19 @@ static struct model_s *s_models[CSQC_MAX_MODELS];
 static char s_modelnames[CSQC_MAX_MODELS][MAX_QPATH];
 static int s_nmodels;
 
+// A late svc_fte_precache can leave gaps in the server's model list.
+static int CSQC_Client_ServerModelIndex(const char *name)
+{
+	int i;
+
+	for (i = 1; i < MAX_MODELS; i++) {
+		if (cl.model_name[i][0] && !strcmp(cl.model_name[i], name)) {
+			return i;
+		}
+	}
+	return 0;
+}
+
 int CSQC_Client_ModelIndexKnown(const char *name)
 {
 	int i;
@@ -2477,16 +2498,7 @@ int CSQC_Client_ModelIndexKnown(const char *name)
 			return -(i + 1);
 		}
 	}
-	// server precache (positive)
-	for (i = 1; i < MAX_MODELS; i++) {
-		if (!cl.model_name[i][0]) {
-			break;
-		}
-		if (!strcmp(cl.model_name[i], name)) {
-			return i;
-		}
-	}
-	return 0;
+	return CSQC_Client_ServerModelIndex(name);
 }
 
 int CSQC_Client_ModelIndex(const char *name)
@@ -2507,7 +2519,13 @@ int CSQC_Client_ModelIndex(const char *name)
 	R_KeepAliasModel(m, r_alias_keeper_csqc);
 	strlcpy(s_modelnames[s_nmodels], name, MAX_QPATH);
 	s_models[s_nmodels] = m;
-	return -(++s_nmodels);
+	idx = -(++s_nmodels);
+	// The download may have finished after slot reuse but before CSQC
+	// registered the model. There was no matching slot to fill at the time.
+	if (m && CSQC_Client_KnownWireModel(name)) {
+		CL_PrecacheModelCollision(idx);
+	}
+	return idx;
 }
 
 // A module's float as a model index; 0 (no model) when it is outside both index ranges.
@@ -2527,7 +2545,7 @@ struct model_s *CSQC_Client_ModelForIndex(int idx)
 	return NULL;
 }
 
-// Clip model of an inline ("*N") model in the sign-split index space, else NULL.
+// Brush hulls in both the server and CSQC index spaces.
 cmodel_t *CSQC_Client_ClipModelForIndex(int idx)
 {
 	const char *name;
@@ -2537,11 +2555,18 @@ cmodel_t *CSQC_Client_ClipModelForIndex(int idx)
 		return NULL;
 	}
 	if (idx > 1 && idx < MAX_MODELS) {
-		return cl.clipmodels[idx];
+		return cl.clipmodels[idx] ? cl.clipmodels[idx] : cl.external_clipmodels[idx];
 	}
 	name = CSQC_Client_ModelNameForIndex(idx);
-	if (!name || name[0] != '*') {
+	if (!name) {
 		return NULL;
+	}
+	if (name[0] != '*') {
+		// CSQC keeps its negative index when the server precaches the same
+		// model later. Both slots share the map's hull through mod_known.
+		model_t *model = CSQC_Client_ModelForIndex(idx);
+
+		return model && (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) ? model->external_clipmodel : NULL;
 	}
 	num = atoi(name + 1);
 	if (num < 1 || num >= CM_NumInlineModels()) {
@@ -2609,6 +2634,11 @@ void CSQC_Client_ModelDownloadFinished(const char *downloadname)
 		}
 		s_models[i] = Mod_ForNameTolerant(s_modelnames[i], false);
 		R_KeepAliasModel(s_models[i], r_alias_keeper_csqc);
+		// If the server replaced this model during the transfer, the loop below
+		// can no longer fill the shared hull for its stable negative index.
+		if (CSQC_Client_KnownWireModel(raw) && !CSQC_Client_ServerModelIndex(raw)) {
+			CL_PrecacheModelCollision(-(i + 1));
+		}
 	}
 
 	// Server precache (#77 / svc_precache): refill cl.model_precache for a matching
@@ -2619,6 +2649,7 @@ void CSQC_Client_ModelDownloadFinished(const char *downloadname)
 		}
 		if (!strcmp(cl.model_name[i], raw)) {
 			cl.model_precache[i] = Mod_ForNameTolerant(cl.model_name[i], false);
+			CL_PrecacheModelCollision(i);
 			if (cl.worldmodel) {
 				R_AliasModelListedLate(cl.model_precache[i]);
 			}
@@ -2929,7 +2960,8 @@ static qbool CSQC_Client_CsprogsDlValid(const char *csprogs, const char *endptr)
 // the next request, and including it would deadlock the drain.
 static qbool CSQC_Client_TransferActive(void)
 {
-	return cls.download != NULL || cls.downloadrequested || s_dl.dl_inflight || s_dl.csprogs_dl_pending;
+	return cls.downloadmethod != DL_NONE || cls.download != NULL || cls.downloadrequested
+		|| s_dl.dl_inflight || s_dl.csprogs_dl_pending;
 }
 
 qbool CSQC_Client_DownloadInProgress(void)
@@ -2957,6 +2989,14 @@ void CSQC_Client_DownloadFinished(const char *finished)
 	s_dl.dl_inflight = false;
 	s_dl.dl_inflight_time = 0;
 	s_dl.dl_inflight_localname[0] = 0;
+}
+
+// Direct requests and queued transfers can both use a QTV stream that
+// negotiated downloads. Ordinary demo playback has no download channel.
+static qbool CSQC_Client_DownloadAllowed(void)
+{
+	return cls.state >= ca_connected && (!cls.demoplayback
+		|| (cls.mvdplayback == QTV_PLAYBACK && (cls.qtv_ezquake_ext & QTV_EZQUAKE_EXT_DOWNLOAD)));
 }
 
 /*
@@ -2989,7 +3029,7 @@ static qbool CSQC_Client_DownloadWanted(const char *name)
 
 int CSQC_Client_RequestDownload(const char *name)
 {
-	if (!name || !name[0]) {
+	if (!name || !name[0] || !CSQC_Client_DownloadAllowed()) {
 		return 1;
 	}
 
@@ -3002,14 +3042,6 @@ int CSQC_Client_RequestDownload(const char *name)
 	if (CSQC_Client_TransferActive()) {
 		CSQC_Client_QueueDownload(name);
 		return 0;
-	}
-	if (cls.state < ca_connected) {
-		return 1;
-	}
-	// Demo playback has no downloads, except QTV playback that negotiated the
-	// ezquake download extension (CL_CheckOrDownloadFile handles that branch).
-	if (cls.demoplayback && !(cls.mvdplayback == QTV_PLAYBACK && (cls.qtv_ezquake_ext & QTV_EZQUAKE_EXT_DOWNLOAD))) {
-		return 1;
 	}
 
 	if (CL_CheckOrDownloadFile((char *)name)) {
@@ -3042,8 +3074,8 @@ void CSQC_Client_FlushDownloadQueue(void)
 {
 	char name[MAX_QPATH];
 
-	// A request sent but never answered (server refused, lost datagram) must not
-	// wedge the queue forever: the engine only clears cls.download on completion.
+	// Expire CSQC tracking, but keep queued files until the engine releases
+	// the download slot. A late first block still belongs to the old request.
 	if (s_dl.dl_inflight && !cls.download && Sys_DoubleTime() - s_dl.dl_inflight_time > CSQC_DL_INFLIGHT_TIMEOUT) {
 		cls.downloadrequested = false;
 		CSQC_Client_DownloadFinished(NULL);
@@ -3052,7 +3084,7 @@ void CSQC_Client_FlushDownloadQueue(void)
 	if (CSQC_Client_TransferActive() || s_dl_queue_count <= 0) {
 		return;
 	}
-	if (cls.state < ca_connected || cls.demoplayback) {
+	if (!CSQC_Client_DownloadAllowed()) {
 		return;
 	}
 
@@ -4128,17 +4160,12 @@ void CSQC_Client_DeltaListen(const char *model, int func, int flags)
 		}
 		return;
 	}
-	for (i = 1; i < MAX_MODELS; i++) {
-		if (!cl.model_name[i][0]) {
-			break;
-		}
-		if (!strcmp(cl.model_name[i], model)) {
-			s_delta_func[i] = (func > 0) ? func : 0;
-			s_delta_flags[i] = flags;
-			if (func > 0) {
-				s_delta_any = true;
-			}
-			break;
+	i = CSQC_Client_ServerModelIndex(model);
+	if (i) {
+		s_delta_func[i] = (func > 0) ? func : 0;
+		s_delta_flags[i] = flags;
+		if (func > 0) {
+			s_delta_any = true;
 		}
 	}
 }
@@ -4196,7 +4223,10 @@ static void CSQC_Client_DeltaSolid(float *base, const entity_state_t *es, const 
 
 	if (rd) {
 		if (rd->state.solidsize == ES_SOLID_BSP) {
-			solid = CSQC_SOLID_BSP;
+			// Match prediction: negative-skin external BSPs are non-blocking volumes.
+			if (rd->state.skinnum >= 0 || (es->modelindex > 0 && es->modelindex < MAX_MODELS && cl.clipmodels[es->modelindex])) {
+				solid = CSQC_SOLID_BSP;
+			}
 		}
 		else if (rd->state.solidsize) {
 			solid = CSQC_SOLID_BBOX;
@@ -7560,8 +7590,8 @@ void CSQC_Client_SizedRewind(int payload_start, int payload_len)
 =================
 CSQC_Client_Precache
 
-A model or sound of svc_fte_precache (77), already read by the engine: register
-the index->name mapping without downloading. Other types are ignored.
+A model or sound of svc_fte_precache (77), already read by the engine:
+register the resource and request any missing model file. Other types are ignored.
 =================
 */
 void CSQC_Client_Precache(int ptype, int pidx, const char *name)
@@ -7578,6 +7608,17 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 			if (!CSQC_Client_AllowWireModelName(name)) {
 				return;
 			}
+			if (pidx > 1 && strcmp(cl.model_name[pidx], name)) {
+				if (cl.model_name[pidx][0]) {
+					// Only "*" writes slot zero. The new model inherits
+					// that listener and drops the previous named override.
+					s_delta_func[pidx] = s_delta_func[0];
+					s_delta_flags[pidx] = s_delta_flags[0];
+					PScript_ClearModelDecals(pidx);
+				}
+				cl.clipmodels[pidx] = NULL;
+				cl.external_clipmodels[pidx] = NULL;
+			}
 			strlcpy(cl.model_name[pidx], name, sizeof(cl.model_name[pidx]));
 			// Resolve the name to a model (or a stub) so a later
 			// packet entity with this server index does not hit
@@ -7592,6 +7633,13 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 				}
 			}
 			cl.model_precache[pidx] = m;
+			CL_PrecacheModelCollision(pidx);
+			// A local MD3 can satisfy the renderer while RD still needs the BSP.
+			if (pidx > 1 && m && m->type == mod_alias3 && !cl.external_clipmodels[pidx]
+				&& (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+				&& !strcasecmp(COM_FileExtension(name), "bsp")) {
+				CSQC_Client_RequestDownload(name);
+			}
 			// Once the map is loaded, its alias model buffers were built without it
 			if (cl.worldmodel) {
 				R_AliasModelListedLate(m);
@@ -8593,7 +8641,7 @@ static void CSQC_Client_ClearPmoveScalars(void)
 	memset((byte *)&pmove + CSQC_PMOVE_TOUCHINDEX_END, 0, sizeof(playermove_t) - CSQC_PMOVE_TOUCHINDEX_END);
 }
 
-// Appends the module's SOLID_BSP entities with an inline model at their .origin, angles
+// Appends the module's SOLID_BSP entities with a brush hull at their .origin, angles
 // ignored. They come after the engine's solids, so a full set leaves out the highest slots.
 // A deltalisten packet entity is left out; its packet entry is already in the set.
 static void CSQC_Client_AddSolidBrushes(pr1vm_t *vm, int skipslot)

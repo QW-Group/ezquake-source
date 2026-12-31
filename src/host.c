@@ -525,6 +525,11 @@ void Host_ClearMemory (void)
 {
 	CL_UnmountMapPackage();
 
+	// On a listen server CSQC_Shutdown can trace after the old map is freed,
+	// before CL_ClearState wipes the rest of the client state.
+	memset(cl.clipmodels, 0, sizeof(cl.clipmodels));
+	memset(cl.external_clipmodels, 0, sizeof(cl.external_clipmodels));
+
 	// FIXME, move to CL_ClearState
 	Mod_ClearAll ();
 

@@ -153,6 +153,7 @@ void CL_RD_Clear(void)
 	if (!cl.rd) {
 		return;
 	}
+	PScript_InvalidateTraceEntities();
 	Q_free(cl.rd->current);
 	Q_free(cl.rd->previous);
 	Q_free(cl.rd->candidate);
@@ -2314,6 +2315,7 @@ void CL_RD_PublishFrame(void)
 	if (!CL_RD_Valid()) {
 		return;
 	}
+	PScript_InvalidateTraceEntities();
 	cl.oldvalidsequence = cl.validsequence;
 	cl.validsequence = cls.netchan.incoming_sequence;
 	cl.delta_sequence = cl.validsequence;

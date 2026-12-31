@@ -1210,7 +1210,10 @@ void PScript_BeginFrame(void)
 			PScript_ExpireFrameParticles();
 		}
 		pscript_sim_pending = true;
-		PScript_RebuildTraceEntities();
+		// RD traces refresh on demand when the server publishes a snapshot.
+		if (!CL_RD_Valid()) {
+			PScript_RebuildTraceEntities();
+		}
 	}
 }
 
