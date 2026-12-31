@@ -743,17 +743,10 @@ void VWepModel_NextDownload (void)
 // Set when Map_NextDownload has checked for the map, so the models skip it.
 static qbool map_checked;
 
-struct cl_external_clipmodel_s {
-	struct cl_external_clipmodel_s *next;
-	cmodel_t *model;
-	char name[MAX_QPATH];
-};
-
 static cmodel_t *CL_ExternalClipModel(int index)
 {
+	model_t *model = cl.model_precache[index];
 	const char *name = cl.model_name[index];
-	struct cl_external_clipmodel_s *cached;
-	cmodel_t *model;
 
 #ifndef CLIENTONLY
 	// A local reconnect keeps the server's hunk and its precached hulls.
@@ -761,22 +754,10 @@ static cmodel_t *CL_ExternalClipModel(int index)
 		return sv.models[index];
 	}
 #endif
-	for (cached = cl.external_clipmodel_cache; cached; cached = cached->next) {
-		if (!strcmp(cached->name, name)) {
-			return cached->model;
-		}
+	if (!model->external_clipmodel) {
+		model->external_clipmodel = CM_LoadExternalModel(name);
 	}
-	model = CM_LoadExternalModel(name);
-	if (!model) {
-		return NULL;
-	}
-	// Slot reuse must not reload geometry that already lives in this map's hunk.
-	cached = Hunk_AllocName(sizeof(*cached), "bspclip");
-	strlcpy(cached->name, name, sizeof(cached->name));
-	cached->model = model;
-	cached->next = cl.external_clipmodel_cache;
-	cl.external_clipmodel_cache = cached;
-	return model;
+	return model->external_clipmodel;
 }
 
 // Fill vacant collision slots after signon, a late precache, or a model download.

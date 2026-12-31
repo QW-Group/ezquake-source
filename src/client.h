@@ -707,7 +707,6 @@ typedef struct {
 
 	cmodel_t	*clipmodels[MAX_MODELS];
 	cmodel_t	*external_clipmodels[MAX_MODELS]; // Only solid when specified by RD.
-	struct cl_external_clipmodel_s *external_clipmodel_cache; // map-lifetime hulls retained across slot reuse
 	unsigned	map_checksum2;
 
 	static_sound_t	static_sounds[MAX_STATIC_SOUNDS];

@@ -504,6 +504,8 @@ typedef struct model_s {
 	vec3_t				mins, maxs;
 	float				radius;
 
+	cmodel_t			*external_clipmodel; // Map-owned BSP hulls, even for an MD3 replacement.
+
 	// brush model
 	int					firstmodelsurface, nummodelsurfaces;
 
