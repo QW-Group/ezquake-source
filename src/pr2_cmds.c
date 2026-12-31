@@ -1473,12 +1473,7 @@ void PF2_makestatic(edict_t *ent)
 	s->trans = SV_EdictTrans(ent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-	if (ent->xv.colourmod[0] != 1.0f && ent->xv.colourmod[1] != 1.0f && ent->xv.colourmod[2] != 1.0f)
-	{
-		s->colourmod[0] = bound(0, ent->xv.colourmod[0] * (256.0f / 8.0f), 255);
-		s->colourmod[1] = bound(0, ent->xv.colourmod[1] * (256.0f / 8.0f), 255);
-		s->colourmod[2] = bound(0, ent->xv.colourmod[2] * (256.0f / 8.0f), 255);
-	}
+	SV_EdictColourMod(ent, s->colourmod);
 #endif
 	++sv.static_entity_count;
 

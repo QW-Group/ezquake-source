@@ -1135,6 +1135,7 @@ extern int cl_modelindices[cl_num_modelindices];
 extern char *cl_modelnames[cl_num_modelindices];
 
 void CL_InitEnts(void);
+void CL_SetEntityAlpha(entity_t *ent, byte trans);
 void CL_AddEntity (entity_t *ent);
 void CL_ClearScene (void) ;
 void CL_AddParticleTrail(entity_t* ent, centity_t* cent, customlight_t* cst_lt, entity_state_t *state, qbool lights);

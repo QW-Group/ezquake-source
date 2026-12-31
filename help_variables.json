@@ -2248,16 +2248,17 @@
     },
     "cl_pext_limits": {
       "default": "1",
-      "desc": "Enable support for FTE's extensions to support enhanced number of entities and models.",
+      "desc": "Request higher entity, model and sound limits through FTE protocol extensions.",
       "group-id": "21",
+      "remarks": "Reconnect for changes to take effect. Replacement deltas are negotiated separately (cl_pext_replacementdeltas). With Classic limits, ezQuake servers disable entity transparency and colour modulation. If a map precaches more than 255 models, the server refuses the connection or disconnects you on map change.",
       "type": "boolean",
       "values": [
         {
-          "description": "FTE extensions disabled.  Some enemies/projectiles may be invisible.",
+          "description": "Use Classic limits unless the server negotiates replacement deltas. Entities with IDs above 511 may be invisible.",
           "name": "false"
         },
         {
-          "description": "FTE extensions enabled.",
+          "description": "Request extended limits from the server.",
           "name": "true"
         }
       ]

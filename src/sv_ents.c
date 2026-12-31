@@ -44,13 +44,15 @@ void SV_RD_FromLegacy(rd_entity_state_t *to, const entity_state_t *from)
 	to->skinnum = SV_RD_AppearanceValue(from->skinnum, -32768, 32767);
 	to->colormap = SV_RD_AppearanceValue(from->colormap, 0, 255);
 	to->effects = from->effects;
+	// A missing baseline has no model. Keep the RD defaults in that case.
+	if (from->modelindex) {
 #ifdef FTE_PEXT_TRANS
-	to->trans = from->trans ? from->trans : 255;
+		to->trans = from->trans;
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-	if (from->colourmod[0] || from->colourmod[1] || from->colourmod[2])
 		memcpy(to->colourmod, from->colourmod, sizeof(to->colourmod));
 #endif
+	}
 }
 
 /* Internal pending marker; never passed to the wire field writer. */
@@ -667,20 +669,24 @@ static void SV_EmitNailUpdate (sizebuf_t *msg, qbool recorder)
 //=============================================================================
 
 
+typedef enum {
+	SV_DELTA_UPDATE,
+	SV_DELTA_ADD,
+	SV_DELTA_STATIC
+} sv_delta_mode_t;
+
 /*
 ==================
 SV_WriteDelta
 
-Writes part of a packetentities message.
-Can delta from either a baseline or a previous packet_entity
+Returns true if a delta was written from a baseline or a previous packet entity.
 ==================
 */
-void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force)
+static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_state_t *to, sizebuf_t *msg, sv_delta_mode_t mode)
 {
 	int bits, i;
 #ifdef PROTOCOL_VERSION_FTE
 	int evenmorebits = 0;
-	unsigned int required_extensions = 0;
 	unsigned int fte_extensions = client->fteprotocolextensions;
 #endif
 
@@ -714,13 +720,12 @@ void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, s
 
 	if (to->modelindex != from->modelindex) {
 		bits |= U_MODEL;
-#ifdef FTE_PEXT_ENTITYDBL
+#ifdef FTE_PEXT_MODELDBL
 		if (to->modelindex > 255) {
 			if (to->modelindex >= 512) {
 				bits &= ~U_MODEL;
 			}
 			evenmorebits |= U_FTE_MODELDBL;
-			required_extensions |= FTE_PEXT_MODELDBL;
 		}
 #endif
 	}
@@ -740,49 +745,35 @@ void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, s
 		if (oldnum && !from->number) {
 			to->number = oldnum;
 		}
-		return;
+		return false;
 	}
 
-	//
-	// write the message
-	//
-	if (!to->number)
+	// FTEQW appends unnumbered statics and replaces statics with a matching nonzero ID.
+	if (mode == SV_DELTA_STATIC)
+		to->number = 0;
+	else if (!to->number)
 		SV_Error("Unset entity number");
 
 #ifdef PROTOCOL_VERSION_FTE
 	if (to->number >= 512)
 	{
-		if (to->number >= 1024)
-		{
-			if (to->number >= 1024 + 512) {
-				evenmorebits |= U_FTE_ENTITYDBL;
-				required_extensions |= FTE_PEXT_ENTITYDBL;
-			}
-
-			evenmorebits |= U_FTE_ENTITYDBL2;
-			required_extensions |= FTE_PEXT_ENTITYDBL2;
-			if (to->number >= 2048)
-				SV_Error ("Entity number >= 2048");
-		}
-		else {
+		if (to->number >= MAX_LEGACY_EDICTS)
+			SV_Error ("Entity number >= 2048");
+		if (to->number & 512)
 			evenmorebits |= U_FTE_ENTITYDBL;
-			required_extensions |= FTE_PEXT_ENTITYDBL;
-		}
+		if (to->number & 1024)
+			evenmorebits |= U_FTE_ENTITYDBL2;
 	}
 
 #ifdef U_FTE_TRANS
-	if (to->trans != from->trans && (fte_extensions & FTE_PEXT_TRANS)) {
+	if ((fte_extensions & FTE_PEXT_TRANS) && to->trans != from->trans) {
 		evenmorebits |= U_FTE_TRANS;
-		required_extensions |= FTE_PEXT_TRANS;
 	}
 #endif
 
 #ifdef U_FTE_COLOURMOD
-	if ((to->colourmod[0] != from->colourmod[0] ||
-	     to->colourmod[1] != from->colourmod[1] ||
-	     to->colourmod[2] != from->colourmod[2]) && (fte_extensions & FTE_PEXT_COLOURMOD)) {
+	if ((fte_extensions & FTE_PEXT_COLOURMOD) && !VectorCompare(to->colourmod, from->colourmod)) {
 		evenmorebits |= U_FTE_COLOURMOD;
-		required_extensions |= FTE_PEXT_COLOURMOD;
 	}
 #endif
 
@@ -800,13 +791,8 @@ void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, s
 		to->number = sv.max_edicts - 1;
 	}
 
-#ifdef PROTOCOL_VERSION_FTE
-	if (evenmorebits && (fte_extensions & required_extensions) != required_extensions) {
-		return;
-	}
-#endif
-	if (!bits && !force) {
-		return;		// nothing to send!
+	if (!bits && mode == SV_DELTA_UPDATE) {
+		return false;
 	}
 	i = (to->number & U_CHECKMOREBITS) | (bits&~U_CHECKMOREBITS);
 	if (i & U_REMOVE)
@@ -881,6 +867,20 @@ void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, s
 		MSG_WriteByte (msg, to->colourmod[2]);
 	}
 #endif
+	return true;
+}
+
+void SV_WriteSpawnDelta(client_t *client, sizebuf_t *msg, int command, const entity_state_t *state)
+{
+	entity_state_t to = *state;
+	sv_delta_mode_t mode = command == svc_fte_spawnstatic2 ? SV_DELTA_STATIC : SV_DELTA_ADD;
+	int start = msg->cursize;
+
+	MSG_WriteByte(msg, command);
+	if (!SV_WriteDelta(client, &null_entity_state, &to, msg, mode)) {
+		// Skip the command too if the client cannot receive this delta.
+		msg->cursize = start;
+	}
 }
 
 /* Removal records use four bytes for extended entity IDs, two otherwise. */
@@ -940,6 +940,17 @@ static void SV_AllocEntityHistory(client_t *client, int max_entities)
 	for (i = 0; i < UPDATE_BACKUP; ++i) {
 		client->frames[i].entities.entities = client->packet_entities + i * max_entities;
 	}
+}
+
+static const entity_state_t *SV_LegacyBaselineForClient(const client_t *client, int number)
+{
+	const entity_state_t *baseline = &EDICT_NUM(number)->e.baseline;
+
+	// Classic prespawn omits baselines whose model does not fit in a byte.
+	if (!baseline->modelindex || (baseline->modelindex >= 256 && SV_UsesClassicLimits(client))) {
+		return &null_entity_state;
+	}
+	return baseline;
 }
 
 /*
@@ -1038,21 +1049,21 @@ static void SV_EmitPacketEntities(client_t *client, sv_packet_entities_t *to, si
 		else
 		{
 			const int entity_limit = msg->maxsize;
-			int before = msg->cursize;
 			qbool existing = newnum == oldnum;
+			qbool written = false;
 
 			/* Leave room for pending removals and the terminator. */
 			msg->maxsize -= reserved + 2;
 			if ((existing || known_count < max_entities)
 				&& msg->cursize + ENTITY_DELTA_RESERVE_BYTES <= msg->maxsize)
 			{
-				entity_state_t *base = existing ? &from->entities[oldindex] : &EDICT_NUM(newnum)->e.baseline;
-				SV_WriteDelta(client, base, &to->entities[newindex], msg, !existing);
+				const entity_state_t *base = existing ? &from->entities[oldindex] : SV_LegacyBaselineForClient(client, newnum);
+				written = SV_WriteDelta(client, base, &to->entities[newindex], msg, existing ? SV_DELTA_UPDATE : SV_DELTA_ADD);
 			}
 			msg->maxsize = entity_limit;
 
 			/* Record emitted state; retain deferred entries and omit unsent additions. */
-			if (msg->cursize != before)
+			if (written)
 			{
 				sent.entities[sent.num_entities++] = to->entities[newindex];
 				if (!existing)
@@ -1099,7 +1110,6 @@ static unsigned short SV_RD_ParticleEffect(float effect)
 /* Build the base RD representation from ordinary server entity fields. */
 static void SV_RD_BuildEntityState(rd_entity_state_t *state, edict_t *ent, int number, client_t *client)
 {
-	int i;
 	MSG_RD_InitState(state);
 	state->number = number;
 	VectorCopy(ent->v->origin, state->origin);
@@ -1131,18 +1141,10 @@ static void SV_RD_BuildEntityState(rd_entity_state_t *state, edict_t *ent, int n
 		state->solidsize = 0;
 	}
 #ifdef FTE_PEXT_TRANS
-	if (SV_EdictTrans(ent)) {
-		state->trans = SV_EdictTrans(ent);
-	}
+	state->trans = SV_EdictTrans(ent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-	if (ent->xv.colourmod[0] || ent->xv.colourmod[1] || ent->xv.colourmod[2]) {
-		for (i = 0; i < 3; ++i) {
-			state->colourmod[i] = bound(0, (int)(ent->xv.colourmod[i] * 32), 255);
-		}
-	}
-#else
-	(void)i;
+	SV_EdictColourMod(ent, state->colourmod);
 #endif
 	// FTE's .traileffectnum and .emiteffectnum: particleeffectnum indices
 	// that clients with the names draw along the entity's path or at it.
@@ -1779,18 +1781,39 @@ void SV_CleanupEnts (void)
 }
 #endif
 
-// Translucency as the entity writers send it: 0 is opaque, 1 to 254 are steps of 1/254.
-// A progs' own .alpha field comes first. 0, 1 and above, and NaN are opaque; negative
-// values and those too small for a step take the faintest one.
-int SV_EdictTrans(edict_t *ent)
+// A mod's own .alpha field takes precedence over the engine field.
+static int SV_EncodeEdictAlpha(edict_t *ent, int opaque)
 {
 	float alpha = fofs_alpha ? EdictFieldFloat(ent, fofs_alpha) : ent->xv.alpha;
 
-	if (alpha == 0 || !(alpha < 1)) {
-		return 0;
+	if (!alpha || alpha != alpha) { // Treat NaN as unset before converting to an integer.
+		return 255;
 	}
-	return (alpha < 1.0f / 254.0f) ? 1 : (int)(alpha * 254);
+	return (int)bound(1, alpha * opaque, opaque);
 }
+
+int SV_EdictTrans(edict_t *ent)
+{
+	// Entity deltas reserve 255 for the material default.
+	return SV_EncodeEdictAlpha(ent, 254);
+}
+
+#ifdef FTE_PEXT_COLOURMOD
+// QC uses the zero vector for no tint. On the wire a multiplier of 1 is 32.
+void SV_EdictColourMod(const edict_t *ent, byte colourmod[3])
+{
+	int i;
+
+	if (VectorCompare(ent->xv.colourmod, vec3_origin)) {
+		VectorCopy(null_entity_state.colourmod, colourmod);
+		return;
+	}
+
+	for (i = 0; i < 3; ++i) {
+		colourmod[i] = (byte)boundf(0, ent->xv.colourmod[i] * 32, 255);
+	}
+}
+#endif
 
 /* Shared player fields; live callers retain their recipient-specific omissions. */
 static void SV_RD_BuildPlayerFields(rd_entity_state_t *state, edict_t *ent, client_t *player, int pm)
@@ -1873,6 +1896,9 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 		edict_t*    ent = NULL;
 		edict_t*    self_ent = NULL;
 		edict_t*    track_ent = NULL;
+#ifdef FTE_PEXT_TRANS
+		int trans = 255;
+#endif
 
 		if (fofs_visibility) {
 			// Presume not visible
@@ -1972,9 +1998,12 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 		}
 
 #ifdef FTE_PEXT_TRANS
-		if (client->fteprotocolextensions & FTE_PEXT_TRANS && SV_EdictTrans(ent))
-		{
-			pflags |= PF_TRANS_Z;
+		if (client->fteprotocolextensions & FTE_PEXT_TRANS) {
+			// Legacy playerinfo uses 255 for full opacity, also the default when omitted.
+			trans = SV_EncodeEdictAlpha(ent, 255);
+			if (trans != 255) {
+				pflags |= PF_TRANS_Z;
+			}
 		}
 #endif
 
@@ -2122,7 +2151,7 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 #ifdef FTE_PEXT_TRANS
 		if (pflags & PF_TRANS_Z)
 		{
-			MSG_WriteByte (msg, SV_EdictTrans(ent));
+			MSG_WriteByte (msg, trans);
 		}
 #endif
 	}
@@ -2212,6 +2241,7 @@ svc_playerinfo messages
 void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 {
 	qbool replacement = !recorder && (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS);
+	const qbool classic = SV_UsesClassicLimits(client);
 	qbool disable_updates; // disables sending entities to the client
 	int e, i, max_packet_entities;
 	int full_limit, datagram_bytes, tail_bytes;
@@ -2342,10 +2372,6 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 	if (!disable_updates)
 	{// Vladis, server flash
 
-		// QW protocol can only handle 512 entities. Any entity with number >= 512 will be invisible
-		// from ZQuake unless using protocol extensions.
-		// max_edicts = min(sv.num_edicts, MAX_EDICTS);
-
 		for (e = (pr_nqprogs && !replacement) ? 1 : MAX_CLIENTS + 1, ent = EDICT_NUM(e); e < sv.num_edicts; e++, ent = NEXT_EDICT(ent))
 		{
 			if (!SV_EntityVisibleToClient(client, e, pvs)) {
@@ -2378,6 +2404,10 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 
 			if (SV_AddNailUpdate (ent))
 				continue; // added to the special update list
+
+			// Unrepresentable entities must not displace visible ones in a full packet.
+			if (classic && (e >= MAX_EDICTS_SAFE || ent->v->modelindex >= 256))
+				continue;
 
 			if (clent) {
 				VectorAdd(ent->v->absmin, ent->v->absmax, org);
@@ -2437,12 +2467,7 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 			state->trans = SV_EdictTrans(ent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-			if (ent->xv.colourmod[0] != 1.0f && ent->xv.colourmod[1] != 1.0f && ent->xv.colourmod[2] != 1.0f)
-			{
-				state->colourmod[0] = bound(0, ent->xv.colourmod[0] * (256.0f / 8.0f), 255);
-				state->colourmod[1] = bound(0, ent->xv.colourmod[1] * (256.0f / 8.0f), 255);
-				state->colourmod[2] = bound(0, ent->xv.colourmod[2] * (256.0f / 8.0f), 255);
-			}
+			SV_EdictColourMod(ent, state->colourmod);
 #endif
 		}
 	} // server flash

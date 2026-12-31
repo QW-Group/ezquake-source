@@ -248,8 +248,10 @@ static trace_t PM_TraceLineEx(vec3_t start, vec3_t end, qbool ignore_transparent
 		pe = &pmove.physents[i];
 
 #if defined(FTE_PEXT_TRANS)
-		// Only brush models receive an alpha value when the physent list is rebuilt.
-		if (ignore_transparent && pe->model && (cls.fteprotocolextensions & FTE_PEXT_TRANS) && pe->is_transparent) {
+		// RD carries brush alpha independently of the legacy TRANS flag.
+		if (ignore_transparent && pe->model && pe->is_transparent
+			&& ((cls.fteprotocolextensions & FTE_PEXT_TRANS)
+				|| (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS))) {
 			continue;
 		}
 #endif

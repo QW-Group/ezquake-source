@@ -313,12 +313,10 @@ qbool SV_CheckClientMapSupport(client_t *client)
 		return true;
 	}
 #endif
-#ifdef FTE_PEXT2_REPLACEMENTDELTAS
-	if ((client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
-#ifdef FTE_PEXT_TE_BULLET
-		&& !(client->fteprotocolextensions & FTE_PEXT_TE_BULLET)
-#endif
-	) {
+	if (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
+		if (client->fteprotocolextensions & FTE_PEXT_TE_BULLET) {
+			return true;
+		}
 		SV_ClientPrintf(client, PRINT_HIGH,
 			"This server requires FTE temporary effects (PEXT_TE_BULLET) "
 			"with replacement deltas (PEXT2_REPLACEMENTDELTAS).\n"
@@ -326,18 +324,31 @@ qbool SV_CheckClientMapSupport(client_t *client)
 		SV_DropClient(client);
 		return false;
 	}
-#endif
-	if (SV_EntityCapacityRequiresRD()
-		&& !(client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
+	if (SV_EntityCapacityRequiresRD()) {
 		SV_ClientPrintf(client, PRINT_HIGH,
 			"Map %s requires replacement deltas (PEXT2_REPLACEMENTDELTAS). "
 			"Reconnect with a supporting client.\n", sv.mapname);
 		SV_DropClient(client);
 		return false;
 	}
+
+	// After connect and any proxy pext reply, advertise and use the same legacy limits.
+	if (SV_UsesClassicLimits(client)) {
+		// Player updates can refer to any precached model, even with a truncated modellist.
+		if (sv.model_precache[256]) {
+			SV_ClientPrintf(client, PRINT_HIGH,
+				"Map %s requires extended model limits. "
+				"Enable extended limits or replacement deltas and reconnect.\n", sv.mapname);
+			SV_DropClient(client);
+			return false;
+		}
+
+		// Classic baselines omit transparency and colour, including for packet entities.
+		client->fteprotocolextensions &= ~(SV_PEXT_EXTENDED_LIMITS | FTE_PEXT_TRANS | FTE_PEXT_COLOURMOD);
+	}
+
 	if (SV_SoundPrecacheCount(sv.sound_precache, MAX_SOUNDS) < MAX_SOUNDS_LEGACY
-	    || (client->fteprotocolextensions & FTE_PEXT_SOUNDDBL)
-	    || (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
+	    || (client->fteprotocolextensions & FTE_PEXT_SOUNDDBL)) {
 		return true;
 	}
 	SV_ClientPrintf(client, PRINT_HIGH,
@@ -535,19 +546,11 @@ static void Cmd_New_f (void)
 	}
 #endif
 
-#ifdef FTE_PEXT_ENTITYDBL
-	if (sv.max_edicts > 512 && !(sv_client->fteprotocolextensions & FTE_PEXT_ENTITYDBL)
-	    && !(sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
-		SV_ClientPrintf(sv_client, 2, "\n\nWARNING:\n"
-			"Your client lacks support for extended\n"
-			"  entity limits, some enemies/projectiles\n"
-			"  may be invisible to you.\n"
-			"Please upgrade to one of the following:\n"
-			"> ezQuake 2.2 (https://ezquake.github.io)\n"
-			"> fodquake 0.4 (http://fodquake.net)\n"
-			"> FTEQW (http://fte.triptohell.info/)\n");
+	if (sv.max_edicts > MAX_EDICTS_SAFE && SV_UsesClassicLimits(sv_client)) {
+		SV_ClientPrintf(sv_client, PRINT_HIGH,
+			"WARNING: Classic entity limits in use. Some enemies or projectiles may be invisible.\n"
+			"Enable extended limits or replacement deltas and reconnect.\n");
 	}
-#endif
 
 #if defined(FTE_PEXT_TRANS)
 	if (sv_client->fteprotocolextensions & FTE_PEXT_TRANS)
@@ -780,13 +783,7 @@ static void Cmd_Modellist_f (void)
 	}
 
 	n = Q_atoi(Cmd_Argv(2));
-	maxclientsupportedmodels = 256;
-#ifdef FTE_PEXT_MODELDBL
-	if ((sv_client->fteprotocolextensions & FTE_PEXT_MODELDBL)
-	    || (sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
-		maxclientsupportedmodels = MAX_MODELS;
-	}
-#endif
+	maxclientsupportedmodels = SV_UsesClassicLimits(sv_client) ? 256 : MAX_MODELS;
 	if (n >= maxclientsupportedmodels || n >= MAX_MODELS) {
 		SV_ClearReliable (sv_client);
 		SV_ClientPrintf (sv_client, PRINT_HIGH, "SV_Modellist_f: Invalid modellist index\n");
@@ -924,8 +921,6 @@ static void Cmd_PreSpawn_f (void)
 	}
 
 	if (buf < sv.static_entity_count) {
-		entity_state_t from = { 0 };
-
 		while (buf < sv.static_entity_count) {
 			entity_state_t* s = &sv.static_entities[buf];
 
@@ -950,8 +945,7 @@ static void Cmd_PreSpawn_f (void)
 				}
 			}
 			else if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
-				MSG_WriteByte(&sv_client->netchan.message, svc_fte_spawnstatic2);
-				SV_WriteDelta(sv_client, &from, s, &sv_client->netchan.message, true);
+				SV_WriteSpawnDelta(sv_client, &sv_client->netchan.message, svc_fte_spawnstatic2, s);
 			}
 			else if (s->modelindex < 256) {
 				MSG_WriteByte(&sv_client->netchan.message, svc_spawnstatic);
@@ -995,10 +989,9 @@ static void Cmd_PreSpawn_f (void)
 				}
 			}
 			else if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
-				MSG_WriteByte(&sv_client->netchan.message, svc_fte_spawnbaseline2);
-				SV_WriteDelta(sv_client, &empty_baseline, s, &sv_client->netchan.message, true);
+				SV_WriteSpawnDelta(sv_client, &sv_client->netchan.message, svc_fte_spawnbaseline2, s);
 			}
-			else if (s->modelindex < 256) {
+			else if (i < MAX_EDICTS_SAFE && s->modelindex < 256) {
 				MSG_WriteByte(&sv_client->netchan.message, svc_spawnbaseline);
 				MSG_WriteShort(&sv_client->netchan.message, i);
 				MSG_WriteByte(&sv_client->netchan.message, svent->e.baseline.modelindex);

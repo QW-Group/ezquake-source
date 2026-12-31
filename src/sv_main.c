@@ -4191,23 +4191,12 @@ void SV_InitLocal (void)
 #ifdef FTE_PEXT_FLOATCOORDS
 	svs.fteprotocolextensions |= FTE_PEXT_FLOATCOORDS;
 #endif
-#ifdef FTE_PEXT_MODELDBL
-	svs.fteprotocolextensions |= FTE_PEXT_MODELDBL;
-#endif
+	svs.fteprotocolextensions |= SV_PEXT_EXTENDED_LIMITS;
 #ifdef FTE_PEXT_SOUNDDBL
 	svs.fteprotocolextensions |= FTE_PEXT_SOUNDDBL;
 #endif
 #ifdef FTE_PEXT_TE_BULLET
 	svs.fteprotocolextensions |= FTE_PEXT_TE_BULLET;
-#endif
-#ifdef FTE_PEXT_ENTITYDBL
-	svs.fteprotocolextensions |= FTE_PEXT_ENTITYDBL;
-#endif
-#ifdef FTE_PEXT_ENTITYDBL2
-	svs.fteprotocolextensions |= FTE_PEXT_ENTITYDBL2;
-#endif
-#ifdef FTE_PEXT_SPAWNSTATIC2
-	svs.fteprotocolextensions |= FTE_PEXT_SPAWNSTATIC2;
 #endif
 #ifdef FTE_PEXT_TRANS
     svs.fteprotocolextensions |= FTE_PEXT_TRANS;

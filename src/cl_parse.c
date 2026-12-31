@@ -1997,22 +1997,20 @@ void CL_ParseBaseline (entity_state_t *es)
 	es->scale = 0;
 #endif
 #ifdef FTE_PEXT_TRANS
-	es->trans = 0;
+	es->trans = null_entity_state.trans;
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-	es->colourmod[0] = 0;
-	es->colourmod[1] = 0;
-	es->colourmod[2] = 0;
+	VectorCopy(null_entity_state.colourmod, es->colourmod);
 #endif
 }
 
 // An easy way to keep compatability with other entity extensions
 #if defined (PROTOCOL_VERSION_FTE) && defined (FTE_PEXT_SPAWNSTATIC2)
-extern void CL_ParseDelta (entity_state_t *from, entity_state_t *to, int bits);
+extern void CL_ParseDelta (const entity_state_t *from, entity_state_t *to, int bits);
 
 static void CL_ParseSpawnBaseline2 (void)
 {
-	entity_state_t nullst, es;
+	entity_state_t es;
 
 	if (!(cls.fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2)
 		&& !(cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS))
@@ -2029,9 +2027,7 @@ static void CL_ParseSpawnBaseline2 (void)
 		CL_RD_ToLegacy(&entity.state, &es);
 	}
 	else {
-		memset(&nullst, 0, sizeof(nullst));
-		memset(&es, 0, sizeof(es));
-		CL_ParseDelta(&nullst, &es, MSG_ReadShort());
+		CL_ParseDelta(&null_entity_state, &es, MSG_ReadShort());
 		if ((unsigned)es.number >= CL_MAX_EDICTS || msg_badread)
 			Host_Error("CL_ParseSpawnBaseline2: invalid entity number or truncated baseline");
 	}
@@ -2057,10 +2053,7 @@ void CL_ParseStatic (qbool extended)
 	}
 	else if (extended)
 	{
-		entity_state_t nullst;
-		memset (&nullst, 0, sizeof(entity_state_t));
-
-		CL_ParseDelta (&nullst, &es, MSG_ReadShort());
+		CL_ParseDelta (&null_entity_state, &es, MSG_ReadShort());
 	} 
 	else
 	{
@@ -2097,13 +2090,10 @@ void CL_ParseStatic (qbool extended)
 	ent->scale = es.scale / 16.0f;
 #endif
 #ifdef FTE_PEXT_TRANS
-	// set trans, 0 and 255 are both opaque, represented by alpha 0.
-	ent->alpha = es.trans == 255 ? 0.0f : (float)es.trans / 254.0f;
+	CL_SetEntityAlpha(ent, es.trans);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-	// Skip colourmod if unset, or identity
-	if ((es.colourmod[0] > 0 || es.colourmod[1] > 0 || es.colourmod[2] > 0) &&
-	    !(es.colourmod[0] == 32 && es.colourmod[1] == 32 && es.colourmod[2] == 32))
+	if (!VectorCompare(es.colourmod, null_entity_state.colourmod))
 	{
 		ent->r_modelcolor[0] = (float)es.colourmod[0] * 8.0f / 256.0f;
 		ent->r_modelcolor[1] = (float)es.colourmod[1] * 8.0f / 256.0f;

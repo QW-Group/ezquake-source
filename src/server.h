@@ -30,6 +30,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // FTE's MAX_SSPARTICLESPRE: svc_fte_precache and the client keep 1024
 #define MAX_PARTICLE_PRECACHE 1024
 
+// Legacy clients negotiate these limits together. Replacement deltas are independent.
+#define SV_PEXT_EXTENDED_LIMITS (FTE_PEXT_ENTITYDBL | FTE_PEXT_ENTITYDBL2 | FTE_PEXT_MODELDBL | FTE_PEXT_SPAWNSTATIC2)
+
 // The server can send CSQC stats in slots 32 through 255.
 #ifdef SV_HAS_CSQC
 #define MAX_SV_STATS 256
@@ -514,12 +517,21 @@ typedef struct client_s
 	} safestrafe;
 } client_t;
 
+static inline qbool SV_UsesClassicLimits(const client_t *client)
+{
+	return !(client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+		&& (client->fteprotocolextensions & SV_PEXT_EXTENDED_LIMITS) != SV_PEXT_EXTENDED_LIMITS;
+}
+
 #ifdef SV_HAS_CSQC
 // sv_ents.c
 void SV_ProcessSendFlags (client_t *c);
 void SV_CleanupEnts (void);
 #endif
 int SV_EdictTrans(edict_t *ent);
+#ifdef FTE_PEXT_COLOURMOD
+void SV_EdictColourMod(const edict_t *ent, byte colourmod[3]);
+#endif
 
 // a client can leave the server in one of four ways:
 // dropping properly by quiting or disconnecting
@@ -1331,8 +1343,8 @@ void Master_Heartbeat (void);
 void SV_SaveGame_f (void);
 void SV_LoadGame_f (void);
 
-//
-void SV_WriteDelta(client_t* client, entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force);
+// sv_ents.c
+void SV_WriteSpawnDelta(client_t *client, sizebuf_t *msg, int command, const entity_state_t *state);
 qbool SV_SkipCommsBotMessage(client_t* client);
 
 //

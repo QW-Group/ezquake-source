@@ -4224,6 +4224,18 @@ static void CSQC_Client_DeltaSolid(float *base, const entity_state_t *es, const 
 	}
 }
 
+#ifdef FTE_PEXT_TRANS
+// QC reserves zero for the material default. Keep a wire zero distinct
+// using the smallest positive step here. GE_ALPHA exposes the exact byte.
+static float CSQC_EntityAlpha(byte trans, float opaque)
+{
+	if (trans == 255) {
+		return 0;
+	}
+	return trans ? trans / opaque : 1.0f / 255.0f;
+}
+#endif
+
 static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 {
 	int pnum;
@@ -4321,8 +4333,8 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 			}
 			if ((ofs = s_fieldcache[CSQC_FLD_ALPHA]) >= 0) {
 #ifdef FTE_PEXT_TRANS
-				// 0 and 255 are opaque, written as 0.
-				base[ofs] = st->alpha == 255 ? 0 : st->alpha / 254.0f;
+				// Only legacy playerinfo reaches this path. RD players use entity deltas.
+				base[ofs] = CSQC_EntityAlpha(st->alpha, 255.0f);
 #else
 				base[ofs] = 0;
 #endif
@@ -4506,8 +4518,7 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 		}
 		if ((ofs = s_fieldcache[CSQC_FLD_ALPHA]) >= 0) {
 #ifdef FTE_PEXT_TRANS
-			// 0 and 255 are opaque, written as 0.
-			base[ofs] = es->trans == 255 ? 0 : es->trans / 254.0f;
+			base[ofs] = CSQC_EntityAlpha(es->trans, 254.0f);
 #else
 			base[ofs] = 0;
 #endif
@@ -5333,19 +5344,32 @@ void CSQC_Client_GetEntity(int entnum, int fldnum, float out[3])
 			out[0] = 1;  // the entity state carries no scale
 			break;
 		case CSQC_GE_ALPHA:
+		{
 #ifdef FTE_PEXT_TRANS
-			out[0] = es->trans / 255.0f;
+			out[0] = (is_player ? ps->alpha : es->trans) / 255.0f;
 #else
 			out[0] = 1;
 #endif
-			break;
+		} break;
 		case CSQC_GE_COLORMOD:
+		{
 #ifdef FTE_PEXT_COLOURMOD
-			out[0] = es->colourmod[0] / 8.0f;
-			out[1] = es->colourmod[1] / 8.0f;
-			out[2] = es->colourmod[2] / 8.0f;
+			const byte *colourmod = es->colourmod;
+
+			if (is_player) {
+				// Legacy playerinfo has no tint. RD can also represent explicit black.
+				const rd_client_entity_t *rd = CL_RD_Entity(entnum, false);
+				colourmod = rd ? rd->state.colourmod : null_entity_state.colourmod;
+			}
+
+			// The renderer treats a wire value of 32 as a neutral multiplier.
+			out[0] = colourmod[0] / 32.0f;
+			out[1] = colourmod[1] / 32.0f;
+			out[2] = colourmod[2] / 32.0f;
+#else
+			VectorSet(out, 1, 1, 1);
 #endif
-			break;
+		} break;
 		case CSQC_GE_PANTSCOLOR:
 			out[0] = is_player ? (float)cl.players[pnum].bottomcolor : (float)(es->colormap & 15);
 			break;

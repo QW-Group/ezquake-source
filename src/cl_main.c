@@ -1430,8 +1430,9 @@ void CL_ClearState (void)
 	memset(cl_static_emitters, 0, sizeof(cl_static_emitters));
 	CL_SpawnWarn_ClearPoints();
 
-	// Set entnum for all entity baselines
+	// Entities without a transmitted baseline inherit the same defaults as spawn deltas.
 	for (i = 0; i < sizeof(cl_entities) / sizeof(cl_entities[0]); ++i) {
+		cl_entities[i].baseline = null_entity_state;
 		cl_entities[i].baseline.number = i;
 	}
 

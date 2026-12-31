@@ -56,8 +56,7 @@ void CL_RD_ToLegacy(const rd_entity_state_t *s, entity_state_t *to)
 	to->scale = s->scale;
 #endif
 #ifdef FTE_PEXT_TRANS
-	/* Legacy zero means opaque; approximate RD zero with its minimum alpha. */
-	to->trans = s->trans == 255 ? 0 : max(1, s->trans);
+	to->trans = s->trans;
 #endif
 #ifdef FTE_PEXT_COLOURMOD
 	memcpy(to->colourmod, s->colourmod, sizeof(to->colourmod));
@@ -120,7 +119,7 @@ void CL_RD_ToPlayer(const rd_client_entity_t *entity, player_state_t *to)
 	to->scale = s->scale;
 #endif
 #ifdef FTE_PEXT_TRANS
-	to->alpha = s->trans == 255 ? 0 : max(1, s->trans);
+	to->alpha = s->trans;
 #endif
 	/* Player modelindex2 selects the vwep table; other entities use model precaches. */
 	to->vw_index = (unsigned int)s->modelindex2 < MAX_VWEP_MODELS ? s->modelindex2 : 0;
@@ -744,11 +743,27 @@ static void CL_AddEntityModel(entity_t *ent)
 	CL_AddEntityToList(&cl_visents, vistype, ent, type, shell);
 }
 
+// The renderer reserves alpha 0 for the material default. Keep explicit
+// zero separate so a hidden model can still emit effects and be recorded.
+void CL_SetEntityAlpha(entity_t *ent, byte trans)
+{
+	ent->alpha = trans == 255 ? 0.0f : trans / 254.0f;
+	if (trans == 0) {
+		ent->renderfx |= RF_ZEROALPHA;
+	}
+	else {
+		ent->renderfx &= ~RF_ZEROALPHA;
+	}
+}
+
 // An r_effect that replaces its model hides the model on every entity that
 // CL_ScriptedEmitter allows it for. That includes explosion sprites, which
 // run no emitter: the scripted explosion stands in for them.
 void CL_AddEntity(entity_t *ent)
 {
+	if (ent->renderfx & RF_ZEROALPHA) {
+		return;
+	}
 	if (CL_ScriptedEmitter(ent) && (ent->model->emitflags & PSCRIPT_EMIT_REPLACE)) {
 		return;
 	}
@@ -1004,7 +1019,7 @@ void CL_SetupPacketEntity (int number, entity_state_t *state, qbool changed) {
 }
 
 //Can go from either a baseline or a previous packet_entity
-void CL_ParseDelta (entity_state_t *from, entity_state_t *to, int bits) {
+void CL_ParseDelta (const entity_state_t *from, entity_state_t *to, int bits) {
 	int i;
 #ifdef PROTOCOL_VERSION_FTE
 	int morebits;
@@ -1140,11 +1155,9 @@ void CL_ParseDelta (entity_state_t *from, entity_state_t *to, int bits) {
 
 void FlushEntityPacket (void) {
 	int word;
-	entity_state_t olde, newe;
+	entity_state_t newe;
 
 	Com_DPrintf ("FlushEntityPacket\n");
-
-	memset (&olde, 0, sizeof(olde));
 
 	cl.delta_sequence = 0;
 	cl.frames[cls.netchan.incoming_sequence & UPDATE_MASK].invalid = true;
@@ -1160,7 +1173,7 @@ void FlushEntityPacket (void) {
 		if (!word)
 			break;	// done
 
-		CL_ParseDelta (&olde, &newe, word);
+		CL_ParseDelta (&null_entity_state, &newe, word);
 	}
 }
 
@@ -1637,13 +1650,10 @@ void CL_LinkPacketEntities(void)
 		ent.scale = state->scale / 16.0f;
 #endif
 #if defined(FTE_PEXT_TRANS)
-		// set trans, 0 and 255 are both opaque, represented by alpha 0.
-		ent.alpha = state->trans == 255 ? 0.0f : (float)state->trans / 254.0f;
+		CL_SetEntityAlpha(&ent, state->trans);
 #endif
 #if defined(FTE_PEXT_COLOURMOD)
-		// colourmod 0 is unset, 32 (1.0) incurs no color change
-		if ((state->colourmod[0] > 0 || state->colourmod[1] > 0 || state->colourmod[2] > 0) &&
-			!(state->colourmod[0] == 32 && state->colourmod[1] == 32 && state->colourmod[2] == 32))
+		if (!VectorCompare(state->colourmod, null_entity_state.colourmod))
 		{
 			ent.r_modelcolor[0] = ((float) state->colourmod[0] * 8.0f) / 256.0f;
 			ent.r_modelcolor[1] = ((float) state->colourmod[1] * 8.0f) / 256.0f;
@@ -1959,6 +1969,9 @@ void CL_ParsePlayerinfo (void)
 		}
 
 		memcpy(state, prevstate, sizeof(player_state_t));
+#ifdef FTE_PEXT_TRANS
+		state->alpha = 255; // Legacy MVD playerinfo has no alpha field.
+#endif
 
 		if (cls.findtrack && info->name[0] && !info->spectator)
 		{
@@ -2136,8 +2149,7 @@ void CL_ParsePlayerinfo (void)
 			state->scale = MSG_ReadByte();
 #endif
 #ifdef FTE_PEXT_TRANS
-		// Likewise only sent while translucent; 0 = not sent (opaque).
-		state->alpha = 0;
+		state->alpha = 255;
 		if (flags & PF_TRANS_Z && cls.fteprotocolextensions & FTE_PEXT_TRANS)
 			state->alpha = MSG_ReadByte();
 #endif
@@ -2248,9 +2260,14 @@ guess_pm_type:
 				if (flags & (PF_VELOCITY1 << i) )
 					MSG_WriteShort(&cls.demomessage, state->velocity[i]);
 			if (flags & PF_MODEL)
-				MSG_WriteByte(&cls.demomessage, state->modelindex);
-			if (flags & PF_SKINNUM)
-				MSG_WriteByte(&cls.demomessage, state->skinnum);
+				MSG_WriteByte(&cls.demomessage, state->modelindex & 255);
+			if (flags & PF_SKINNUM) {
+				// Explicit player models carry their ninth bit in the skin byte.
+				int skin = state->skinnum;
+				if ((flags & PF_MODEL) && state->modelindex >= 256)
+					skin |= 1 << 7;
+				MSG_WriteByte(&cls.demomessage, skin);
+			}
 			if (flags & PF_EFFECTS)
 				MSG_WriteByte(&cls.demomessage, state->effects);
 			if (flags & PF_WEAPONFRAME)
@@ -2898,6 +2915,11 @@ static void CL_LinkPlayers(void)
 			}
 		}
 
+#ifdef FTE_PEXT_TRANS
+		if (!state->alpha) {
+			continue;
+		}
+#endif
 		// VULT MOTION TRAILS
 		ent.alpha = 0;
 #ifdef FTE_PEXT_SCALE
@@ -3202,8 +3224,7 @@ void CL_SetSolidEntities (void)
 
 			pmove.physents[pmove.numphysent].model = model;
 #if defined(FTE_PEXT_TRANS)
-			pmove.physents[pmove.numphysent].is_transparent =
-				state->trans > 0 && state->trans < 255 ? true : false;
+			pmove.physents[pmove.numphysent].is_transparent = MSG_IsEntityTranslucent(state->trans);
 #endif
 			VectorCopy (state->origin, pmove.physents[pmove.numphysent].origin);
 			pmove.physents[pmove.numphysent].info = state->number; // lets #347 exclude the simulated entity

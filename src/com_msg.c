@@ -25,6 +25,17 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "quakedef.h"
 #endif
 
+// Spawn deltas and entities without a baseline inherit the material defaults.
+const entity_state_t null_entity_state = {
+	.number = 0,
+#ifdef FTE_PEXT_TRANS
+	.trans = 255,
+#endif
+#ifdef FTE_PEXT_COLOURMOD
+	.colourmod = { 32, 32, 32 },
+#endif
+};
+
 /*
 ==============================================================================
                           MESSAGE IO FUNCTIONS
@@ -314,9 +325,9 @@ int MSG_WriteDeltaUsercmd(sizebuf_t *buf, const usercmd_t *from, const usercmd_t
 }
 
 #ifndef SERVERONLY
-//Writes part of a packetentities message.
-//Can delta from either a baseline or a previous packet_entity
-void MSG_WriteDeltaEntity (entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force, unsigned int fte_extensions, unsigned int mvdsv_extensions)
+// Write a legacy entity delta for packetentities or demo startup.
+void MSG_WriteDeltaEntity (const entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force, msg_delta_mode_t mode,
+	unsigned int fte_extensions, unsigned int mvdsv_extensions)
 {
 	int bits, i;
 #ifdef PROTOCOL_VERSION_FTE
@@ -383,10 +394,11 @@ void MSG_WriteDeltaEntity (entity_state_t *from, entity_state_t *to, sizebuf_t *
 		return;
 	}
 
-	//
-	// write the message
-	//
-	if (!to->number) {
+	// FTE appends unnumbered statics and replaces statics with a matching nonzero ID.
+	if (mode == MSG_DELTA_STATIC) {
+		to->number = 0;
+	}
+	else if (!to->number) {
 		Sys_Error("Unset entity number");
 	}
 

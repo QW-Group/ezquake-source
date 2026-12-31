@@ -426,8 +426,23 @@ void MSG_WriteLongCoord (sizebuf_t *sb, float f);
 void MSG_WriteAngle (sizebuf_t *sb, float f);
 void MSG_WriteAngle16 (sizebuf_t *sb, float f);
 int MSG_WriteDeltaUsercmd (sizebuf_t *sb, const struct usercmd_s *from, const struct usercmd_s *cmd, unsigned int mvdsv_extensions);
+
+extern const entity_state_t null_entity_state;
+
+// Both codecs use 254 for full opacity and 255 for the material default.
+static inline qbool MSG_IsEntityTranslucent(byte trans)
+{
+	return trans < 254;
+}
+
 #ifndef SERVERONLY
-void MSG_WriteDeltaEntity  (entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force, unsigned int fte_extensions, unsigned int mvdsv_extensions);
+typedef enum {
+	MSG_DELTA_ENTITY,
+	MSG_DELTA_STATIC
+} msg_delta_mode_t;
+
+void MSG_WriteDeltaEntity  (const entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force, msg_delta_mode_t mode,
+	unsigned int fte_extensions, unsigned int mvdsv_extensions);
 #endif
 
 extern	int	msg_readcount;
