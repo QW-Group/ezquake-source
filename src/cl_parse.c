@@ -743,9 +743,17 @@ void VWepModel_NextDownload (void)
 // Set when Map_NextDownload has checked for the map, so the models skip it.
 static qbool map_checked;
 
+struct cl_external_clipmodel_s {
+	struct cl_external_clipmodel_s *next;
+	cmodel_t *model;
+	char name[MAX_QPATH];
+};
+
 static cmodel_t *CL_ExternalClipModel(int index)
 {
 	const char *name = cl.model_name[index];
+	struct cl_external_clipmodel_s *cached;
+	cmodel_t *model;
 
 #ifndef CLIENTONLY
 	// A local reconnect keeps the server's hunk and its precached hulls.
@@ -753,7 +761,53 @@ static cmodel_t *CL_ExternalClipModel(int index)
 		return sv.models[index];
 	}
 #endif
-	return CM_LoadExternalModel(name);
+	for (cached = cl.external_clipmodel_cache; cached; cached = cached->next) {
+		if (!strcmp(cached->name, name)) {
+			return cached->model;
+		}
+	}
+	model = CM_LoadExternalModel(name);
+	if (!model) {
+		return NULL;
+	}
+	// Slot reuse must not reload geometry that already lives in this map's hunk.
+	cached = Hunk_AllocName(sizeof(*cached), "bspclip");
+	strlcpy(cached->name, name, sizeof(cached->name));
+	cached->model = model;
+	cached->next = cl.external_clipmodel_cache;
+	cl.external_clipmodel_cache = cached;
+	return model;
+}
+
+// Fill vacant collision slots after signon, a late precache, or a model download.
+// The caller clears both slots when the server changes the model name.
+void CL_PrecacheModelCollision(int index)
+{
+	const char *name;
+	model_t *model;
+	int num;
+
+	if (index <= 1 || index >= MAX_MODELS || !cl.clipmodels[1]) {
+		return;
+	}
+	model = cl.model_precache[index];
+	if (!model || model->needload || model->type == mod_unknown) {
+		return; // Missing downloads and invalid-file stubs have no collision model.
+	}
+	name = cl.model_name[index];
+	if (name[0] == '*') {
+		num = atoi(name + 1);
+		if (!cl.clipmodels[index] && num > 0 && num < CM_NumInlineModels()) {
+			cl.clipmodels[index] = CM_InlineModel((char *)name);
+		}
+		return;
+	}
+	if (!(cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+		|| cl.external_clipmodels[index] || strcasecmp(COM_FileExtension(name), "bsp")) {
+		return;
+	}
+	// A rendered MD3 replacement may still use the original BSP's collision hulls.
+	cl.external_clipmodels[index] = CL_ExternalClipModel(index);
 }
 
 void Model_NextDownload (void) 
@@ -801,9 +855,8 @@ void Model_NextDownload (void)
 		if (cl.model_name[i][0] == '*') {
 			cl.clipmodels[i] = CM_InlineModel(cl.model_name[i]);
 		}
-		else if (i > 1 && (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
-			&& !strcasecmp(COM_FileExtension(cl.model_name[i]), "bsp")) {
-			cl.external_clipmodels[i] = CL_ExternalClipModel(i);
+		else {
+			CL_PrecacheModelCollision(i);
 		}
 	}
 

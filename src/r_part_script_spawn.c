@@ -65,7 +65,7 @@ static float avelocities[NUMVERTEXNORMALS][2];
 // A brush entity particles collide with. The clip model is looked up by
 // index at trace time rather than kept as a pointer: temp entities parsed in
 // the packet that changes the map are spawned before the list is rebuilt,
-// and cl.clipmodels only ever holds models of the loaded map.
+// and the collision caches only ever hold models of the loaded map.
 typedef struct {
 	int number; // in cl_entities, from 1
 	int modelindex;
@@ -184,6 +184,29 @@ pscript_type_t *PScript_InwaterType(pscript_type_t *ptype, vec3_t org)
 	return ptype;
 }
 
+// Resolve again at trace time: a packet may replace a model or remove a solid
+// before its temp entities run and before the brush list is rebuilt.
+static cmodel_t *PScript_EntityClipModel(int number, int modelindex)
+{
+	const rd_client_entity_t *rd = NULL;
+	cmodel_t *model;
+
+	if (modelindex <= 0 || modelindex >= MAX_MODELS) {
+		return NULL;
+	}
+	if (CL_RD_Valid()) {
+		rd = CL_RD_Entity(number, false);
+		if (!rd || rd->state.modelindex != modelindex || rd->state.solidsize != ES_SOLID_BSP) {
+			return NULL;
+		}
+	}
+	model = cl.clipmodels[modelindex];
+	if (!model && rd && rd->state.skinnum >= 0) {
+		model = cl.external_clipmodels[modelindex];
+	}
+	return model;
+}
+
 // Rebuilds the brush entities PScript_TraceLine tests from the latest packet
 // entities, as CL_SetSolidEntities does for prediction. Once per host frame.
 void PScript_RebuildTraceEntities(void)
@@ -226,7 +249,7 @@ void PScript_RebuildTraceEntities(void)
 			origin = pak->entities[i].origin;
 		}
 
-		if (number <= 0 || number >= CL_MAX_EDICTS || modelindex <= 0 || modelindex >= MAX_MODELS || !cl.clipmodels[modelindex]) {
+		if (number <= 0 || number >= CL_MAX_EDICTS || !PScript_EntityClipModel(number, modelindex)) {
 			continue;
 		}
 		traceents[numtraceents].number = number;
@@ -283,7 +306,7 @@ float PScript_TraceLine(vec3_t start, vec3_t end, vec3_t impact, vec3_t normal, 
 	}
 	for (i = 0; i < numtraceents && fraction > 0; i++) {
 		const pscript_traceent_t *ent = &traceents[i];
-		cmodel_t *model = cl.clipmodels[ent->modelindex];
+		cmodel_t *model = PScript_EntityClipModel(ent->number, ent->modelindex);
 
 		if (!model) {
 			continue;

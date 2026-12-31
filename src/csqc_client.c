@@ -2527,7 +2527,7 @@ struct model_s *CSQC_Client_ModelForIndex(int idx)
 	return NULL;
 }
 
-// Clip model of an inline ("*N") model in the sign-split index space, else NULL.
+// Server brush hulls, or inline ("*N") hulls in the module's negative index space.
 cmodel_t *CSQC_Client_ClipModelForIndex(int idx)
 {
 	const char *name;
@@ -2537,7 +2537,7 @@ cmodel_t *CSQC_Client_ClipModelForIndex(int idx)
 		return NULL;
 	}
 	if (idx > 1 && idx < MAX_MODELS) {
-		return cl.clipmodels[idx];
+		return cl.clipmodels[idx] ? cl.clipmodels[idx] : cl.external_clipmodels[idx];
 	}
 	name = CSQC_Client_ModelNameForIndex(idx);
 	if (!name || name[0] != '*') {
@@ -2619,6 +2619,7 @@ void CSQC_Client_ModelDownloadFinished(const char *downloadname)
 		}
 		if (!strcmp(cl.model_name[i], raw)) {
 			cl.model_precache[i] = Mod_ForNameTolerant(cl.model_name[i], false);
+			CL_PrecacheModelCollision(i);
 			if (cl.worldmodel) {
 				R_AliasModelListedLate(cl.model_precache[i]);
 			}
@@ -4196,7 +4197,10 @@ static void CSQC_Client_DeltaSolid(float *base, const entity_state_t *es, const 
 
 	if (rd) {
 		if (rd->state.solidsize == ES_SOLID_BSP) {
-			solid = CSQC_SOLID_BSP;
+			// Match prediction: negative-skin external BSPs are non-blocking volumes.
+			if (rd->state.skinnum >= 0 || (es->modelindex > 0 && es->modelindex < MAX_MODELS && cl.clipmodels[es->modelindex])) {
+				solid = CSQC_SOLID_BSP;
+			}
 		}
 		else if (rd->state.solidsize) {
 			solid = CSQC_SOLID_BBOX;
@@ -7578,6 +7582,10 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 			if (!CSQC_Client_AllowWireModelName(name)) {
 				return;
 			}
+			if (pidx > 1 && strcmp(cl.model_name[pidx], name)) {
+				cl.clipmodels[pidx] = NULL;
+				cl.external_clipmodels[pidx] = NULL;
+			}
 			strlcpy(cl.model_name[pidx], name, sizeof(cl.model_name[pidx]));
 			// Resolve the name to a model (or a stub) so a later
 			// packet entity with this server index does not hit
@@ -7592,6 +7600,7 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 				}
 			}
 			cl.model_precache[pidx] = m;
+			CL_PrecacheModelCollision(pidx);
 			// Once the map is loaded, its alias model buffers were built without it
 			if (cl.worldmodel) {
 				R_AliasModelListedLate(m);
