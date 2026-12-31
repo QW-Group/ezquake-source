@@ -7563,8 +7563,8 @@ void CSQC_Client_SizedRewind(int payload_start, int payload_len)
 =================
 CSQC_Client_Precache
 
-A model or sound of svc_fte_precache (77), already read by the engine: register
-the index->name mapping without downloading. Other types are ignored.
+A model or sound of svc_fte_precache (77), already read by the engine:
+register the resource and request any missing model file. Other types are ignored.
 =================
 */
 void CSQC_Client_Precache(int ptype, int pidx, const char *name)
@@ -7600,6 +7600,12 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 			}
 			cl.model_precache[pidx] = m;
 			CL_PrecacheModelCollision(pidx);
+			// A local MD3 can satisfy the renderer while RD still needs the BSP.
+			if (pidx > 1 && m && m->type == mod_alias3 && !cl.external_clipmodels[pidx]
+				&& (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+				&& !strcasecmp(COM_FileExtension(name), "bsp")) {
+				CSQC_Client_RequestDownload(name);
+			}
 			// Once the map is loaded, its alias model buffers were built without it
 			if (cl.worldmodel) {
 				R_AliasModelListedLate(m);
