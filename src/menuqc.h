@@ -114,5 +114,7 @@ void MenuQC_RegisterSceneBuiltins(struct pr1vm_s *vm);
 // After MenuQC_InitEnts: the fields the model and scene builtins use.
 void MenuQC_InitScene(void);
 void MenuQC_FreeScene(void);
+// The view of the map that the last m_draw asked for, NULL without one. It is given once.
+const struct mapview_s *MenuQC_TakeMapView(void);
 
 #endif /* MENUQC_H */

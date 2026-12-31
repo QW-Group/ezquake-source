@@ -982,7 +982,8 @@ static void R_Clear(void)
 
 void R_PostProcessScene(void)
 {
-	if (R_UseImmediateOpenGL()) {
+	// the bloom covers the player's part of the screen, a menu's view of the map all of it
+	if (R_UseImmediateOpenGL() && !r_refdef2.map_only) {
 		R_BloomBlend();
 	}
 }
@@ -1034,7 +1035,9 @@ void R_RenderView(void)
 	R_DrawEntities();
 
 	// Adds 3d effects (particles, lights, chat icons etc)
-	R_Render3DEffects();
+	if (!r_refdef2.map_only) {
+		R_Render3DEffects();
+	}
 
 	// Render billboards
 	renderer.Draw3DSpritesInline();

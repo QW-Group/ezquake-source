@@ -189,7 +189,17 @@ typedef struct {
 	float           outlineBase;
 
 	float           powerup_scroll_params[4];
+
+	qbool           map_only;       // a menu's view of the map: nothing that a player could look for
+	qbool           map_no_hud;     // and without the player's HUD
 } refdef2_t;
+
+// A view of the map that a menu asks for in place of the player's, over the whole screen.
+typedef struct mapview_s {
+	vec3_t          origin, angles;
+	float           fov_y;
+	qbool           hud;
+} mapview_t;
 
 
 // refresh

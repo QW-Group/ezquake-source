@@ -755,6 +755,96 @@ void CL_AddEntity(entity_t *ent)
 	CL_AddEntityModel(ent);
 }
 
+static void CL_SetEntityAppearance(entity_t *ent, const entity_state_t *state)
+{
+#ifdef FTE_PEXT_SCALE
+	// 1/16 units, 0 (unset) stays 0 which the renderer treats as unscaled.
+	ent->scale = state->scale / 16.0f;
+#endif
+#ifdef FTE_PEXT_TRANS
+	// 0 and 255 are both opaque, represented by alpha 0.
+	ent->alpha = state->trans == 255 ? 0.0f : state->trans / 254.0f;
+#endif
+#ifdef FTE_PEXT_COLOURMOD
+	// Skip colourmod if unset or identity.
+	if ((state->colourmod[0] || state->colourmod[1] || state->colourmod[2]) &&
+		!(state->colourmod[0] == 32 && state->colourmod[1] == 32 && state->colourmod[2] == 32)) {
+		VectorScale(state->colourmod, 1.0f / 32.0f, ent->r_modelcolor);
+		ent->renderfx |= RF_FORCECOLOURMOD;
+	}
+	else {
+		ent->renderfx &= ~RF_FORCECOLOURMOD;
+	}
+#endif
+}
+
+static void CL_AddMapEntity(const entity_state_t *baseline)
+{
+	entity_t ent;
+	model_t *model;
+
+	if (baseline->modelindex <= 1 || baseline->modelindex >= MAX_MODELS) {
+		return;
+	}
+	model = cl.model_precache[baseline->modelindex];
+	if (!model || model->type != mod_brush || model->name[0] != '*') {
+		return;
+	}
+	memset(&ent, 0, sizeof(ent));
+	ent.model = model;
+	ent.colormap = vid.colormap;
+	ent.skinnum = baseline->skinnum;
+	ent.frame = baseline->frame;
+	VectorCopy(baseline->origin, ent.origin);
+	VectorCopy(baseline->angles, ent.angles);
+	CL_SetEntityAppearance(&ent, baseline);
+	CL_AddEntity(&ent);
+}
+
+// The scene of a menu's view of the map has a list of its own: the HUD and the statistics
+// use the player's after it.
+static visentlist_t cl_map_visents;
+
+static void CL_SwapMapScene(void)
+{
+	visentlist_t scene = cl_visents;
+
+	cl_visents = cl_map_visents;
+	cl_map_visents = scene;
+}
+
+// The map's doors, lifts and the like where they were when it was entered, which tells
+// nothing about where they are now.
+void CL_BeginMapScene(void)
+{
+	int i;
+
+	CL_SwapMapScene();
+	if (cl_visents.count > 0) {
+		memset(cl_visents.list, 0, sizeof(cl_visents.list[0]) * cl_visents.count);
+	}
+	memset(cl_visents.typecount, 0, sizeof(cl_visents.typecount));
+	cl_visents.count = 0;
+
+	for (i = 1; i < CL_MAX_EDICTS; i++) {
+		// CL_ParseSpawnBaseline2 also stores replacement deltas in this form.
+		CL_AddMapEntity(&cl_entities[i].baseline);
+	}
+}
+
+void CL_EndMapScene(void)
+{
+	CL_SwapMapScene();
+}
+
+void CL_FreeScenes(void)
+{
+	Q_free(cl_visents.list);
+	cl_visents.capacity = 0;
+	Q_free(cl_map_visents.list);
+	memset(&cl_map_visents, 0, sizeof(cl_map_visents));
+}
+
 // NUM_DLIGHTTYPES - this constant not used here, but help u find dynamic light related code if u change something
 static dlighttype_t dl_colors[] = {lt_red, lt_blue, lt_redblue, lt_green, lt_redgreen, lt_bluegreen, lt_white};
 static int dl_colors_cnt = sizeof(dl_colors) / sizeof(dl_colors[0]);
@@ -1632,29 +1722,7 @@ void CL_LinkPacketEntities(void)
 				VectorInterpolate(cent->old_origin, lerp, cent->current.origin, ent.origin);
 			}
 		}
-#if defined(FTE_PEXT_SCALE)
-		// 1/16 units, 0 (unset) stays 0 which the renderer treats as unscaled.
-		ent.scale = state->scale / 16.0f;
-#endif
-#if defined(FTE_PEXT_TRANS)
-		// set trans, 0 and 255 are both opaque, represented by alpha 0.
-		ent.alpha = state->trans == 255 ? 0.0f : (float)state->trans / 254.0f;
-#endif
-#if defined(FTE_PEXT_COLOURMOD)
-		// colourmod 0 is unset, 32 (1.0) incurs no color change
-		if ((state->colourmod[0] > 0 || state->colourmod[1] > 0 || state->colourmod[2] > 0) &&
-			!(state->colourmod[0] == 32 && state->colourmod[1] == 32 && state->colourmod[2] == 32))
-		{
-			ent.r_modelcolor[0] = ((float) state->colourmod[0] * 8.0f) / 256.0f;
-			ent.r_modelcolor[1] = ((float) state->colourmod[1] * 8.0f) / 256.0f;
-			ent.r_modelcolor[2] = ((float) state->colourmod[2] * 8.0f) / 256.0f;
-			ent.renderfx |= RF_FORCECOLOURMOD;
-		}
-		else
-		{
-			ent.renderfx &= ~RF_FORCECOLOURMOD;
-		}
-#endif
+		CL_SetEntityAppearance(&ent, state);
 
 		if (ent.model->flags & EF_ROTATE)
 		{

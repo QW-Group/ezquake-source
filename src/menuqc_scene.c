@@ -62,6 +62,9 @@ static struct {
 	texture_ref *skins;
 	int numentities;
 	int maxentities; // room in the three arrays
+	qbool cleared; // clearscene was called
+	mapview_t map; // the map behind the menu, drawn with the next frame
+	qbool map_wanted;
 	qbool one_argument_warned;
 
 	// Word offsets of the fields the builtins use, -1 when the module has none.
@@ -186,6 +189,7 @@ static void MenuQC_Clearscene(void)
 	menuqc_view_t *v = &s_scene.view;
 
 	s_scene.numentities = 0;
+	s_scene.cleared = true;
 	memset(v, 0, sizeof(*v));
 	v->size[0] = vid.width;
 	v->size[1] = vid.height;
@@ -349,10 +353,55 @@ static void MenuQC_ViewFov(menuqc_view_t *v)
 	}
 }
 
+// Far outside any map.
+#define MENUQC_MAX_MAP_ORIGIN 1000000
+
+/*
+ The 3D view is drawn before m_draw, so the map comes with the next frame. The camera is
+ free of the player's, so only the map itself is drawn, see SCR_RenderMapView.
+*/
+static qbool MenuQC_WantMap(const menuqc_view_t *v)
+{
+	int i;
+
+	if (!s_scene.cleared || !v->drawworld || !v->perspective || MenuQC_DrawBlocked()) {
+		return false;
+	}
+	if (cls.state != ca_active || !cl.worldmodel || CL_MultiviewEnabled() || !isfinite(v->fov[1])) {
+		return false;
+	}
+	for (i = 0; i < 3; i++) {
+		// not a number fails it too
+		if (!(fabs(v->origin[i]) <= MENUQC_MAX_MAP_ORIGIN) || !isfinite(v->angles[i])) {
+			return false;
+		}
+	}
+	for (i = 0; i < 3; i++) {
+		s_scene.map.origin[i] = v->origin[i];
+		s_scene.map.angles[i] = fmod(v->angles[i], 360);
+	}
+	s_scene.map.fov_y = v->fov[1];
+	s_scene.map.hud = v->enginesbar;
+	s_scene.map_wanted = true;
+	return true;
+}
+
+const mapview_t *MenuQC_TakeMapView(void)
+{
+	qbool wanted = s_scene.map_wanted;
+
+	s_scene.map_wanted = false;
+	return wanted && !CL_MultiviewEnabled() ? &s_scene.map : NULL;
+}
+
 /*
  void() renderscene = #304
  Draws the entities added since clearscene, outside m_draw nothing. The view
- keeps what renderscene worked out: the fovs and the distances.
+ keeps what renderscene worked out: the fovs and the distances. With
+ VF_DRAWWORLD set the map the player is on is drawn behind the menu from this
+ camera, over the whole screen, and without the player's HUD unless
+ VF_DRAWENGINESBAR is set too. The view is as high as VF_FOVY, its width follows
+ from the screen. VF_DRAWWORLD then reads 0 if the map can't be drawn.
 */
 static void MenuQC_Renderscene(void)
 {
@@ -370,8 +419,7 @@ static void MenuQC_Renderscene(void)
 			v->maxdist = 0;
 		}
 	}
-	// A menu scene never has the world.
-	v->drawworld = false;
+	v->drawworld = MenuQC_WantMap(v);
 
 	if (MenuQC_DrawBlocked() || !s_scene.numentities) {
 		return;

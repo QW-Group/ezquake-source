@@ -66,7 +66,6 @@ void SCR_Draw_ShowNick(void);
 void SCR_DrawQTVBuffer(void);
 void SCR_DrawFPS(void);
 void SCR_DrawSpeed(void);
-qbool V_PreRenderView(void);
 
 static void SCR_DrawDamageIndicators(void);
 void SCR_SetupDamageIndicators(void);
@@ -758,7 +757,13 @@ static void SCR_DrawElements(void)
 	{
 		SCR_UpdateCursor();
 
-		if( !(!scr_menudrawhud.integer && (m_state != m_none)) || (!scr_menudrawhud.integer && (m_state == m_proxy)) )
+		// A menu's view of the map has the HUD of the player only if it is asked for.
+		if (r_refdef2.map_no_hud) {
+			if (!scr_notifyalways.integer) {
+				Con_ClearNotify();
+			}
+		}
+		else if( !(!scr_menudrawhud.integer && (m_state != m_none)) || (!scr_menudrawhud.integer && (m_state == m_proxy)) )
 		{
 			if (cl.intermission == 1) {
 				Sbar_IntermissionOverlay();
@@ -938,8 +943,43 @@ qbool SCR_UpdateScreenPrePlayerView (void)
 	return true;
 }
 
+// The map as a menu asked to see it. The camera may be anywhere, so nothing is drawn that a
+// player could look for: no entities but the map's own at their first place and the server's
+// static ones, the torches, no particles, and no dynamic lights, which would show on the walls.
+static void SCR_RenderMapView(const mapview_t *map)
+{
+	unsigned int dlights[sizeof(cl_dlight_active) / sizeof(cl_dlight_active[0])];
+
+	memcpy(dlights, cl_dlight_active, sizeof(dlights));
+	memset(cl_dlight_active, 0, sizeof(dlights));
+	if (V_PreRenderView(map)) {
+		R_SetupFrame();
+		// neither the player's screen flashes
+		v_blend[3] = 0;
+		CL_BeginMapScene();
+		renderer.PreRenderView();
+		R_RenderView();
+		CL_EndMapScene();
+		V_RestoreMapView();
+		memcpy(cl_dlight_active, dlights, sizeof(dlights));
+
+		// The server's module goes on as usual, its renderscene draws nothing.
+		if (CSQC_Client_SceneActive()) {
+			CSQC_Client_BeginScene();
+			CSQC_Client_Update();
+			// its camera is the view of this frame, but its tint isn't for the map
+			R_CSQC_ApplyModuleView();
+			v_blend[3] = 0;
+		}
+		V_RestorePlayer();
+		return;
+	}
+	memcpy(cl_dlight_active, dlights, sizeof(dlights));
+}
+
 void SCR_UpdateScreenPlayerView(int flags)
 {
+	const mapview_t *map = NULL;
 	qbool draw_2d = !(flags & UPDATESCREEN_3D_ONLY);
 	qbool draw_3d = !(flags & UPDATESCREEN_2D_ONLY);
 
@@ -953,7 +993,14 @@ void SCR_UpdateScreenPlayerView(int flags)
 
 		R_BeginRendering(&glx, &gly, &glwidth, &glheight);
 
-		if (V_PreRenderView()) {
+		map = MenuQC_TakeMapView();
+		if (map) {
+			SCR_RenderMapView(map);
+			if (flags & UPDATESCREEN_POSTPROCESS) {
+				R_PostProcessScene();
+			}
+		}
+		else if (V_PreRenderView(NULL)) {
 			R_SetupFrame();
 
 			// Under takeover CSQC_UpdateView runs here and #304 renderscene calls
@@ -992,7 +1039,9 @@ void SCR_UpdateScreenPlayerView(int flags)
 		R_PolyBlend();
 
 		// draw any areas not covered by the refresh
-		SCR_TileClear();
+		if (!map) {
+			SCR_TileClear();
+		}
 	}
 }
 
@@ -1036,7 +1085,7 @@ void SCR_UpdateScreenHudOnly(void)
 {
 	if (r_drawhud.integer) {
 		R_TraceEnterNamedRegion("HUD");
-		if (scr_newHud.value != 1) {
+		if (scr_newHud.value != 1 && !r_refdef2.map_no_hud) {
 			SCR_DrawNewHudElements();
 		}
 
@@ -1300,7 +1349,7 @@ static void SCR_DrawDamageIndicators(void)
 {
 	int i;
 
-	if (cl.intermission || !scr_damage_floating.integer) {
+	if (cl.intermission || !scr_damage_floating.integer || r_refdef2.map_only) {
 		return;
 	}
 

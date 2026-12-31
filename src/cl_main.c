@@ -1387,8 +1387,7 @@ void CL_ClearState (void)
 
 	CL_ClearTEnts ();
 	CL_ClearScene ();
-	Q_free(cl_visents.list);
-	cl_visents.capacity = 0;
+	CL_FreeScenes();
 
 	CL_ClearPredict();
 
@@ -3172,8 +3171,7 @@ void CL_Shutdown (void)
 	CL_Disconnect();
 	MenuQC_Shutdown();
 	CL_HTTP_Shutdown();
-	Q_free(cl_visents.list);
-	cl_visents.capacity = 0;
+	CL_FreeScenes();
 	PScript_Shutdown();
 	SList_Shutdown();
 	CDAudio_Shutdown();

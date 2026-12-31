@@ -108,7 +108,7 @@ void SCR_SetupAutoID(void)
 
 	autoid_count = 0;
 
-	if (!scr_autoid.value) {
+	if (!scr_autoid.value || r_refdef2.map_only) {
 		return;
 	}
 

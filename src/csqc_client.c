@@ -2368,6 +2368,11 @@ void CSQC_Client_DrawViewModels(void)
 void CSQC_Client_RenderScene(void)
 {
 	s_scene_rendered = true;
+	// A menu's view of the map was drawn instead.
+	if (r_refdef2.map_only) {
+		R_CSQC_ResetCull();
+		return;
+	}
 	// Derive the render/cull view from r_refdef (the module camera) here too: if
 	// the module never called addentities, R_CSQC_BeginCull has not run.
 	R_CSQC_ApplyModuleView();
