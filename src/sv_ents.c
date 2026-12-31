@@ -48,7 +48,8 @@ void SV_RD_FromLegacy(rd_entity_state_t *to, const entity_state_t *from)
 	to->trans = from->trans ? from->trans : 255;
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-	if (from->colourmod[0] || from->colourmod[1] || from->colourmod[2])
+	// A missing baseline has no model. Keep the RD defaults in that case.
+	if (from->modelindex)
 		memcpy(to->colourmod, from->colourmod, sizeof(to->colourmod));
 #endif
 }
@@ -770,9 +771,7 @@ static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_
 #endif
 
 #ifdef U_FTE_COLOURMOD
-	if ((to->colourmod[0] != from->colourmod[0] ||
-	     to->colourmod[1] != from->colourmod[1] ||
-	     to->colourmod[2] != from->colourmod[2]) && (fte_extensions & FTE_PEXT_COLOURMOD)) {
+	if ((fte_extensions & FTE_PEXT_COLOURMOD) && !VectorCompare(to->colourmod, from->colourmod)) {
 		evenmorebits |= U_FTE_COLOURMOD;
 	}
 #endif
@@ -872,13 +871,12 @@ static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_
 
 void SV_WriteSpawnDelta(client_t *client, sizebuf_t *msg, int command, const entity_state_t *state)
 {
-	entity_state_t from = { 0 };
 	entity_state_t to = *state;
 	sv_delta_mode_t mode = command == svc_fte_spawnstatic2 ? SV_DELTA_STATIC : SV_DELTA_ADD;
 	int start = msg->cursize;
 
 	MSG_WriteByte(msg, command);
-	if (!SV_WriteDelta(client, &from, &to, msg, mode)) {
+	if (!SV_WriteDelta(client, &null_entity_state, &to, msg, mode)) {
 		// Skip the command too if the client cannot receive this delta.
 		msg->cursize = start;
 	}
@@ -945,12 +943,11 @@ static void SV_AllocEntityHistory(client_t *client, int max_entities)
 
 static const entity_state_t *SV_LegacyBaselineForClient(const client_t *client, int number)
 {
-	static const entity_state_t empty = { 0 };
 	const entity_state_t *baseline = &EDICT_NUM(number)->e.baseline;
 
 	// Classic prespawn omits baselines whose model does not fit in a byte.
-	if (baseline->modelindex >= 256 && SV_UsesClassicLimits(client)) {
-		return &empty;
+	if (!baseline->modelindex || (baseline->modelindex >= 256 && SV_UsesClassicLimits(client))) {
+		return &null_entity_state;
 	}
 	return baseline;
 }
@@ -1112,7 +1109,6 @@ static unsigned short SV_RD_ParticleEffect(float effect)
 /* Build the base RD representation from ordinary server entity fields. */
 static void SV_RD_BuildEntityState(rd_entity_state_t *state, edict_t *ent, int number, client_t *client)
 {
-	int i;
 	MSG_RD_InitState(state);
 	state->number = number;
 	VectorCopy(ent->v->origin, state->origin);
@@ -1149,13 +1145,7 @@ static void SV_RD_BuildEntityState(rd_entity_state_t *state, edict_t *ent, int n
 	}
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-	if (ent->xv.colourmod[0] || ent->xv.colourmod[1] || ent->xv.colourmod[2]) {
-		for (i = 0; i < 3; ++i) {
-			state->colourmod[i] = bound(0, (int)(ent->xv.colourmod[i] * 32), 255);
-		}
-	}
-#else
-	(void)i;
+	SV_EdictColourMod(ent, state->colourmod);
 #endif
 	// FTE's .traileffectnum and .emiteffectnum: particleeffectnum indices
 	// that clients with the names draw along the entity's path or at it.
@@ -1805,6 +1795,23 @@ int SV_EdictTrans(edict_t *ent)
 	return (alpha < 1.0f / 254.0f) ? 1 : (int)(alpha * 254);
 }
 
+#ifdef FTE_PEXT_COLOURMOD
+// QC uses the zero vector for no tint. On the wire a multiplier of 1 is 32.
+void SV_EdictColourMod(const edict_t *ent, byte colourmod[3])
+{
+	int i;
+
+	if (VectorCompare(ent->xv.colourmod, vec3_origin)) {
+		VectorCopy(null_entity_state.colourmod, colourmod);
+		return;
+	}
+
+	for (i = 0; i < 3; ++i) {
+		colourmod[i] = (byte)boundf(0, ent->xv.colourmod[i] * 32, 255);
+	}
+}
+#endif
+
 /* Shared player fields; live callers retain their recipient-specific omissions. */
 static void SV_RD_BuildPlayerFields(rd_entity_state_t *state, edict_t *ent, client_t *player, int pm)
 {
@@ -2451,12 +2458,7 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 			state->trans = SV_EdictTrans(ent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-			if (ent->xv.colourmod[0] != 1.0f && ent->xv.colourmod[1] != 1.0f && ent->xv.colourmod[2] != 1.0f)
-			{
-				state->colourmod[0] = bound(0, ent->xv.colourmod[0] * (256.0f / 8.0f), 255);
-				state->colourmod[1] = bound(0, ent->xv.colourmod[1] * (256.0f / 8.0f), 255);
-				state->colourmod[2] = bound(0, ent->xv.colourmod[2] * (256.0f / 8.0f), 255);
-			}
+			SV_EdictColourMod(ent, state->colourmod);
 #endif
 		}
 	} // server flash

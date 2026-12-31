@@ -203,9 +203,7 @@ static void SV_CreateBaseline (void)
 		svent->e.baseline.trans = SV_EdictTrans(svent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-		svent->e.baseline.colourmod[0] = bound(0, svent->xv.colourmod[0] * (256.0f / 8.0f), 255);
-		svent->e.baseline.colourmod[1] = bound(0, svent->xv.colourmod[1] * (256.0f / 8.0f), 255);
-		svent->e.baseline.colourmod[2] = bound(0, svent->xv.colourmod[2] * (256.0f / 8.0f), 255);
+		SV_EdictColourMod(svent, svent->e.baseline.colourmod);
 #endif
 
 	}

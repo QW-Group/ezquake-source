@@ -529,6 +529,9 @@ void SV_ProcessSendFlags (client_t *c);
 void SV_CleanupEnts (void);
 #endif
 int SV_EdictTrans(edict_t *ent);
+#ifdef FTE_PEXT_COLOURMOD
+void SV_EdictColourMod(const edict_t *ent, byte colourmod[3]);
+#endif
 
 // a client can leave the server in one of four ways:
 // dropping properly by quiting or disconnecting
