@@ -2960,7 +2960,8 @@ static qbool CSQC_Client_CsprogsDlValid(const char *csprogs, const char *endptr)
 // the next request, and including it would deadlock the drain.
 static qbool CSQC_Client_TransferActive(void)
 {
-	return cls.download != NULL || cls.downloadrequested || s_dl.dl_inflight || s_dl.csprogs_dl_pending;
+	return cls.downloadmethod != DL_NONE || cls.download != NULL || cls.downloadrequested
+		|| s_dl.dl_inflight || s_dl.csprogs_dl_pending;
 }
 
 qbool CSQC_Client_DownloadInProgress(void)
@@ -2988,6 +2989,14 @@ void CSQC_Client_DownloadFinished(const char *finished)
 	s_dl.dl_inflight = false;
 	s_dl.dl_inflight_time = 0;
 	s_dl.dl_inflight_localname[0] = 0;
+}
+
+// Direct requests and queued transfers can both use a QTV stream that
+// negotiated downloads. Ordinary demo playback has no download channel.
+static qbool CSQC_Client_DownloadAllowed(void)
+{
+	return cls.state >= ca_connected && (!cls.demoplayback
+		|| (cls.mvdplayback == QTV_PLAYBACK && (cls.qtv_ezquake_ext & QTV_EZQUAKE_EXT_DOWNLOAD)));
 }
 
 /*
@@ -3020,7 +3029,7 @@ static qbool CSQC_Client_DownloadWanted(const char *name)
 
 int CSQC_Client_RequestDownload(const char *name)
 {
-	if (!name || !name[0]) {
+	if (!name || !name[0] || !CSQC_Client_DownloadAllowed()) {
 		return 1;
 	}
 
@@ -3033,14 +3042,6 @@ int CSQC_Client_RequestDownload(const char *name)
 	if (CSQC_Client_TransferActive()) {
 		CSQC_Client_QueueDownload(name);
 		return 0;
-	}
-	if (cls.state < ca_connected) {
-		return 1;
-	}
-	// Demo playback has no downloads, except QTV playback that negotiated the
-	// ezquake download extension (CL_CheckOrDownloadFile handles that branch).
-	if (cls.demoplayback && !(cls.mvdplayback == QTV_PLAYBACK && (cls.qtv_ezquake_ext & QTV_EZQUAKE_EXT_DOWNLOAD))) {
-		return 1;
 	}
 
 	if (CL_CheckOrDownloadFile((char *)name)) {
@@ -3073,8 +3074,8 @@ void CSQC_Client_FlushDownloadQueue(void)
 {
 	char name[MAX_QPATH];
 
-	// A request sent but never answered (server refused, lost datagram) must not
-	// wedge the queue forever: the engine only clears cls.download on completion.
+	// Expire CSQC tracking, but keep queued files until the engine releases
+	// the download slot. A late first block still belongs to the old request.
 	if (s_dl.dl_inflight && !cls.download && Sys_DoubleTime() - s_dl.dl_inflight_time > CSQC_DL_INFLIGHT_TIMEOUT) {
 		cls.downloadrequested = false;
 		CSQC_Client_DownloadFinished(NULL);
@@ -3083,7 +3084,7 @@ void CSQC_Client_FlushDownloadQueue(void)
 	if (CSQC_Client_TransferActive() || s_dl_queue_count <= 0) {
 		return;
 	}
-	if (cls.state < ca_connected || cls.demoplayback) {
+	if (!CSQC_Client_DownloadAllowed()) {
 		return;
 	}
 
