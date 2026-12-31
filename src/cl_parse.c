@@ -743,14 +743,13 @@ void VWepModel_NextDownload (void)
 // Set when Map_NextDownload has checked for the map, so the models skip it.
 static qbool map_checked;
 
-static cmodel_t *CL_ExternalClipModel(int index)
+static cmodel_t *CL_ExternalClipModel(model_t *model, int index)
 {
-	model_t *model = cl.model_precache[index];
-	const char *name = cl.model_name[index];
+	const char *name = model->name;
 
 #ifndef CLIENTONLY
 	// A local reconnect keeps the server's hunk and its precached hulls.
-	if (com_serveractive && sv.model_precache[index] && !strcmp(sv.model_precache[index], name)) {
+	if (index > 1 && com_serveractive && sv.model_precache[index] && !strcmp(sv.model_precache[index], name)) {
 		// A CSQC slot may already refer to this model by a negative index.
 		if (!model->external_clipmodel) {
 			model->external_clipmodel = sv.models[index];
@@ -772,31 +771,36 @@ void CL_PrecacheModelCollision(int index)
 	model_t *model;
 	int num;
 
-	if (index <= 1 || index >= MAX_MODELS || !cl.clipmodels[1]) {
+	if (index == 0 || index == 1 || index >= MAX_MODELS || !cl.clipmodels[1]) {
 		return;
 	}
 	// A slot may have lost its old hull, even if the new model is missing.
-	if (CL_RD_Valid()) {
+	if (index > 0 && CL_RD_Valid()) {
 		PScript_InvalidateTraceEntities();
 	}
-	model = cl.model_precache[index];
+	model = CSQC_Client_ModelForIndex(index);
 	if (!model || model->needload || model->type == mod_unknown) {
 		return; // Missing downloads and invalid-file stubs have no collision model.
 	}
-	name = cl.model_name[index];
-	if (name[0] == '*') {
+	name = model->name;
+	if (index > 0 && name[0] == '*') {
 		num = atoi(name + 1);
 		if (!cl.clipmodels[index] && num > 0 && num < CM_NumInlineModels()) {
 			cl.clipmodels[index] = CM_InlineModel((char *)name);
 		}
 		return;
 	}
-	if (!(cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
-		|| cl.external_clipmodels[index] || strcasecmp(COM_FileExtension(name), "bsp")) {
+	if (!(cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) || strcasecmp(COM_FileExtension(name), "bsp")) {
 		return;
 	}
-	// A rendered MD3 replacement may still use the original BSP's collision hulls.
-	cl.external_clipmodels[index] = CL_ExternalClipModel(index);
+	if (index < 0) {
+		// The server reused its slot before the download finished. Only the
+		// CSQC model still needs the hull, even for an MD3 replacement.
+		CL_ExternalClipModel(model, index);
+	}
+	else if (!cl.external_clipmodels[index]) {
+		cl.external_clipmodels[index] = CL_ExternalClipModel(model, index);
+	}
 }
 
 void Model_NextDownload (void) 

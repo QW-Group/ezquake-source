@@ -423,19 +423,27 @@ static int s_wire_model_count;
 static char s_module_sound_names[CSQC_MAX_MODULE_SOUNDS][MAX_QPATH];
 static int s_module_sound_count;
 
-// Returns true when the name is already known or can be added without exceeding the
-// cap; false means "treat as a stub / skip".
-qbool CSQC_Client_AllowWireModelName(const char *name)
+static qbool CSQC_Client_KnownWireModel(const char *name)
 {
 	int i;
 
-	if (!name || !name[0] || strlen(name) >= MAX_QPATH) {
-		return false;
-	}
 	for (i = 0; i < s_wire_model_count; i++) {
 		if (!strcmp(s_wire_model_names[i], name)) {
 			return true;
 		}
+	}
+	return false;
+}
+
+// Returns true when the name is already known or can be added without exceeding the
+// cap; false means "treat as a stub / skip".
+qbool CSQC_Client_AllowWireModelName(const char *name)
+{
+	if (!name || !name[0] || strlen(name) >= MAX_QPATH) {
+		return false;
+	}
+	if (CSQC_Client_KnownWireModel(name)) {
+		return true;
 	}
 	if (s_wire_model_count >= CSQC_MAX_WIRE_MODELS) {
 		return false;
@@ -2511,7 +2519,13 @@ int CSQC_Client_ModelIndex(const char *name)
 	R_KeepAliasModel(m, r_alias_keeper_csqc);
 	strlcpy(s_modelnames[s_nmodels], name, MAX_QPATH);
 	s_models[s_nmodels] = m;
-	return -(++s_nmodels);
+	idx = -(++s_nmodels);
+	// The download may have finished after slot reuse but before CSQC
+	// registered the model. There was no matching slot to fill at the time.
+	if (m && CSQC_Client_KnownWireModel(name)) {
+		CL_PrecacheModelCollision(idx);
+	}
+	return idx;
 }
 
 // A module's float as a model index; 0 (no model) when it is outside both index ranges.
@@ -2620,6 +2634,11 @@ void CSQC_Client_ModelDownloadFinished(const char *downloadname)
 		}
 		s_models[i] = Mod_ForNameTolerant(s_modelnames[i], false);
 		R_KeepAliasModel(s_models[i], r_alias_keeper_csqc);
+		// If the server replaced this model during the transfer, the loop below
+		// can no longer fill the shared hull for its stable negative index.
+		if (CSQC_Client_KnownWireModel(raw) && !CSQC_Client_ServerModelIndex(raw)) {
+			CL_PrecacheModelCollision(-(i + 1));
+		}
 	}
 
 	// Server precache (#77 / svc_precache): refill cl.model_precache for a matching
