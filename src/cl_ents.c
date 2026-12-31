@@ -1004,7 +1004,7 @@ void CL_SetupPacketEntity (int number, entity_state_t *state, qbool changed) {
 }
 
 //Can go from either a baseline or a previous packet_entity
-void CL_ParseDelta (entity_state_t *from, entity_state_t *to, int bits) {
+void CL_ParseDelta (const entity_state_t *from, entity_state_t *to, int bits) {
 	int i;
 #ifdef PROTOCOL_VERSION_FTE
 	int morebits;
@@ -1140,11 +1140,9 @@ void CL_ParseDelta (entity_state_t *from, entity_state_t *to, int bits) {
 
 void FlushEntityPacket (void) {
 	int word;
-	entity_state_t olde, newe;
+	entity_state_t newe;
 
 	Com_DPrintf ("FlushEntityPacket\n");
-
-	memset (&olde, 0, sizeof(olde));
 
 	cl.delta_sequence = 0;
 	cl.frames[cls.netchan.incoming_sequence & UPDATE_MASK].invalid = true;
@@ -1160,7 +1158,7 @@ void FlushEntityPacket (void) {
 		if (!word)
 			break;	// done
 
-		CL_ParseDelta (&olde, &newe, word);
+		CL_ParseDelta (&null_entity_state, &newe, word);
 	}
 }
 
@@ -1641,9 +1639,7 @@ void CL_LinkPacketEntities(void)
 		ent.alpha = state->trans == 255 ? 0.0f : (float)state->trans / 254.0f;
 #endif
 #if defined(FTE_PEXT_COLOURMOD)
-		// colourmod 0 is unset, 32 (1.0) incurs no color change
-		if ((state->colourmod[0] > 0 || state->colourmod[1] > 0 || state->colourmod[2] > 0) &&
-			!(state->colourmod[0] == 32 && state->colourmod[1] == 32 && state->colourmod[2] == 32))
+		if (!VectorCompare(state->colourmod, null_entity_state.colourmod))
 		{
 			ent.r_modelcolor[0] = ((float) state->colourmod[0] * 8.0f) / 256.0f;
 			ent.r_modelcolor[1] = ((float) state->colourmod[1] * 8.0f) / 256.0f;

@@ -515,7 +515,6 @@ static int CL_WriteSoundListChunk(sizebuf_t *buf, int cursor)
 
 static qbool CL_WriteDemoSpawnDelta(sizebuf_t *buf, int command, entity_state_t *state)
 {
-	entity_state_t from = { 0 };
 	msg_delta_mode_t mode = command == svc_fte_spawnstatic2 ? MSG_DELTA_STATIC : MSG_DELTA_ENTITY;
 	int start = buf->cursize;
 
@@ -524,7 +523,7 @@ static qbool CL_WriteDemoSpawnDelta(sizebuf_t *buf, int command, entity_state_t 
 	}
 
 	MSG_WriteByte(buf, command);
-	MSG_WriteDeltaEntity(&from, state, buf, true, mode, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
+	MSG_WriteDeltaEntity(&null_entity_state, state, buf, true, mode, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
 	// Missing extensions can make the encoder skip the entity. Undo the command too.
 	if (buf->cursize == start + 1) {
 		buf->cursize = start;
@@ -536,6 +535,7 @@ static qbool CL_WriteDemoSpawnDelta(sizebuf_t *buf, int command, entity_state_t 
 static void CL_WriteDemoStaticEntity(sizebuf_t *buf, const entity_t *ent, int modelindex, int index)
 {
 	int j;
+	qbool colourmod = false;
 
 	if (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
 		const rd_entity_state_t *raw = CL_RD_Static(index);
@@ -548,13 +548,23 @@ static void CL_WriteDemoStaticEntity(sizebuf_t *buf, const entity_t *ent, int mo
 		return;
 	}
 
-	if (modelindex > 255 || ent->alpha != 0) {
-		entity_state_t to = { 0 };
+#ifdef FTE_PEXT_COLOURMOD
+	colourmod = (cls.fteprotocolextensions & FTE_PEXT_COLOURMOD) && (ent->renderfx & RF_FORCECOLOURMOD);
+#endif
+	if (modelindex > 255 || ent->alpha != 0 || colourmod) {
+		entity_state_t to = null_entity_state;
 		to.modelindex = modelindex;
 		to.frame = ent->frame;
 		to.skinnum = ent->skinnum;
 		// Invert CL_ParseStatic's conversion from the legacy transparency byte.
 		to.trans = Q_rint(ent->alpha * 254.0f);
+#ifdef FTE_PEXT_COLOURMOD
+		if (colourmod) {
+			for (j = 0; j < 3; ++j) {
+				to.colourmod[j] = Q_rint(ent->r_modelcolor[j] * 32);
+			}
+		}
+#endif
 		VectorCopy(ent->origin, to.origin);
 		VectorCopy(ent->angles, to.angles);
 		if (CL_WriteDemoSpawnDelta(buf, svc_fte_spawnstatic2, &to) || modelindex > 255) {
@@ -582,7 +592,7 @@ static qbool CL_HasDemoBaseline(int entity, const entity_state_t *state)
 	}
 
 	// CL_ClearState sets the entity number even for unused baselines.
-	memset(&empty, 0, sizeof(empty));
+	memcpy(&empty, &null_entity_state, sizeof(empty));
 	empty.number = state->number;
 	return memcmp(state, &empty, sizeof(empty)) != 0;
 }
@@ -590,6 +600,7 @@ static qbool CL_HasDemoBaseline(int entity, const entity_state_t *state)
 static void CL_WriteDemoBaseline(sizebuf_t *buf, int entity, const entity_state_t *state)
 {
 	int j;
+	qbool colourmod = false;
 
 	if (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
 		const rd_client_entity_t *raw = CL_RD_Baseline(entity);
@@ -604,8 +615,12 @@ static void CL_WriteDemoBaseline(sizebuf_t *buf, int entity, const entity_state_
 
 	if ((unsigned)state->modelindex >= MAX_MODELS)
 		return;
-	// Packet entities can inherit transparency from the baseline without sending it again.
-	if (state->modelindex > 255 || state->trans) {
+	// Packet entities can inherit transparency and colour from the baseline.
+#ifdef FTE_PEXT_COLOURMOD
+	colourmod = (cls.fteprotocolextensions & FTE_PEXT_COLOURMOD)
+		&& !VectorCompare(state->colourmod, null_entity_state.colourmod);
+#endif
+	if (state->modelindex > 255 || state->trans || colourmod) {
 		entity_state_t to = *state;
 		if (!entity) {
 			return;
