@@ -745,15 +745,13 @@ static void PScript_AddDecals(void *vctx, vec3_t *points, size_t numtris)
 // Spawns a decal of ptype clipped to the surfaces around center, size units
 // across, at most PSCRIPT_MAX_DECALSIZE. normal points out of the surface;
 // randomslot picks a random atlas slot. entnum is the brush entity
-// PScript_TraceLine found the surface on, 0 for the world: the decal is
-// clipped to the entity's model and moves with it, or to the world when the
-// entity has gone since.
+// PScript_TraceLine hit, or 0 for the world. Entity decals move with the model.
 void PScript_SpawnClippedDecal(pscript_type_t *ptype, vec3_t center, vec3_t normal, float size, qbool randomslot, int entnum)
 {
 	static const vec3_t seed = { 0.5f, 0.5f, 0.5f };
 	static const vec3_t altseed = { 0.5f, 0.5f, 0.431f };
 	pscript_decalctx_t ctx;
-	model_t *mod = NULL;
+	model_t *mod;
 	vec3_t origin;
 
 	if (!(size > 0) || !pscript_free_decals) {
@@ -762,15 +760,16 @@ void PScript_SpawnClippedDecal(pscript_type_t *ptype, vec3_t center, vec3_t norm
 	size = min(size, PSCRIPT_MAX_DECALSIZE);
 
 	ctx.ptype = ptype;
-	ctx.entity = 0;
+	ctx.entity = entnum;
 	ctx.modelindex = 0;
 	if (entnum) {
 		mod = PScript_TraceEntityModel(entnum, origin, &ctx.modelindex);
-	}
-	if (mod) {
-		// Entities are traced unrotated, so only the centre moves to their
-		// space.
-		ctx.entity = entnum;
+		// An MD3 replacement can have a BSP hull but no brush surfaces.
+		// Projecting onto the world would leave a mark behind the entity.
+		if (!mod) {
+			return;
+		}
+		// Entities are traced unrotated, so only the centre moves to their space.
 		VectorSubtract(center, origin, ctx.center);
 	}
 	else {
