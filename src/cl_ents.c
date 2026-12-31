@@ -1943,7 +1943,6 @@ void CL_ParsePlayerinfo (void)
 	player_info_t *info;
 	player_state_t *state;
 
-	player_state_t *prevstate, dummy;
 	int num, i;
 
 	extern void TP_ParsePlayerInfo(player_state_t *, player_state_t *, player_info_t *info);
@@ -1958,18 +1957,18 @@ void CL_ParsePlayerinfo (void)
 
 	if (cls.mvdplayback)
 	{
-		if (!cl.parsecount || cent->sequence > cl.parsecount || cl.parsecount - cent->sequence >= UPDATE_BACKUP - 1)
-	 	{
-			memset(&dummy, 0, sizeof(dummy));
-			dummy.pm_type = PM_SPECTATOR; // so camera able to fly
-			prevstate = &dummy;
+		// CL_ClearState zeroes frame 0. Further MVD records at the same
+		// timestamp update that slot in place, including during QTV signon.
+		if (cent->sequence > cl.parsecount || cl.parsecount - cent->sequence >= UPDATE_BACKUP - 1) {
+			memset(state, 0, sizeof(*state));
+			state->pm_type = PM_SPECTATOR;
 		}
-		else
-		{
-			prevstate = &cl.frames[cent->sequence & UPDATE_MASK].playerstate[num];
+		else if (cent->sequence != cl.parsecount) {
+			*state = cl.frames[cent->sequence & UPDATE_MASK].playerstate[num];
 		}
-
-		memcpy(state, prevstate, sizeof(player_state_t));
+		else if (!cl.parsecount) {
+			state->pm_type = PM_SPECTATOR;
+		}
 #ifdef FTE_PEXT_TRANS
 		state->alpha = 255; // Legacy MVD playerinfo has no alpha field.
 #endif
