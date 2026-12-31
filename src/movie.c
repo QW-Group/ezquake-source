@@ -150,7 +150,9 @@ static void Movie_Start(double _time)
 			strlcpy (image_ext, "tga", sizeof (image_ext));
 		}
 		movie_is_capturing = true;
-		WAVCaptureStart ();
+		if (shw) { // NULL with -nosound or without an audio device
+			WAVCaptureStart ();
+		}
 	}
 	movie_real_start_time = Sys_DoubleTime ();
 }

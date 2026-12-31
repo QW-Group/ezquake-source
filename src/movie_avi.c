@@ -243,7 +243,7 @@ qbool Capture_Open (char *filename)
 	m_file = NULL;
 	m_codec_fourcc = 0;
 	m_compressed_video_stream = m_uncompressed_video_stream = m_audio_stream = NULL;
-	m_audio_is_mp3 = (qbool)movie_mp3.value;
+	m_audio_is_mp3 = shw && movie_mp3.value; // no sample rate to encode at without sound
 
 	if (*(fourcc = movie_codec.string) != '0')	// codec fourcc supplied
 	{
