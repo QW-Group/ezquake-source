@@ -314,9 +314,9 @@ int MSG_WriteDeltaUsercmd(sizebuf_t *buf, const usercmd_t *from, const usercmd_t
 }
 
 #ifndef SERVERONLY
-//Writes part of a packetentities message.
-//Can delta from either a baseline or a previous packet_entity
-void MSG_WriteDeltaEntity (entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force, unsigned int fte_extensions, unsigned int mvdsv_extensions)
+// Write a legacy entity delta for packetentities or demo startup.
+void MSG_WriteDeltaEntity (const entity_state_t *from, entity_state_t *to, sizebuf_t *msg, qbool force, msg_delta_mode_t mode,
+	unsigned int fte_extensions, unsigned int mvdsv_extensions)
 {
 	int bits, i;
 #ifdef PROTOCOL_VERSION_FTE
@@ -383,10 +383,11 @@ void MSG_WriteDeltaEntity (entity_state_t *from, entity_state_t *to, sizebuf_t *
 		return;
 	}
 
-	//
-	// write the message
-	//
-	if (!to->number) {
+	// FTE appends unnumbered statics and replaces statics with a matching nonzero ID.
+	if (mode == MSG_DELTA_STATIC) {
+		to->number = 0;
+	}
+	else if (!to->number) {
 		Sys_Error("Unset entity number");
 	}
 

@@ -307,7 +307,8 @@ void CL_WriteDemoEntities (void)
 
 	// Write all the entity changes since last packet entity message.
 	for (ent_index = 0; ent_index < ent_total; ent_index++, ent++) {
-		MSG_WriteDeltaEntity(&cl_entities[ent->number].baseline, ent, &cls.demomessage, true, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
+		MSG_WriteDeltaEntity(&cl_entities[ent->number].baseline, ent, &cls.demomessage, true, MSG_DELTA_ENTITY,
+			cls.fteprotocolextensions, cls.mvdprotocolextensions1);
 	}
 
 	// End of packetentities.
@@ -515,6 +516,7 @@ static int CL_WriteSoundListChunk(sizebuf_t *buf, int cursor)
 static qbool CL_WriteDemoSpawnDelta(sizebuf_t *buf, int command, entity_state_t *state)
 {
 	entity_state_t from = { 0 };
+	msg_delta_mode_t mode = command == svc_fte_spawnstatic2 ? MSG_DELTA_STATIC : MSG_DELTA_ENTITY;
 	int start = buf->cursize;
 
 	if (!(cls.fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2)) {
@@ -522,7 +524,7 @@ static qbool CL_WriteDemoSpawnDelta(sizebuf_t *buf, int command, entity_state_t 
 	}
 
 	MSG_WriteByte(buf, command);
-	MSG_WriteDeltaEntity(&from, state, buf, true, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
+	MSG_WriteDeltaEntity(&from, state, buf, true, mode, cls.fteprotocolextensions, cls.mvdprotocolextensions1);
 	// Missing extensions can make the encoder skip the entity. Undo the command too.
 	if (buf->cursize == start + 1) {
 		buf->cursize = start;
@@ -548,7 +550,6 @@ static void CL_WriteDemoStaticEntity(sizebuf_t *buf, const entity_t *ent, int mo
 
 	if (modelindex > 255 || ent->alpha != 0) {
 		entity_state_t to = { 0 };
-		to.number = 1;
 		to.modelindex = modelindex;
 		to.frame = ent->frame;
 		to.skinnum = ent->skinnum;
@@ -1116,7 +1117,7 @@ static qbool CL_BuildMVDPacketEntities(sizebuf_t *msg)
 		entity_state_t state = packet->entities[i];
 		int start = msg->cursize;
 
-		MSG_WriteDeltaEntity(&cl_entities[state.number].baseline, &state, msg, true,
+		MSG_WriteDeltaEntity(&cl_entities[state.number].baseline, &state, msg, true, MSG_DELTA_ENTITY,
 			cls.fteprotocolextensions, cls.mvdprotocolextensions1);
 		if (msg->cursize == start || msg->cursize + 2 > MAX_MVD_SIZE) {
 			return false;
