@@ -685,7 +685,6 @@ static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_
 	int bits, i;
 #ifdef PROTOCOL_VERSION_FTE
 	int evenmorebits = 0;
-	unsigned int required_extensions = 0;
 	unsigned int fte_extensions = client->fteprotocolextensions;
 #endif
 
@@ -719,13 +718,12 @@ static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_
 
 	if (to->modelindex != from->modelindex) {
 		bits |= U_MODEL;
-#ifdef FTE_PEXT_ENTITYDBL
+#ifdef FTE_PEXT_MODELDBL
 		if (to->modelindex > 255) {
 			if (to->modelindex >= 512) {
 				bits &= ~U_MODEL;
 			}
 			evenmorebits |= U_FTE_MODELDBL;
-			required_extensions |= FTE_PEXT_MODELDBL;
 		}
 #endif
 	}
@@ -757,28 +755,17 @@ static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_
 #ifdef PROTOCOL_VERSION_FTE
 	if (to->number >= 512)
 	{
-		if (to->number >= 1024)
-		{
-			if (to->number >= 1024 + 512) {
-				evenmorebits |= U_FTE_ENTITYDBL;
-				required_extensions |= FTE_PEXT_ENTITYDBL;
-			}
-
-			evenmorebits |= U_FTE_ENTITYDBL2;
-			required_extensions |= FTE_PEXT_ENTITYDBL2;
-			if (to->number >= 2048)
-				SV_Error ("Entity number >= 2048");
-		}
-		else {
+		if (to->number >= MAX_LEGACY_EDICTS)
+			SV_Error ("Entity number >= 2048");
+		if (to->number & 512)
 			evenmorebits |= U_FTE_ENTITYDBL;
-			required_extensions |= FTE_PEXT_ENTITYDBL;
-		}
+		if (to->number & 1024)
+			evenmorebits |= U_FTE_ENTITYDBL2;
 	}
 
 #ifdef U_FTE_TRANS
 	if (to->trans != from->trans && (fte_extensions & FTE_PEXT_TRANS)) {
 		evenmorebits |= U_FTE_TRANS;
-		required_extensions |= FTE_PEXT_TRANS;
 	}
 #endif
 
@@ -787,7 +774,6 @@ static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_
 	     to->colourmod[1] != from->colourmod[1] ||
 	     to->colourmod[2] != from->colourmod[2]) && (fte_extensions & FTE_PEXT_COLOURMOD)) {
 		evenmorebits |= U_FTE_COLOURMOD;
-		required_extensions |= FTE_PEXT_COLOURMOD;
 	}
 #endif
 
@@ -805,11 +791,6 @@ static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_
 		to->number = sv.max_edicts - 1;
 	}
 
-#ifdef PROTOCOL_VERSION_FTE
-	if (evenmorebits && (fte_extensions & required_extensions) != required_extensions) {
-		return false;
-	}
-#endif
 	if (!bits && mode == SV_DELTA_UPDATE) {
 		return false;
 	}
@@ -962,6 +943,18 @@ static void SV_AllocEntityHistory(client_t *client, int max_entities)
 	}
 }
 
+static const entity_state_t *SV_LegacyBaselineForClient(const client_t *client, int number)
+{
+	static const entity_state_t empty = { 0 };
+	const entity_state_t *baseline = &EDICT_NUM(number)->e.baseline;
+
+	// Classic prespawn omits baselines whose model does not fit in a byte.
+	if (baseline->modelindex >= 256 && SV_UsesClassicLimits(client)) {
+		return &empty;
+	}
+	return baseline;
+}
+
 /*
 =============
 SV_EmitPacketEntities
@@ -1066,7 +1059,7 @@ static void SV_EmitPacketEntities(client_t *client, sv_packet_entities_t *to, si
 			if ((existing || known_count < max_entities)
 				&& msg->cursize + ENTITY_DELTA_RESERVE_BYTES <= msg->maxsize)
 			{
-				const entity_state_t *base = existing ? &from->entities[oldindex] : &EDICT_NUM(newnum)->e.baseline;
+				const entity_state_t *base = existing ? &from->entities[oldindex] : SV_LegacyBaselineForClient(client, newnum);
 				written = SV_WriteDelta(client, base, &to->entities[newindex], msg, existing ? SV_DELTA_UPDATE : SV_DELTA_ADD);
 			}
 			msg->maxsize = entity_limit;
@@ -2232,6 +2225,7 @@ svc_playerinfo messages
 void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 {
 	qbool replacement = !recorder && (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS);
+	const qbool classic = SV_UsesClassicLimits(client);
 	qbool disable_updates; // disables sending entities to the client
 	int e, i, max_packet_entities;
 	int full_limit, datagram_bytes, tail_bytes;
@@ -2362,10 +2356,6 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 	if (!disable_updates)
 	{// Vladis, server flash
 
-		// QW protocol can only handle 512 entities. Any entity with number >= 512 will be invisible
-		// from ZQuake unless using protocol extensions.
-		// max_edicts = min(sv.num_edicts, MAX_EDICTS);
-
 		for (e = (pr_nqprogs && !replacement) ? 1 : MAX_CLIENTS + 1, ent = EDICT_NUM(e); e < sv.num_edicts; e++, ent = NEXT_EDICT(ent))
 		{
 			if (!SV_EntityVisibleToClient(client, e, pvs)) {
@@ -2398,6 +2388,10 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 
 			if (SV_AddNailUpdate (ent))
 				continue; // added to the special update list
+
+			// Unrepresentable entities must not displace visible ones in a full packet.
+			if (classic && (e >= MAX_EDICTS_SAFE || ent->v->modelindex >= 256))
+				continue;
 
 			if (clent) {
 				VectorAdd(ent->v->absmin, ent->v->absmax, org);

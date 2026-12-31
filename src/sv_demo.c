@@ -1826,9 +1826,7 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 #ifdef FTE_PEXT_256PACKETENTITIES
 	demo.recorder.fteprotocolextensions |= FTE_PEXT_256PACKETENTITIES;
 #endif
-#ifdef FTE_PEXT_MODELDBL
-	demo.recorder.fteprotocolextensions |= FTE_PEXT_MODELDBL;
-#endif
+	demo.recorder.fteprotocolextensions |= SV_PEXT_EXTENDED_LIMITS;
 #ifdef FTE_PEXT_SOUNDDBL
 	if (sound_count >= MAX_SOUNDS_LEGACY) {
 		demo.recorder.fteprotocolextensions |= FTE_PEXT_SOUNDDBL;
@@ -1836,15 +1834,6 @@ void SV_MVD_SendInitialGamestate(mvddest_t* dest)
 	else {
 		demo.recorder.fteprotocolextensions &= ~FTE_PEXT_SOUNDDBL;
 	}
-#endif
-#ifdef FTE_PEXT_ENTITYDBL
-	demo.recorder.fteprotocolextensions |= FTE_PEXT_ENTITYDBL;
-#endif
-#ifdef FTE_PEXT_ENTITYDBL2
-	demo.recorder.fteprotocolextensions |= FTE_PEXT_ENTITYDBL2;
-#endif
-#ifdef FTE_PEXT_SPAWNSTATIC2
-	demo.recorder.fteprotocolextensions |= FTE_PEXT_SPAWNSTATIC2;
 #endif
 #ifdef FTE_PEXT_TRANS
 	demo.recorder.fteprotocolextensions |= FTE_PEXT_TRANS;
