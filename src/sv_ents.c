@@ -1781,16 +1781,21 @@ void SV_CleanupEnts (void)
 }
 #endif
 
-// QC zero leaves the material alpha alone. Explicit opacity uses 254.
 // A mod's own .alpha field takes precedence over the engine field.
-int SV_EdictTrans(edict_t *ent)
+static int SV_EncodeEdictAlpha(edict_t *ent, int opaque)
 {
 	float alpha = fofs_alpha ? EdictFieldFloat(ent, fofs_alpha) : ent->xv.alpha;
 
 	if (!alpha || alpha != alpha) { // Treat NaN as unset before converting to an integer.
 		return 255;
 	}
-	return (int)bound(1, alpha * 254, 254);
+	return (int)bound(1, alpha * opaque, opaque);
+}
+
+int SV_EdictTrans(edict_t *ent)
+{
+	// Entity deltas reserve 255 for the material default.
+	return SV_EncodeEdictAlpha(ent, 254);
 }
 
 #ifdef FTE_PEXT_COLOURMOD
@@ -1994,8 +1999,9 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 
 #ifdef FTE_PEXT_TRANS
 		if (client->fteprotocolextensions & FTE_PEXT_TRANS) {
-			trans = SV_EdictTrans(ent);
-			if (trans < 254) {
+			// Legacy playerinfo uses 255 for full opacity, also the default when omitted.
+			trans = SV_EncodeEdictAlpha(ent, 255);
+			if (trans != 255) {
 				pflags |= PF_TRANS_Z;
 			}
 		}

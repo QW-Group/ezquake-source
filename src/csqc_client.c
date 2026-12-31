@@ -4333,8 +4333,8 @@ static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 			}
 			if ((ofs = s_fieldcache[CSQC_FLD_ALPHA]) >= 0) {
 #ifdef FTE_PEXT_TRANS
-				// 0 and 255 are opaque, written as 0.
-				base[ofs] = st->alpha == 255 ? 0 : st->alpha / 254.0f;
+				// Only legacy playerinfo reaches this path. RD players use entity deltas.
+				base[ofs] = CSQC_EntityAlpha(st->alpha, 255.0f);
 #else
 				base[ofs] = 0;
 #endif
