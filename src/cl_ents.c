@@ -2248,9 +2248,14 @@ guess_pm_type:
 				if (flags & (PF_VELOCITY1 << i) )
 					MSG_WriteShort(&cls.demomessage, state->velocity[i]);
 			if (flags & PF_MODEL)
-				MSG_WriteByte(&cls.demomessage, state->modelindex);
-			if (flags & PF_SKINNUM)
-				MSG_WriteByte(&cls.demomessage, state->skinnum);
+				MSG_WriteByte(&cls.demomessage, state->modelindex & 255);
+			if (flags & PF_SKINNUM) {
+				// Explicit player models carry their ninth bit in the skin byte.
+				int skin = state->skinnum;
+				if ((flags & PF_MODEL) && state->modelindex >= 256)
+					skin |= 1 << 7;
+				MSG_WriteByte(&cls.demomessage, skin);
+			}
 			if (flags & PF_EFFECTS)
 				MSG_WriteByte(&cls.demomessage, state->effects);
 			if (flags & PF_WEAPONFRAME)
