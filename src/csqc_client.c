@@ -2531,7 +2531,7 @@ struct model_s *CSQC_Client_ModelForIndex(int idx)
 	return NULL;
 }
 
-// Server brush hulls, or inline ("*N") hulls in the module's negative index space.
+// Brush hulls in both the server and CSQC index spaces.
 cmodel_t *CSQC_Client_ClipModelForIndex(int idx)
 {
 	const char *name;
@@ -2544,8 +2544,15 @@ cmodel_t *CSQC_Client_ClipModelForIndex(int idx)
 		return cl.clipmodels[idx] ? cl.clipmodels[idx] : cl.external_clipmodels[idx];
 	}
 	name = CSQC_Client_ModelNameForIndex(idx);
-	if (!name || name[0] != '*') {
+	if (!name) {
 		return NULL;
+	}
+	if (name[0] != '*') {
+		// CSQC keeps its negative index when the server precaches the same
+		// model later. Both slots share the map's hull through mod_known.
+		model_t *model = CSQC_Client_ModelForIndex(idx);
+
+		return model && (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) ? model->external_clipmodel : NULL;
 	}
 	num = atoi(name + 1);
 	if (num < 1 || num >= CM_NumInlineModels()) {
@@ -8610,7 +8617,7 @@ static void CSQC_Client_ClearPmoveScalars(void)
 	memset((byte *)&pmove + CSQC_PMOVE_TOUCHINDEX_END, 0, sizeof(playermove_t) - CSQC_PMOVE_TOUCHINDEX_END);
 }
 
-// Appends the module's SOLID_BSP entities with an inline model at their .origin, angles
+// Appends the module's SOLID_BSP entities with a brush hull at their .origin, angles
 // ignored. They come after the engine's solids, so a full set leaves out the highest slots.
 // A deltalisten packet entity is left out; its packet entry is already in the set.
 static void CSQC_Client_AddSolidBrushes(pr1vm_t *vm, int skipslot)

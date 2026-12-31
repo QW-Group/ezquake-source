@@ -751,6 +751,10 @@ static cmodel_t *CL_ExternalClipModel(int index)
 #ifndef CLIENTONLY
 	// A local reconnect keeps the server's hunk and its precached hulls.
 	if (com_serveractive && sv.model_precache[index] && !strcmp(sv.model_precache[index], name)) {
+		// A CSQC slot may already refer to this model by a negative index.
+		if (!model->external_clipmodel) {
+			model->external_clipmodel = sv.models[index];
+		}
 		return sv.models[index];
 	}
 #endif
