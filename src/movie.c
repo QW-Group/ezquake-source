@@ -40,6 +40,7 @@ void SCR_Movieshot (char *);	//joe: capturing to avi
 // Variables for buffering audio
 static short capture_audio_samples[44100];	// big enough buffer for 1fps at 44100Hz
 static int captured_audio_samples;
+static double captured_audio_fraction = 0.5;	// rounding carried between frames, so that sound keeps up with video
 static qbool frame_has_sound = false;
 
 #ifdef _WIN32
@@ -511,7 +512,7 @@ static void WAVCaptureStop (void)
 
 void Movie_MixFrameSound (void (*mixFunction)(void))
 {
-	int samples_required = (int)(0.5 + Movie_Frametime() * shw->khz) * shw->numchannels - (captured_audio_samples << 1);
+	int samples_required = (int)(captured_audio_fraction + Movie_Frametime() * shw->khz) * shw->numchannels - (captured_audio_samples << 1);
 
 	memset(aviSoundBuffer, 0, sizeof(aviSoundBuffer));
 	shw->buffer = (unsigned char*)aviSoundBuffer;
@@ -525,7 +526,7 @@ void Movie_MixFrameSound (void (*mixFunction)(void))
 
 void Movie_TransferSound(void* data, int snd_linear_count)
 {
-	int samples_per_frame = (int)(0.5 + Movie_Frametime() * shw->khz);
+	int samples_per_frame = (int)(captured_audio_fraction + Movie_Frametime() * shw->khz);
 
 	// Write some sound
 	memcpy(capture_audio_samples + (captured_audio_samples << 1), data, snd_linear_count * shw->numchannels);
@@ -546,6 +547,7 @@ void Movie_TransferSound(void* data, int snd_linear_count)
 #endif
 		memcpy (capture_audio_samples, capture_audio_samples + (samples_per_frame << 1), (captured_audio_samples - samples_per_frame) * 2 * shw->numchannels);
 		captured_audio_samples -= samples_per_frame;
+		captured_audio_fraction += Movie_Frametime() * shw->khz - samples_per_frame;
 
 		frame_has_sound = true;
 	}
