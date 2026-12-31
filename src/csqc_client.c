@@ -2465,6 +2465,19 @@ static struct model_s *s_models[CSQC_MAX_MODELS];
 static char s_modelnames[CSQC_MAX_MODELS][MAX_QPATH];
 static int s_nmodels;
 
+// A late svc_fte_precache can leave gaps in the server's model list.
+static int CSQC_Client_ServerModelIndex(const char *name)
+{
+	int i;
+
+	for (i = 1; i < MAX_MODELS; i++) {
+		if (cl.model_name[i][0] && !strcmp(cl.model_name[i], name)) {
+			return i;
+		}
+	}
+	return 0;
+}
+
 int CSQC_Client_ModelIndexKnown(const char *name)
 {
 	int i;
@@ -2477,16 +2490,7 @@ int CSQC_Client_ModelIndexKnown(const char *name)
 			return -(i + 1);
 		}
 	}
-	// server precache (positive)
-	for (i = 1; i < MAX_MODELS; i++) {
-		if (!cl.model_name[i][0]) {
-			break;
-		}
-		if (!strcmp(cl.model_name[i], name)) {
-			return i;
-		}
-	}
-	return 0;
+	return CSQC_Client_ServerModelIndex(name);
 }
 
 int CSQC_Client_ModelIndex(const char *name)
@@ -4129,17 +4133,12 @@ void CSQC_Client_DeltaListen(const char *model, int func, int flags)
 		}
 		return;
 	}
-	for (i = 1; i < MAX_MODELS; i++) {
-		if (!cl.model_name[i][0]) {
-			break;
-		}
-		if (!strcmp(cl.model_name[i], model)) {
-			s_delta_func[i] = (func > 0) ? func : 0;
-			s_delta_flags[i] = flags;
-			if (func > 0) {
-				s_delta_any = true;
-			}
-			break;
+	i = CSQC_Client_ServerModelIndex(model);
+	if (i) {
+		s_delta_func[i] = (func > 0) ? func : 0;
+		s_delta_flags[i] = flags;
+		if (func > 0) {
+			s_delta_any = true;
 		}
 	}
 }
