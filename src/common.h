@@ -429,6 +429,12 @@ int MSG_WriteDeltaUsercmd (sizebuf_t *sb, const struct usercmd_s *from, const st
 
 extern const entity_state_t null_entity_state;
 
+// Both codecs use 254 for full opacity and 255 for the material default.
+static inline qbool MSG_IsEntityTranslucent(byte trans)
+{
+	return trans < 254;
+}
+
 #ifndef SERVERONLY
 typedef enum {
 	MSG_DELTA_ENTITY,

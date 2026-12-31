@@ -44,14 +44,15 @@ void SV_RD_FromLegacy(rd_entity_state_t *to, const entity_state_t *from)
 	to->skinnum = SV_RD_AppearanceValue(from->skinnum, -32768, 32767);
 	to->colormap = SV_RD_AppearanceValue(from->colormap, 0, 255);
 	to->effects = from->effects;
+	// A missing baseline has no model. Keep the RD defaults in that case.
+	if (from->modelindex) {
 #ifdef FTE_PEXT_TRANS
-	to->trans = from->trans ? from->trans : 255;
+		to->trans = from->trans;
 #endif
 #ifdef FTE_PEXT_COLOURMOD
-	// A missing baseline has no model. Keep the RD defaults in that case.
-	if (from->modelindex)
 		memcpy(to->colourmod, from->colourmod, sizeof(to->colourmod));
 #endif
+	}
 }
 
 /* Internal pending marker; never passed to the wire field writer. */
@@ -765,7 +766,7 @@ static qbool SV_WriteDelta(client_t* client, const entity_state_t *from, entity_
 	}
 
 #ifdef U_FTE_TRANS
-	if (to->trans != from->trans && (fte_extensions & FTE_PEXT_TRANS)) {
+	if ((fte_extensions & FTE_PEXT_TRANS) && to->trans != from->trans) {
 		evenmorebits |= U_FTE_TRANS;
 	}
 #endif
@@ -1140,9 +1141,7 @@ static void SV_RD_BuildEntityState(rd_entity_state_t *state, edict_t *ent, int n
 		state->solidsize = 0;
 	}
 #ifdef FTE_PEXT_TRANS
-	if (SV_EdictTrans(ent)) {
-		state->trans = SV_EdictTrans(ent);
-	}
+	state->trans = SV_EdictTrans(ent);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
 	SV_EdictColourMod(ent, state->colourmod);
@@ -1782,17 +1781,16 @@ void SV_CleanupEnts (void)
 }
 #endif
 
-// Translucency as the entity writers send it: 0 is opaque, 1 to 254 are steps of 1/254.
-// A progs' own .alpha field comes first. 0, 1 and above, and NaN are opaque; negative
-// values and those too small for a step take the faintest one.
+// QC zero leaves the material alpha alone. Explicit opacity uses 254.
+// A mod's own .alpha field takes precedence over the engine field.
 int SV_EdictTrans(edict_t *ent)
 {
 	float alpha = fofs_alpha ? EdictFieldFloat(ent, fofs_alpha) : ent->xv.alpha;
 
-	if (alpha == 0 || !(alpha < 1)) {
-		return 0;
+	if (!alpha || alpha != alpha) { // Treat NaN as unset before converting to an integer.
+		return 255;
 	}
-	return (alpha < 1.0f / 254.0f) ? 1 : (int)(alpha * 254);
+	return (int)bound(1, alpha * 254, 254);
 }
 
 #ifdef FTE_PEXT_COLOURMOD
@@ -1893,6 +1891,9 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 		edict_t*    ent = NULL;
 		edict_t*    self_ent = NULL;
 		edict_t*    track_ent = NULL;
+#ifdef FTE_PEXT_TRANS
+		int trans = 255;
+#endif
 
 		if (fofs_visibility) {
 			// Presume not visible
@@ -1992,9 +1993,11 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 		}
 
 #ifdef FTE_PEXT_TRANS
-		if (client->fteprotocolextensions & FTE_PEXT_TRANS && SV_EdictTrans(ent))
-		{
-			pflags |= PF_TRANS_Z;
+		if (client->fteprotocolextensions & FTE_PEXT_TRANS) {
+			trans = SV_EdictTrans(ent);
+			if (trans < 254) {
+				pflags |= PF_TRANS_Z;
+			}
 		}
 #endif
 
@@ -2142,7 +2145,7 @@ static void SV_WritePlayersToClient (client_t *client, client_frame_t *frame, by
 #ifdef FTE_PEXT_TRANS
 		if (pflags & PF_TRANS_Z)
 		{
-			MSG_WriteByte (msg, SV_EdictTrans(ent));
+			MSG_WriteByte (msg, trans);
 		}
 #endif
 	}

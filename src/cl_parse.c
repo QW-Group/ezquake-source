@@ -1997,7 +1997,7 @@ void CL_ParseBaseline (entity_state_t *es)
 	es->scale = 0;
 #endif
 #ifdef FTE_PEXT_TRANS
-	es->trans = 0;
+	es->trans = null_entity_state.trans;
 #endif
 #ifdef FTE_PEXT_COLOURMOD
 	VectorCopy(null_entity_state.colourmod, es->colourmod);
@@ -2090,8 +2090,7 @@ void CL_ParseStatic (qbool extended)
 	ent->scale = es.scale / 16.0f;
 #endif
 #ifdef FTE_PEXT_TRANS
-	// set trans, 0 and 255 are both opaque, represented by alpha 0.
-	ent->alpha = es.trans == 255 ? 0.0f : (float)es.trans / 254.0f;
+	CL_SetEntityAlpha(ent, es.trans);
 #endif
 #ifdef FTE_PEXT_COLOURMOD
 	if (!VectorCompare(es.colourmod, null_entity_state.colourmod))

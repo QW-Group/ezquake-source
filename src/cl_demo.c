@@ -535,6 +535,7 @@ static qbool CL_WriteDemoSpawnDelta(sizebuf_t *buf, int command, entity_state_t 
 static void CL_WriteDemoStaticEntity(sizebuf_t *buf, const entity_t *ent, int modelindex, int index)
 {
 	int j;
+	qbool has_alpha;
 	qbool colourmod = false;
 
 	if (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
@@ -551,13 +552,16 @@ static void CL_WriteDemoStaticEntity(sizebuf_t *buf, const entity_t *ent, int mo
 #ifdef FTE_PEXT_COLOURMOD
 	colourmod = (cls.fteprotocolextensions & FTE_PEXT_COLOURMOD) && (ent->renderfx & RF_FORCECOLOURMOD);
 #endif
-	if (modelindex > 255 || ent->alpha != 0 || colourmod) {
+	has_alpha = ent->alpha != 0 || (ent->renderfx & RF_ZEROALPHA);
+	if (modelindex > 255 || has_alpha || colourmod) {
 		entity_state_t to = null_entity_state;
 		to.modelindex = modelindex;
 		to.frame = ent->frame;
 		to.skinnum = ent->skinnum;
-		// Invert CL_ParseStatic's conversion from the legacy transparency byte.
-		to.trans = Q_rint(ent->alpha * 254.0f);
+		// Invert CL_SetEntityAlpha, leaving unset alpha at the spawn default.
+		if (has_alpha) {
+			to.trans = Q_rint(ent->alpha * 254.0f);
+		}
 #ifdef FTE_PEXT_COLOURMOD
 		if (colourmod) {
 			for (j = 0; j < 3; ++j) {
@@ -600,7 +604,7 @@ static qbool CL_HasDemoBaseline(int entity, const entity_state_t *state)
 static void CL_WriteDemoBaseline(sizebuf_t *buf, int entity, const entity_state_t *state)
 {
 	int j;
-	qbool colourmod = false;
+	qbool has_alpha = false, colourmod = false;
 
 	if (cls.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
 		const rd_client_entity_t *raw = CL_RD_Baseline(entity);
@@ -616,11 +620,14 @@ static void CL_WriteDemoBaseline(sizebuf_t *buf, int entity, const entity_state_
 	if ((unsigned)state->modelindex >= MAX_MODELS)
 		return;
 	// Packet entities can inherit transparency and colour from the baseline.
+#ifdef FTE_PEXT_TRANS
+	has_alpha = (cls.fteprotocolextensions & FTE_PEXT_TRANS) && state->trans != null_entity_state.trans;
+#endif
 #ifdef FTE_PEXT_COLOURMOD
 	colourmod = (cls.fteprotocolextensions & FTE_PEXT_COLOURMOD)
 		&& !VectorCompare(state->colourmod, null_entity_state.colourmod);
 #endif
-	if (state->modelindex > 255 || state->trans || colourmod) {
+	if (state->modelindex > 255 || has_alpha || colourmod) {
 		entity_state_t to = *state;
 		if (!entity) {
 			return;

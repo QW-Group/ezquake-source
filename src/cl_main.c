@@ -1432,10 +1432,8 @@ void CL_ClearState (void)
 
 	// Entities without a transmitted baseline inherit the same defaults as spawn deltas.
 	for (i = 0; i < sizeof(cl_entities) / sizeof(cl_entities[0]); ++i) {
+		cl_entities[i].baseline = null_entity_state;
 		cl_entities[i].baseline.number = i;
-#ifdef FTE_PEXT_COLOURMOD
-		VectorCopy(null_entity_state.colourmod, cl_entities[i].baseline.colourmod);
-#endif
 	}
 
 	// Set default viewheight for mvd, we copy cl.players[].stats[] to cl_stats[] in Cam_Lock() when pov changes.

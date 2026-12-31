@@ -45,6 +45,7 @@ typedef struct efrag_s {
 #define RF_BEHINDWALL     1024
 #define RF_VWEPMODEL      2048
 #define RF_FORCECOLOURMOD 4096
+#define RF_ZEROALPHA      8192   // Explicitly invisible, distinct from the material default.
 
 #define RF_BACKPACK_FLAGS (RF_ROCKETPACK | RF_LGPACK)
 

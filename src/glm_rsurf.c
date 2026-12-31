@@ -402,6 +402,12 @@ static qbool GLM_TextureDrawable(texture_t* tex)
 	return tex && tex->loaded && tex->texturechain && R_TextureReferenceIsValid(tex->gl_texture_array);
 }
 
+static glm_brushmodel_drawcall_type GLM_BrushModelDrawcallType(float alpha)
+{
+	// Both the material default and explicit full opacity contribute to world outlines.
+	return (alpha == 0.0f || alpha == 1.0f) ? opaque_world : alpha_surfaces;
+}
+
 // Texture numbers of the model's chained textures by material index, -1 if not drawn
 static int* chained_materials;
 static int chained_materials_size;
@@ -414,7 +420,7 @@ static qbool GLM_DuplicatePreviousRequest(entity_t* ent, qbool polygonOffset, qb
 	int num_materials = last_material - first_material + 1;
 	qbool worldmodel = model->isworldmodel;
 	int flags = (caustics ? EZQ_SURFACE_UNDERWATER : 0);
-	glm_brushmodel_drawcall_type desired_type = ent->alpha == 0.0f ? opaque_world : alpha_surfaces;
+	glm_brushmodel_drawcall_type desired_type = GLM_BrushModelDrawcallType(ent->alpha);
 	glm_brushmodel_drawcall_t* drawcall = &drawcalls[current_drawcall];
 	int i;
 
@@ -529,7 +535,7 @@ static glm_worldmodel_req_t* GLM_NextBatchRequest(model_t* model, float alpha, i
 	glm_brushmodel_drawcall_t* drawcall = &drawcalls[current_drawcall];
 	float mvMatrix[16];
 
-	glm_brushmodel_drawcall_type desired_type = alpha == 0.0f ? opaque_world : alpha_surfaces;
+	glm_brushmodel_drawcall_type desired_type = GLM_BrushModelDrawcallType(alpha);
 
 	R_GetModelviewMatrix(mvMatrix);
 

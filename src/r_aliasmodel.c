@@ -283,7 +283,7 @@ void R_OverrideModelTextures(entity_t* ent, texture_ref* texture, texture_ref* f
 
 static qbool R_CanDrawModelShadow(entity_t* ent)
 {
-	return (r_shadows.integer && !ent->full_light && !(ent->renderfx & RF_NOSHADOW)) && !ent->alpha;
+	return r_shadows.integer && !ent->full_light && !(ent->renderfx & RF_NOSHADOW) && ent->r_modelalpha == 1.0f;
 }
 
 void R_DrawAliasModel(entity_t *ent, qbool outline)

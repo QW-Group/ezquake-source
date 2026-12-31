@@ -4224,6 +4224,18 @@ static void CSQC_Client_DeltaSolid(float *base, const entity_state_t *es, const 
 	}
 }
 
+#ifdef FTE_PEXT_TRANS
+// QC reserves zero for the material default. Keep a wire zero distinct
+// using the smallest positive step here. GE_ALPHA exposes the exact byte.
+static float CSQC_EntityAlpha(byte trans, float opaque)
+{
+	if (trans == 255) {
+		return 0;
+	}
+	return trans ? trans / opaque : 1.0f / 255.0f;
+}
+#endif
+
 static void CSQC_Client_DeltaPlayers(pr1vm_t *vm)
 {
 	int pnum;
@@ -4506,8 +4518,7 @@ static void CSQC_Client_DeltaEntities(pr1vm_t *vm)
 		}
 		if ((ofs = s_fieldcache[CSQC_FLD_ALPHA]) >= 0) {
 #ifdef FTE_PEXT_TRANS
-			// 0 and 255 are opaque, written as 0.
-			base[ofs] = es->trans == 255 ? 0 : es->trans / 254.0f;
+			base[ofs] = CSQC_EntityAlpha(es->trans, 254.0f);
 #else
 			base[ofs] = 0;
 #endif

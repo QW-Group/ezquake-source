@@ -25,9 +25,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "quakedef.h"
 #endif
 
-// Spawn deltas and entities without a baseline start with no colour tint.
+// Spawn deltas and entities without a baseline inherit the material defaults.
 const entity_state_t null_entity_state = {
 	.number = 0,
+#ifdef FTE_PEXT_TRANS
+	.trans = 255,
+#endif
 #ifdef FTE_PEXT_COLOURMOD
 	.colourmod = { 32, 32, 32 },
 #endif
