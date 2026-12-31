@@ -5344,19 +5344,32 @@ void CSQC_Client_GetEntity(int entnum, int fldnum, float out[3])
 			out[0] = 1;  // the entity state carries no scale
 			break;
 		case CSQC_GE_ALPHA:
+		{
 #ifdef FTE_PEXT_TRANS
-			out[0] = es->trans / 255.0f;
+			out[0] = (is_player ? ps->alpha : es->trans) / 255.0f;
 #else
 			out[0] = 1;
 #endif
-			break;
+		} break;
 		case CSQC_GE_COLORMOD:
+		{
 #ifdef FTE_PEXT_COLOURMOD
-			out[0] = es->colourmod[0] / 8.0f;
-			out[1] = es->colourmod[1] / 8.0f;
-			out[2] = es->colourmod[2] / 8.0f;
+			const byte *colourmod = es->colourmod;
+
+			if (is_player) {
+				// Legacy playerinfo has no tint. RD can also represent explicit black.
+				const rd_client_entity_t *rd = CL_RD_Entity(entnum, false);
+				colourmod = rd ? rd->state.colourmod : null_entity_state.colourmod;
+			}
+
+			// The renderer treats a wire value of 32 as a neutral multiplier.
+			out[0] = colourmod[0] / 32.0f;
+			out[1] = colourmod[1] / 32.0f;
+			out[2] = colourmod[2] / 32.0f;
+#else
+			VectorSet(out, 1, 1, 1);
 #endif
-			break;
+		} break;
 		case CSQC_GE_PANTSCOLOR:
 			out[0] = is_player ? (float)cl.players[pnum].bottomcolor : (float)(es->colormap & 15);
 			break;
