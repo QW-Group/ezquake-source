@@ -6190,7 +6190,7 @@ static qbool CSQC_Ray_Aabb(vec3_t start, vec3_t dir, vec3_t bmin, vec3_t bmax, f
 static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 	int moveflags, int forent, vec3_t boxmin, vec3_t boxmax, trace_t *tr)
 {
-	vec3_t dir, bmin, bmax;
+	vec3_t dir, bmin, bmax, movemins, movemaxs;
 	float t;
 	int e, i;
 	int ofs_o, ofs_mn, ofs_mx, ofs_sol, ofs_fl, ofs_own, ofs_mi;
@@ -6221,6 +6221,9 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 
 	for (i = 0; i < 3; i++) {
 		dir[i] = end[i] - start[i];
+		// the move's box, as SV_Trace makes it: -15..15 for a missile whatever its size
+		movemins[i] = min(start[i], end[i]) + (missile ? -15 : boxmin ? boxmin[i] : 0) - 1;
+		movemaxs[i] = max(start[i], end[i]) + (missile ? 15 : boxmax ? boxmax[i] : 0) + 1;
 	}
 
 	for (e = 1; e < vm->num_edicts && !tr->allsolid; e++) {
@@ -6282,7 +6285,20 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 
 		// Brush entities clip against their submodel's hull (angles ignored).
 		if (solf == CSQC_SOLID_BSP && ofs_mi >= 0 && (cm = CSQC_Client_ClipModelForIndex(CSQC_Client_ModelIndexFromFloat(base[ofs_mi]))) != NULL) {
-			trace_t bt = CSQC_Hull_Trace(cm, org, start, boxmin, boxmax, end);
+			trace_t bt;
+
+			// A hull can be solid outside its model's bounds. The server skips an
+			// entity whose box the move does not touch, so skip it here as well.
+			for (i = 0; i < 3; i++) {
+				if (movemins[i] > org[i] + cm->maxs[i] + 1 || movemaxs[i] < org[i] + cm->mins[i] - 1) {
+					break;
+				}
+			}
+			if (i < 3) {
+				continue;
+			}
+
+			bt = CSQC_Hull_Trace(cm, org, start, boxmin, boxmax, end);
 
 			// A trace can start inside a brush and leave it without hitting
 			// anything. Keep that flag independently of the nearest hit.
