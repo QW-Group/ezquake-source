@@ -191,13 +191,40 @@ void PScript_FreePools(void)
 	PScript_FreeTrailstates();
 }
 
+static void PScript_FreeDecal(pscript_clippeddecal_t **link)
+{
+	pscript_clippeddecal_t *d = *link;
+
+	*link = d->next;
+	d->next = pscript_free_decals;
+	pscript_free_decals = d;
+}
+
+// Decal vertices belong to the old brush even if the entity keeps its slot.
+void PScript_ClearModelDecals(int modelindex)
+{
+	pscript_type_t *type;
+
+	for (type = pscript_runlist; type; type = type->nexttorun) {
+		pscript_clippeddecal_t **link = &type->clippeddecals;
+
+		while (*link) {
+			if ((*link)->modelindex == modelindex) {
+				PScript_FreeDecal(link);
+			}
+			else {
+				link = &(*link)->next;
+			}
+		}
+	}
+}
+
 // Returns ptype's instances to the free lists before it is redefined, except
 // beam segments a trail state holds as its last: those stay on ptype->beams,
 // marked dead. Does not unlink ptype from the run list.
 void PScript_ReleaseTypeInstances(pscript_type_t *ptype)
 {
 	pscript_particle_t *p;
-	pscript_clippeddecal_t *d;
 	pscript_beamseg_t *b, *held = NULL;
 
 	while ((p = ptype->particles)) {
@@ -209,10 +236,8 @@ void PScript_ReleaseTypeInstances(pscript_type_t *ptype)
 		pscript_free_particles = p;
 	}
 
-	while ((d = ptype->clippeddecals)) {
-		ptype->clippeddecals = d->next;
-		d->next = pscript_free_decals;
-		pscript_free_decals = d;
+	while (ptype->clippeddecals) {
+		PScript_FreeDecal(&ptype->clippeddecals);
 	}
 
 	while ((b = ptype->beams)) {
@@ -412,9 +437,7 @@ static void PScript_SimulateDecals(pscript_type_t *type, float dt)
 
 	while ((d = *link)) {
 		if (!(d->die >= pscript_particletime)) {
-			*link = d->next;
-			d->next = pscript_free_decals;
-			pscript_free_decals = d;
+			PScript_FreeDecal(link);
 			continue;
 		}
 		PScript_ApplyRamp(type, d->die, dt, d->rgba, NULL);

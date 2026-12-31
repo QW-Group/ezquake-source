@@ -7582,6 +7582,9 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 				return;
 			}
 			if (pidx > 1 && strcmp(cl.model_name[pidx], name)) {
+				if (cl.model_name[pidx][0]) {
+					PScript_ClearModelDecals(pidx);
+				}
 				cl.clipmodels[pidx] = NULL;
 				cl.external_clipmodels[pidx] = NULL;
 			}
