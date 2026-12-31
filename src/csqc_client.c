@@ -7609,6 +7609,10 @@ void CSQC_Client_Precache(int ptype, int pidx, const char *name)
 			}
 			if (pidx > 1 && strcmp(cl.model_name[pidx], name)) {
 				if (cl.model_name[pidx][0]) {
+					// Only "*" writes slot zero. The new model inherits
+					// that listener and drops the previous named override.
+					s_delta_func[pidx] = s_delta_func[0];
+					s_delta_flags[pidx] = s_delta_flags[0];
 					PScript_ClearModelDecals(pidx);
 				}
 				cl.clipmodels[pidx] = NULL;
