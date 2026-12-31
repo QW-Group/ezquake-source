@@ -6197,7 +6197,7 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 	qbool nomon, everything, triggers, missile;
 	cmodel_t *cm;
 
-	if (!vm || !vm->game_edicts || tr->fraction <= 0 || vm->edict_size <= 0) {
+	if (!vm || !vm->game_edicts || vm->edict_size <= 0) {
 		return;
 	}
 	nomon = !!(moveflags & CSQC_MOVE_NOMONSTERS);
@@ -6223,7 +6223,7 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 		dir[i] = end[i] - start[i];
 	}
 
-	for (e = 1; e < vm->num_edicts; e++) {
+	for (e = 1; e < vm->num_edicts && !tr->allsolid; e++) {
 		float *base, *org, *mn, *mx;
 		int solf, flf;
 		float inflate = 0;
@@ -6284,14 +6284,16 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 		if (solf == CSQC_SOLID_BSP && ofs_mi >= 0 && (cm = CSQC_Client_ClipModelForIndex(CSQC_Client_ModelIndexFromFloat(base[ofs_mi]))) != NULL) {
 			trace_t bt = CSQC_Hull_Trace(cm, org, start, boxmin, boxmax, end);
 
-			if (bt.fraction >= tr->fraction && !bt.startsolid) {
+			// A trace can start inside a brush and leave it without hitting
+			// anything. Keep that flag independently of the nearest hit.
+			tr->startsolid |= bt.startsolid;
+			if (!bt.allsolid && bt.fraction >= tr->fraction) {
 				continue;
 			}
 			tr->fraction = bt.fraction;
 			VectorCopy(bt.endpos, tr->endpos);
 			tr->plane = bt.plane;
 			tr->allsolid = bt.allsolid;
-			tr->startsolid = bt.startsolid;
 			tr->e.entnum = e;
 			continue;
 		}
@@ -6304,7 +6306,7 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 		if (!CSQC_Ray_Aabb(start, dir, bmin, bmax, &t)) {
 			continue;
 		}
-		if (t > tr->fraction) {
+		if (t >= tr->fraction) {
 			continue;
 		}
 		tr->fraction = t;
@@ -6312,8 +6314,7 @@ static void CSQC_Trace_Ents(pr1vm_t *vm, vec3_t start, vec3_t end,
 			tr->endpos[i] = start[i] + dir[i] * t;
 		}
 		tr->e.entnum = e;
-		tr->allsolid = false;
-		tr->startsolid = false;
+		memset(&tr->plane, 0, sizeof(tr->plane)); // A box hit has no BSP plane.
 	}
 }
 
