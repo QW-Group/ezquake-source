@@ -4870,6 +4870,7 @@ void CL_ParseServerMessage (void)
 	}
 
 	CL_SetSolidEntities ();
+	CL_UpdateSolidEntities();
 }
 
 static void CL_DemoMessageBufferOverflow(struct sizebuf_s* buf, int length)

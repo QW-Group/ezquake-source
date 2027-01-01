@@ -235,6 +235,7 @@ int CSQC_Client_RotateMoves(float *anglechange, int seat);
 // forward/up -> angles (up determines roll). meshpitch: true for #51, false for #638.
 void CSQC_VectorAngles(const float *forward, const float *up, float *result, qbool meshpitch);
 void CSQC_Client_RunPlayerPhysics(int entnum);   // #347 runstandardplayerphysics
+void CSQC_Client_SetSolidEntities(void);
 // #1 makevectors: writes the module's v_forward/v_right/v_up from vector angles.
 void CSQC_Client_MakeVectors(float *ang);
 // #432 vectorvectors: writes the module's normalized v_forward and orthogonal
