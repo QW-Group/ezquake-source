@@ -2,20 +2,17 @@
 #ifndef EZQUAKE_R_LIGHTMAPS_INTERNAL_HEADER
 #define EZQUAKE_R_LIGHTMAPS_INTERNAL_HEADER
 
-// Lightmap size
-#define	LIGHTMAP_WIDTH  128
-#define	LIGHTMAP_HEIGHT 128
-
-#define MAX_LIGHTMAP_SIZE (64 * 64)
-#define LIGHTMAP_ARRAY_GROWTH 4
+// Lightmaps are square, and sized to hold the largest surface of the map. See lightmap_size.
+#define LIGHTMAP_SIZE_MIN 128
+#define LIGHTMAP_SIZE_MAX 2048
 
 typedef struct glRect_s {
 	unsigned int l, t, w, h;
 } glRect_t;
 
 typedef struct {
-	int computeData[4 * LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT];
-	unsigned int sourcedata[4 * LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT];
+	int* computeData;           // [4 * lightmap_size * lightmap_size]
+	unsigned int* sourcedata;   // [4 * lightmap_size * lightmap_size]
 } compute_lightmap_t;
 
 typedef struct {
@@ -24,8 +21,8 @@ typedef struct {
 } lightmap_surface_t;
 
 typedef struct lightmap_data_s {
-	byte rawdata[4 * LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT];
-	int allocated[LIGHTMAP_WIDTH];
+	byte* rawdata;              // [4 * lightmap_size * lightmap_size]
+	int* allocated;             // [lightmap_size]
 
 	lightmap_surface_t* surfaces;
 	int num_surfaces;
@@ -41,6 +38,7 @@ typedef struct lightmap_data_s {
 
 extern lightmap_data_t* lightmaps;
 extern unsigned int lightmap_array_size;
+extern int lightmap_size;
 
 void R_BuildComputeLightmap(int i, compute_lightmap_t* lm);
 void GLM_LightmapFrameInit(void);

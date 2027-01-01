@@ -33,6 +33,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // FIXME: Check required depth against GL_MAX_ARRAY_TEXTURE_LAYERS
 static texture_ref lightmap_texture_array;
 static unsigned int lightmap_depth = 0;
+static int lightmap_texture_size = 0;
 
 static void GLC_CreateLightmapTextureArray(void);
 static void GLC_CreateLightmapTexturesIndividual(void);
@@ -115,7 +116,7 @@ static void GLC_CreateLightmapTextureArray(void)
 {
 	GLenum error;
 
-	if (R_TextureReferenceIsValid(lightmap_texture_array) && lightmap_depth >= lightmap_array_size) {
+	if (R_TextureReferenceIsValid(lightmap_texture_array) && lightmap_depth >= lightmap_array_size && lightmap_texture_size == lightmap_size) {
 		// Nothing to do
 		return;
 	}
@@ -124,18 +125,19 @@ static void GLC_CreateLightmapTextureArray(void)
 	}
 	GL_ConsumeErrors();
 	GL_CreateTexturesWithIdentifier(texture_type_2d_array, 1, &lightmap_texture_array, "lightmap_texture_array");
-	error = GL_TexStorage3D(GL_TEXTURE0, lightmap_texture_array, 1, GL_RGBA8, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, lightmap_array_size, true);
+	error = GL_TexStorage3D(GL_TEXTURE0, lightmap_texture_array, 1, GL_RGBA8, lightmap_size, lightmap_size, lightmap_array_size, true);
 	if (error != GL_NO_ERROR) {
 		Sys_Error("Unable to create lightmap texture array: error %u\n", error);
 		return;
 	}
-	R_SetTextureArraySize(lightmap_texture_array, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, lightmap_array_size, 4);
+	R_SetTextureArraySize(lightmap_texture_array, lightmap_size, lightmap_size, lightmap_array_size, 4);
 #ifdef DEBUG_MEMORY_ALLOCATIONS
-	Sys_Printf("\nopengl-texture,alloc,%u,%d,%d,%d,%s\n", lightmap_texture_array.index, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT * lightmap_array_size * 4, "lightmap_texture_array");
+	Sys_Printf("\nopengl-texture,alloc,%u,%d,%d,%d,%s\n", lightmap_texture_array.index, lightmap_size, lightmap_size, lightmap_size * lightmap_size * lightmap_array_size * 4, "lightmap_texture_array");
 #endif
 	renderer.TextureSetFiltering(lightmap_texture_array, texture_minification_linear, texture_magnification_linear);
 	renderer.TextureWrapModeClamp(lightmap_texture_array);
 	lightmap_depth = lightmap_array_size;
+	lightmap_texture_size = lightmap_size;
 }
 
 static void GLC_CreateLightmapTexturesIndividual(void)
@@ -147,7 +149,7 @@ static void GLC_CreateLightmapTexturesIndividual(void)
 		if (!R_TextureReferenceIsValid(lightmaps[i].gl_texref)) {
 			snprintf(name, sizeof(name), "lightmap-%03d", i);
 
-			renderer.TextureCreate2D(&lightmaps[i].gl_texref, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, name, true);
+			renderer.TextureCreate2D(&lightmaps[i].gl_texref, lightmap_size, lightmap_size, name, true);
 		}
 	}
 }
@@ -200,12 +202,12 @@ void GLC_BuildLightmap(int i)
 	GLenum type = GL_Supported(R_SUPPORT_INT8888R_LIGHTMAPS) ? GL_UNSIGNED_INT_8_8_8_8_REV : GL_UNSIGNED_BYTE;
 
 	if (R_TextureReferenceIsValid(lightmap_texture_array)) {
-		GL_TexSubImage3D(0, lightmap_texture_array, 0, 0, 0, i, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, 1, format, type, lightmaps[i].rawdata);
+		GL_TexSubImage3D(0, lightmap_texture_array, 0, 0, 0, i, lightmap_size, lightmap_size, 1, format, type, lightmaps[i].rawdata);
 	}
 	else {
 		GL_TexSubImage2D(
 			GL_TEXTURE0, lightmaps[i].gl_texref, 0, 0, 0,
-			LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, format, type,
+			lightmap_size, lightmap_size, format, type,
 			lightmaps[i].rawdata
 		);
 	}
@@ -214,16 +216,18 @@ void GLC_BuildLightmap(int i)
 void GLC_UploadLightmap(int textureUnit, int lightmapnum)
 {
 	const lightmap_data_t* lm = &lightmaps[lightmapnum];
-	const void* data_source = lm->rawdata + (lm->change_area.t) * LIGHTMAP_WIDTH * 4;
+	const void* data_source = lm->rawdata + (lm->change_area.t * lightmap_size + lm->change_area.l) * 4;
 	GLenum format = GL_Supported(R_SUPPORT_BGRA_LIGHTMAPS) ? GL_BGRA : GL_RGBA;
 	GLenum type = GL_Supported(R_SUPPORT_INT8888R_LIGHTMAPS) ? GL_UNSIGNED_INT_8_8_8_8_REV : GL_UNSIGNED_BYTE;
 
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, lightmap_size);
 	if (R_TextureReferenceIsValid(lightmap_texture_array)) {
-		GL_TexSubImage3D(textureUnit, lightmap_texture_array, 0, 0, lm->change_area.t, lightmapnum, LIGHTMAP_WIDTH, lm->change_area.h, 1, format, type, data_source);
+		GL_TexSubImage3D(textureUnit, lightmap_texture_array, 0, lm->change_area.l, lm->change_area.t, lightmapnum, lm->change_area.w, lm->change_area.h, 1, format, type, data_source);
 	}
 	else {
-		GL_TexSubImage2D(GL_TEXTURE0 + textureUnit, lm->gl_texref, 0, 0, lm->change_area.t, LIGHTMAP_WIDTH, lm->change_area.h, format, type, data_source);
+		GL_TexSubImage2D(GL_TEXTURE0 + textureUnit, lm->gl_texref, 0, lm->change_area.l, lm->change_area.t, lm->change_area.w, lm->change_area.h, format, type, data_source);
 	}
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
 #endif // #ifdef RENDERER_OPTION_CLASSIC_OPENGL

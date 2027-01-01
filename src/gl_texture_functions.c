@@ -343,7 +343,9 @@ GLenum GL_TexStorage3D(GLenum textureUnit, texture_ref texture, GLsizei levels, 
 		GL_ProcedureReturnError(glTexStorage3D, target, levels, internalformat, width, height, depth);
 	}
 	else {
-		int level, z;
+		int level;
+		GLsizei level_width = width;
+		GLsizei level_height = height;
 		GLenum target = GL_TextureTargetFromReference(texture);
 		GLenum format = (internalformat == GL_RGBA8 || internalformat == GL_SRGB8_ALPHA8 || internalformat == GL_RGBA16F ? GL_RGBA : GL_RGB);
 		GLenum type = (internalformat == GL_RGBA16F || internalformat == GL_RGB16F ? GL_FLOAT : GL_UNSIGNED_BYTE);
@@ -352,16 +354,11 @@ GLenum GL_TexStorage3D(GLenum textureUnit, texture_ref texture, GLsizei levels, 
 		format = ((is_lightmap && GL_Supported(R_SUPPORT_BGRA_LIGHTMAPS)) ? GL_BGRA : format);
 		type = ((is_lightmap && GL_Supported(R_SUPPORT_INT8888R_LIGHTMAPS)) ? GL_UNSIGNED_INT_8_8_8_8_REV : type);
 
-		for (z = 0; z < depth; ++z) {
-			GLsizei level_width = width;
-			GLsizei level_height = height;
+		for (level = 0; level < levels; ++level) {
+			GL_ProcedureReturnIfError(glTexImage3D, target, level, internalformat, level_width, level_height, depth, 0, format, type, NULL);
 
-			for (level = 0; level < levels; ++level) {
-				GL_ProcedureReturnIfError(glTexImage3D, target, level, internalformat, level_width, level_height, z, 0, format, type, NULL);
-
-				level_width = max(1, level_width / 2);
-				level_height = max(1, level_height / 2);
-			}
+			level_width = max(1, level_width / 2);
+			level_height = max(1, level_height / 2);
 		}
 		return GL_NO_ERROR;
 	}

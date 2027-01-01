@@ -138,6 +138,7 @@ void R_BrushModelNewMap(qbool vid_restart)
 	for (i = 0; i < MAX_VWEP_MODELS; ++i) {
 		R_ListBrushModel(cl.vw_model_precache[i]);
 	}
+	r_framecount = 1;		// no dlightcache
 	R_BuildLightmaps(brush_models, brush_model_count, false);
 	prepared_count = brush_model_count;
 }
@@ -159,7 +160,13 @@ void R_BrushModelBuffersFrame(void)
 	if (!count || !prepared_count || !cl.worldmodel || cl.worldmodel->needload || cls.state < ca_onserver) {
 		return;
 	}
-	R_BuildLightmaps(models, count, true);
+	if (R_LightmapsFit(models, count)) {
+		R_BuildLightmaps(models, count, true);
+	}
+	else {
+		// Larger lightmaps move every surface, so start over with all models.
+		R_BuildLightmaps(brush_models, brush_model_count, false);
+	}
 #ifdef RENDERER_OPTION_MODERN_OPENGL
 	if (R_UseModernOpenGL()) {
 		GLM_BuildLateTextureArrays(models, count);

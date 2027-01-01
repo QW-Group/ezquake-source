@@ -258,7 +258,7 @@ int LightmapBenchmarkComparison(const void* lhs_, const void* rhs_)
 	return (uintptr_t)lhs < (uintptr_t)rhs ? -1 : 1;
 }
 
-static byte gl_lightmap_data[LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT * 16];
+static byte gl_lightmap_data[LIGHTMAP_SIZE_MIN * LIGHTMAP_SIZE_MIN * 16];
 
 void GL_BenchmarkLightmapFormats(void)
 {
@@ -283,7 +283,7 @@ void GL_BenchmarkLightmapFormats(void)
 
 			GL_CreateTexturesWithIdentifier(texture_type_2d, 1, &texture, "lightmap-benchmark");
 			renderer.TextureUnitBind(0, texture);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, 0, image_formats[format].value, image_types[type].value, gl_lightmap_data);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LIGHTMAP_SIZE_MIN, LIGHTMAP_SIZE_MIN, 0, image_formats[format].value, image_types[type].value, gl_lightmap_data);
 			if (glGetError() != GL_NO_ERROR) {
 				Con_Printf("%s/%s: error\n", image_formats[format].name, image_types[type].name);
 				continue;
@@ -295,7 +295,7 @@ void GL_BenchmarkLightmapFormats(void)
 			memset(gl_lightmap_data, 0, sizeof(gl_lightmap_data));
 			started = Sys_DoubleTime();
 			for (i = 0; i < 1000; ++i) {
-				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, image_formats[format].value, image_types[type].value, gl_lightmap_data);
+				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, LIGHTMAP_SIZE_MIN, LIGHTMAP_SIZE_MIN, image_formats[format].value, image_types[type].value, gl_lightmap_data);
 			}
 			glFinish();
 			finished = Sys_DoubleTime();
