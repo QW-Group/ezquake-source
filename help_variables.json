@@ -12882,6 +12882,18 @@
       "group-id": "19",
       "type": "float"
     },
+    "hud_teaminfo_highlight_self": {
+      "default": "0.35",
+      "desc": "Background opacity for the tracked player's teaminfo row while spectating. Set to 0 to disable or 1 for a solid background.",
+      "group-id": "19",
+      "type": "float"
+    },
+    "hud_teaminfo_highlight_self_color": {
+      "default": "255 192 64",
+      "desc": "Background color for the tracked player's teaminfo row, in red, green and blue values from 0 to 255.",
+      "group-id": "19",
+      "type": "string"
+    },
     "hud_teaminfo_item_opacity": {
       "group-id": "19",
       "type": "float"

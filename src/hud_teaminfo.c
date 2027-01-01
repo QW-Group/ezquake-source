@@ -91,6 +91,8 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 	int i, j, k, slots[MAX_CLIENTS], slots_num, maxname, maxloc;
 	char tmp[1024], *nick;
 	float header_spacing;
+	int tracked;
+	color_t highlight_color = 0;
 
 	// Used for hud_teaminfo, data is collected in screen.c / scr_teaminfo
 	extern ti_player_t ti_clients[MAX_CLIENTS];
@@ -106,6 +108,8 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 		*hud_teaminfo_show_countdown,
 		*hud_teaminfo_show_enemies,
 		*hud_teaminfo_show_self,
+		*hud_teaminfo_highlight_self,
+		*hud_teaminfo_highlight_self_color,
 		*hud_teaminfo_show_headers,
 		*hud_teaminfo_scale,
 		*hud_teaminfo_armor_style,
@@ -125,6 +129,8 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 		hud_teaminfo_show_ammo = HUD_FindVar(hud, "show_ammo");
 		hud_teaminfo_show_enemies = HUD_FindVar(hud, "show_enemies");
 		hud_teaminfo_show_self = HUD_FindVar(hud, "show_self");
+		hud_teaminfo_highlight_self = HUD_FindVar(hud, "highlight_self");
+		hud_teaminfo_highlight_self_color = HUD_FindInitTextColorVar(hud, "highlight_self_color");
 		hud_teaminfo_show_headers = HUD_FindVar(hud, "show_headers");
 		hud_teaminfo_show_countdown = HUD_FindVar(hud, "show_countdown");
 		hud_teaminfo_scale = HUD_FindVar(hud, "scale");
@@ -146,6 +152,14 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 		Update_TeamInfo();
 	}
 
+	tracked = cl.spectator ? Cam_TrackNum() : -1;
+	if (tracked >= 0 && cl.spec_locked && hud_teaminfo_highlight_self->value > 0) {
+		const byte *rgb = hud_teaminfo_highlight_self_color->color;
+		float opacity = min(1, hud_teaminfo_highlight_self->value);
+
+		highlight_color = RGBA_TO_COLOR(rgb[0], rgb[1], rgb[2], (byte)(255 * opacity));
+	}
+
 	// fill data we require to draw teaminfo
 	for (maxloc = maxname = slots_num = i = 0; i < MAX_CLIENTS; i++) {
 		if (!cl.players[i].name[0] || cl.players[i].spectator || !ti_clients[i].time || ti_clients[i].time + 5 < r_refdef2.time) {
@@ -158,7 +172,7 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 		}
 
 		// do not show tracked player to spectator
-		if ((cl.spectator && Cam_TrackNum() == i) && hud_teaminfo_show_self->integer == 0) {
+		if (i == tracked && !hud_teaminfo_show_self->integer) {
 			continue;
 		}
 
@@ -226,6 +240,8 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 			for (j = 0; j < slots_num; j++) {
 				i = slots[j];
 				if (!strcmp(cl.players[i].team, sorted_teams[k].name)) {
+					if (i == tracked && highlight_color)
+						Draw_AlphaFillRGB(x, _y, width, FONTWIDTH * hud_teaminfo_scale->value, highlight_color);
 					SCR_HudDrawTeamInfoPlayer(&ti_clients[i], x, _y, maxname, maxloc, false, hud_teaminfo_scale->value, hud_teaminfo_layout->string, hud_teaminfo_weapon_style->integer, hud_teaminfo_show_ammo->integer, hud_teaminfo_show_countdown->integer, hud_teaminfo_armor_style->integer, hud_teaminfo_powerup_style->integer, hud_teaminfo_flag_style->integer, hud_teaminfo_low_health->integer, hud_teaminfo_proportional->integer);
 					_y += FONTWIDTH * hud_teaminfo_scale->value;
 				}
@@ -236,6 +252,8 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 	else {
 		for (j = 0; j < slots_num; j++) {
 			i = slots[j];
+			if (i == tracked && highlight_color)
+				Draw_AlphaFillRGB(x, _y, width, FONTWIDTH * hud_teaminfo_scale->value, highlight_color);
 			SCR_HudDrawTeamInfoPlayer(&ti_clients[i], x, _y, maxname, maxloc, false, hud_teaminfo_scale->value, hud_teaminfo_layout->string, hud_teaminfo_weapon_style->integer, hud_teaminfo_show_ammo->integer, hud_teaminfo_show_countdown->integer, hud_teaminfo_armor_style->integer, hud_teaminfo_powerup_style->integer, hud_teaminfo_flag_style->integer, hud_teaminfo_low_health->integer, hud_teaminfo_proportional->integer);
 			_y += FONTWIDTH * hud_teaminfo_scale->value;
 		}
@@ -921,6 +939,8 @@ void TeamInfo_HudInit(void)
 		"show_countdown", "1",
 		"show_enemies", "0",
 		"show_self", "1",
+		"highlight_self", "0.35",
+		"highlight_self_color", "255 192 64",
 		"show_headers", "1",
 		"scale", "1",
 		"powerup_style", "1",
