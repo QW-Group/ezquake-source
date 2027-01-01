@@ -33,6 +33,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "utils.h"
 #include "r_texture.h"
 #include "r_renderer.h"
+#include "r_brushmodel.h"
 
 model_t	*loadmodel;
 char	loadname[32];	// for hunk tags
@@ -158,6 +159,7 @@ void Mod_ClearAll(void)
 	int i;
 	model_t	*mod;
 
+	R_ClearBrushModels();
 	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++) {
 		// An MD3 replacement can outlive the hunk holding the original BSP.
 		mod->external_clipmodel = NULL;
@@ -464,23 +466,9 @@ void Mod_ReloadModelsTextures(void)
 		return; // seems we are not loaded models yet, so no need to reload textures
 	}
 
-	// mark all textures as not loaded, for brush models only, this speed up loading.
-	// seems textures shared between models, so we mark textures from ALL models than actually load textures, that why we use two for()
-	for (i = 1; i < MAX_MODELS; i++)
-	{
-		if (!cl.model_name[i][0]) {
-			break;
-		}
-
-		m = cl.model_precache[i];
-		if (m->type != mod_brush) {
-			continue; // actual only for brush models
-		}
-
-		if (!m->textures) {
-			continue; // hmm
-		}
-
+	// Include sparse slots and brushes temporarily displaced from the server
+	// list. Invalidate all shared textures before loading any of them.
+	for (i = 0; (m = R_BrushModelAt(i)); ++i) {
 		for (j = 0; j < m->numtextures; j++) {
 			tx = m->textures[j];
 			if (!tx) {
@@ -492,18 +480,7 @@ void Mod_ReloadModelsTextures(void)
 		}
 	}
 
-	// now actually load textures for brush models
-	for (i = 1; i < MAX_MODELS; i++)
-	{
-		if (!cl.model_name[i][0]) {
-			break;
-		}
-
-		m = cl.model_precache[i];
-		if (m->type != mod_brush) {
-			continue; // actual only for brush models
-		}
-
+	for (i = 0; (m = R_BrushModelAt(i)); ++i) {
 		R_LoadBrushModelTextures(m);
 	}
 }

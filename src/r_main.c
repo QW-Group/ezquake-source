@@ -3,7 +3,8 @@
 #include "common_draw.h"
 #include "r_local.h"
 #include "r_vao.h"
-#include "r_lightmaps.h"
+#include "gl_model.h"
+#include "r_brushmodel.h"
 #include "gl_local.h"
 #include "glc_local.h"
 #include "glm_local.h"
@@ -32,9 +33,7 @@ const char *R_RendererDescription(void)
 
 void R_NewMapPrepare(qbool vid_restart)
 {
-	if (cl.worldmodel) {
-		R_BuildLightmaps();
-	}
+	R_BrushModelNewMap(vid_restart);
 	renderer.PrepareModelRendering(vid_restart);
 }
 
@@ -128,4 +127,5 @@ void R_Initialise(void)
 void R_OnDisconnect(void)
 {
 	R_ClearModelTextureData();
+	R_ClearBrushModels();
 }

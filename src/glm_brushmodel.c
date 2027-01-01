@@ -72,12 +72,10 @@ static void GLM_CreateBrushModelSurfaceTexture(void)
 	}
 }
 
-void GLM_CreateBrushModelVAO(void)
+qbool GLM_BindBrushModelBuffers(void)
 {
-	int i;
-
 	if (!R_BufferReferenceIsValid(r_buffer_brushmodel_vertex_data) || !R_BufferReferenceIsValid(r_buffer_brushmodel_index_data)) {
-		return;
+		return false;
 	}
 
 	// Create vao
@@ -95,6 +93,16 @@ void GLM_CreateBrushModelVAO(void)
 	GLM_ConfigureVertexAttribIPointer(vao_brushmodel, r_buffer_brushmodel_vertex_data, 7, 1, GL_UNSIGNED_INT, sizeof(vbo_world_vert_t), VBO_FIELDOFFSET(vbo_world_vert_t, surface_num), 0);
 
 	R_BindVertexArray(vao_none);
+	return true;
+}
+
+void GLM_CreateBrushModelVAO(void)
+{
+	int i;
+
+	if (!GLM_BindBrushModelBuffers()) {
+		return;
+	}
 
 	// Create surface information SSBO
 	if (cl.worldmodel) {

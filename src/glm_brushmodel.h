@@ -12,6 +12,7 @@
 // Currently lightmaps + detail + caustics + (2*skydome|1*skybox) + surface data = 6
 #define MAX_STANDARD_TEXTURES 6
 
+qbool GLM_BindBrushModelBuffers(void);
 void GLM_CreateBrushModelVAO(void);
 qbool GLM_WorldSurfaceDataReadable(void);
 

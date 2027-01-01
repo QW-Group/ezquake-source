@@ -593,6 +593,7 @@ static void Mod_LoadTextures(model_t* mod, lump_t *l, byte* mod_base)
 
 	if (l->filelen <= 0) {
 		mod->textures = NULL;
+		mod->numtextures = 0;
 		return;
 	}
 

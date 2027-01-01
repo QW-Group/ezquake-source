@@ -220,6 +220,9 @@ void R_CSQC_ApplyModuleView(void);
 void R_NewMap(qbool vid_restart);
 void R_NewMapPreLoad(void);
 
+void R_BrushModelListedLate(struct model_s *mod);
+void R_BrushModelBuffersFrame(void);
+
 // Alias models loaded outside the map's model lists, kept in the alias model buffers (r_aliasmodel_mesh.c)
 typedef enum {
 	r_alias_keeper_csqc = 1,

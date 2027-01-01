@@ -255,8 +255,7 @@ void R_NewMap(qbool vid_restart)
 
 	if (!vid_restart) {
 		for (i = 0; i < 256; i++) {
-			// normal light value
-			d_lightstylevalue[i] = 264;
+			d_lightstylevalue[i] = LIGHTSTYLE_NORMAL;
 		}
     
 		memset (&r_worldentity, 0, sizeof(r_worldentity));
