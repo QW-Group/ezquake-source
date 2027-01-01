@@ -2836,13 +2836,18 @@ static void Cmd_SetInfo_f (void)
 		{
 			// allow differences in case, redtext
 			if (Q_namecmp(sv_client->login, Cmd_Argv(2))) {
+				char *command;
+
 				SV_ClientPrintf(sv_client, PRINT_CHAT, "You can't change your name while logged in on this server.\n");
 				Info_Set(&sv_client->_userinfo_ctx_, "name", sv_client->login);
 				strlcpy(sv_client->name, sv_client->login, CLIENT_NAME_LEN);
-				MSG_WriteByte(&sv_client->netchan.message, svc_stufftext);
-				MSG_WriteString(&sv_client->netchan.message, va("name %s\n", sv_client->login));
-				MSG_WriteByte(&sv_client->netchan.message, svc_stufftext);
-				MSG_WriteString(&sv_client->netchan.message, va("setinfo name %s\n", sv_client->login));
+
+				command = va("name %s\n", sv_client->login);
+				ClientReliableWrite_Begin(sv_client, svc_stufftext, 2 + strlen(command));
+				ClientReliableWrite_String(sv_client, command);
+				command = va("setinfo name %s\n", sv_client->login);
+				ClientReliableWrite_Begin(sv_client, svc_stufftext, 2 + strlen(command));
+				ClientReliableWrite_String(sv_client, command);
 				return;
 			}
 		}
