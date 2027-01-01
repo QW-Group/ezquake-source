@@ -65,6 +65,24 @@ cvar_t scr_teaminfo                        = { "scr_teaminfo",             "1" }
 
 static int SCR_HudDrawTeamInfoPlayer(ti_player_t *ti_cl, float x, int y, int maxname, int maxloc, qbool width_only, float scale, const char* layout, int weapon_style, int show_ammo, int show_countdown, int armor_style, int powerup_style, int flag_style, int low_health, qbool proportional);
 
+static int HUD_CompareTeamInfoPlayerNames(const void *lhs, const void *rhs)
+{
+	int a = *(const int *)lhs;
+	int b = *(const int *)rhs;
+	int result = Q_strcmp2(cl.players[a].name, cl.players[b].name);
+
+	return result ? result : a - b;
+}
+
+static int HUD_CompareTeamInfoTeamNames(const void *lhs, const void *rhs)
+{
+	const char *a = sorted_teams[*(const int *)lhs].name;
+	const char *b = sorted_teams[*(const int *)rhs].name;
+	int result = Q_strcmp2(a, b);
+
+	return result ? result : strcmp(a, b);
+}
+
 static int HUD_CompareTeamInfoSlots(const void* lhs_, const void* rhs_)
 {
 	int lhs = *(const int*)lhs_;
@@ -89,6 +107,8 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 {
 	int x, y, _y, width, height, offset_x;
 	int i, j, k, slots[MAX_CLIENTS], slots_num, maxname, maxloc;
+	int team_order[MAX_CLIENTS], position;
+	qbool static_order;
 	char tmp[1024], *nick;
 	float header_spacing;
 
@@ -107,6 +127,7 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 		*hud_teaminfo_show_enemies,
 		*hud_teaminfo_show_self,
 		*hud_teaminfo_show_headers,
+		*hud_teaminfo_static,
 		*hud_teaminfo_scale,
 		*hud_teaminfo_armor_style,
 		*hud_teaminfo_powerup_style,
@@ -126,6 +147,7 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 		hud_teaminfo_show_enemies = HUD_FindVar(hud, "show_enemies");
 		hud_teaminfo_show_self = HUD_FindVar(hud, "show_self");
 		hud_teaminfo_show_headers = HUD_FindVar(hud, "show_headers");
+		hud_teaminfo_static = HUD_FindVar(hud, "static");
 		hud_teaminfo_show_countdown = HUD_FindVar(hud, "show_countdown");
 		hud_teaminfo_scale = HUD_FindVar(hud, "scale");
 		hud_teaminfo_armor_style = HUD_FindVar(hud, "armor_style");
@@ -172,7 +194,8 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 		slots[slots_num++] = i;
 	}
 
-	qsort(slots, slots_num, sizeof(slots[0]), HUD_CompareTeamInfoSlots);
+	static_order = cl.spectator && hud_teaminfo_static->integer;
+	qsort(slots, slots_num, sizeof(slots[0]), static_order ? HUD_CompareTeamInfoPlayerNames : HUD_CompareTeamInfoSlots);
 
 	// well, better use fixed loc length
 	maxloc = bound(0, hud_teaminfo_loc_width->integer, 100);
@@ -207,14 +230,23 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 	_y = y;
 
 	// If multiple teams are displayed then sort the display and print team header on overlay
-	k = 0;
 	if (hud_teaminfo_show_enemies->integer) {
-		while (sorted_teams[k].name) {
+		// Keep the scoreboard order intact for other HUD elements.
+		for (k = 0; k < n_teams; k++) {
+			team_order[k] = k;
+		}
+		if (static_order) {
+			qsort(team_order, n_teams, sizeof(team_order[0]), HUD_CompareTeamInfoTeamNames);
+		}
+
+		for (position = 0; position < n_teams; position++) {
+			k = team_order[position];
+
 			// hmx : different name/scores alignment options are possible in the header
 			// in which case, make sure to differentiate name width vs teaminfo width
 			// i.e int name_width = Draw_SString()
 			if (hud_teaminfo_show_headers->integer) {
-				if (k > 0) { // separator between teams
+				if (position > 0) { // separator between teams
 					_y += FONTWIDTH * hud_teaminfo_scale->value * header_spacing;
 				}
 
@@ -230,7 +262,6 @@ void SCR_HUD_DrawTeamInfo(hud_t *hud)
 					_y += FONTWIDTH * hud_teaminfo_scale->value;
 				}
 			}
-			k++;
 		}
 	}
 	else {
@@ -922,6 +953,7 @@ void TeamInfo_HudInit(void)
 		"show_enemies", "0",
 		"show_self", "1",
 		"show_headers", "1",
+		"static", "0",
 		"scale", "1",
 		"powerup_style", "1",
 		"flag_style", "1",

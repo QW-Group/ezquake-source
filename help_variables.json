@@ -13008,6 +13008,23 @@
         }
       ]
     },
+    "hud_teaminfo_static": {
+      "default": "0",
+      "desc": "Keep teaminfo rows in a fixed order while spectating, regardless of scores or the tracked player.",
+      "remarks": "Use hud_teaminfo_show_self 1 to keep the tracked player visible. Set hud_teaminfo_show_enemies 1 to display both teams in QTV and MVD playback.",
+      "group-id": "19",
+      "type": "boolean",
+      "values": [
+        {
+          "description": "Follow scoreboard order.",
+          "name": "false"
+        },
+        {
+          "description": "Sort teams and players within each team alphabetically while spectating.",
+          "name": "true"
+        }
+      ]
+    },
     "hud_teaminfo_weapon_style": {
       "group-id": "19",
       "type": ""
