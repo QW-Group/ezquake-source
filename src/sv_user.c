@@ -850,6 +850,29 @@ static void Cmd_Modellist_f (void)
 /* Leave room for UDP and netchan headers on common MTUs. */
 #define MAX_RD_PRESPAWN_PAGE 1400
 
+/* Keep RD pages and the following signon blocks behind earlier reliable traffic. */
+static qbool SV_QueueRDPrespawnBlock(client_t *client, byte *data, int size)
+{
+	if (!size)
+		return true;
+
+	/* A backbuffer must fit in an empty reliable message with one byte to spare. */
+	if (size >= client->netchan.message.maxsize) {
+		/* SV_DropClient writes the disconnect ahead of any queued prints. */
+		Netchan_OutOfBandPrint(NS_SERVER, client->netchan.remote_address,
+		                       "%cSignon block too large for client MTU (%d bytes, maximum %d)\n",
+		                       A2C_PRINT, size, client->netchan.message.maxsize - 1);
+		SV_DropClient(client);
+		return false;
+	}
+
+	ClientReliableCheckBlock(client, size);
+	if (client->netchan.message.overflowed)
+		return false;
+	ClientReliableWrite_SZ(client, data, size);
+	return true;
+}
+
 static void SV_SendRDPrespawnPage(client_t *client, unsigned int cursor, unsigned int prespawn_end)
 {
 	byte page_data[MAX_RD_PRESPAWN_PAGE];
@@ -896,9 +919,7 @@ static void SV_SendRDPrespawnPage(client_t *client, unsigned int cursor, unsigne
 	MSG_WriteByte(&page, svc_stufftext);
 	MSG_WriteString(&page, va("cmd prespawn %i %u\n", svs.spawncount, cursor));
 
-	/* Queue the whole page behind any preceding reliable traffic. */
-	ClientReliableCheckBlock(client, page.cursize);
-	ClientReliableWrite_SZ(client, page.data, page.cursize);
+	SV_QueueRDPrespawnBlock(client, page.data, page.cursize);
 }
 
 /*
@@ -912,6 +933,8 @@ static void Cmd_PreSpawn_f (void)
 	unsigned int check;
 	unsigned int signon_end = sv.num_signon_buffers + sv.static_entity_count + sv.num_baseline_edicts;
 	unsigned int prespawn_end = signon_end;
+	qbool rd = (sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) != 0;
+	char *command;
 	int i, j;
 
 #ifdef SV_HAS_CSQC
@@ -965,15 +988,13 @@ static void Cmd_PreSpawn_f (void)
 		return;
 	}
 
-	if ((sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
-	    && buf < sv.static_entity_count + sv.num_baseline_edicts) {
+	if (rd && buf < sv.static_entity_count + sv.num_baseline_edicts) {
 		SV_SendRDPrespawnPage(sv_client, buf, prespawn_end);
 		return;
 	}
 
-	//NOTE:  This doesn't go through ClientReliableWrite since it's before the user
-	//spawns.  These functions are written to not overflow
-	if (sv_client->num_backbuf)
+	// Only the legacy path writes directly to the netchan message.
+	if (!rd && sv_client->num_backbuf)
 	{
 		Con_Printf("WARNING %s: [SV_PreSpawn] Back buffered (%d0), clearing\n", sv_client->name, sv_client->netchan.message.cursize);
 		sv_client->num_backbuf = 0;
@@ -1047,40 +1068,48 @@ static void Cmd_PreSpawn_f (void)
 		}
 	}
 	else if (buf < signon_end) {
-		SZ_Write(
-			&sv_client->netchan.message,
-			sv.signon_buffers[buf - sv.static_entity_count - sv.num_baseline_edicts],
-			sv.signon_buffer_size[buf - sv.static_entity_count - sv.num_baseline_edicts]
-		);
+		unsigned int index = buf - sv.static_entity_count - sv.num_baseline_edicts;
+		if (rd) {
+			if (!SV_QueueRDPrespawnBlock(sv_client, sv.signon_buffers[index], sv.signon_buffer_size[index]))
+				return;
+		}
+		else {
+			SZ_Write(&sv_client->netchan.message, sv.signon_buffers[index], sv.signon_buffer_size[index]);
+		}
 		++buf;
 	}
 #ifdef SV_HAS_CSQC
 	else {
+		// In RD the writer can rotate buffers, so count this page independently.
+		int bytes = rd ? 0 : sv_client->netchan.message.cursize;
+
 		// As in FTE, only clients that negotiated FTE_PEXT_CSQC can parse
 		// svc_fte_precache; the others skip the names in one step.
 		if (!(sv_client->fteprotocolextensions & FTE_PEXT_CSQC)) {
 			buf = prespawn_end;
 		}
-		while (buf < prespawn_end && sv_client->netchan.message.cursize < sv_client->netchan.message.maxsize / 2) {
+		while (buf < prespawn_end && bytes < sv_client->netchan.message.maxsize / 2) {
+			int size;
 			i = buf - signon_end + 1;
-			MSG_WriteByte(&sv_client->netchan.message, svc_fte_precache);
-			MSG_WriteShort(&sv_client->netchan.message, i | FTEPC_PARTICLE);
-			MSG_WriteString(&sv_client->netchan.message, sv.particle_precache[i]);
+			size = 4 + strlen(sv.particle_precache[i]);
+			ClientReliableWrite_Begin(sv_client, svc_fte_precache, size);
+			ClientReliableWrite_Short(sv_client, i | FTEPC_PARTICLE);
+			ClientReliableWrite_String(sv_client, sv.particle_precache[i]);
+			bytes += size;
 			++buf;
 		}
 	}
 #endif
 
-	if (buf == prespawn_end) {
-		// all done prespawning
-		MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
-		MSG_WriteString (&sv_client->netchan.message, va("cmd spawn %i 0\n", svs.spawncount) );
+	command = buf == prespawn_end ? va("cmd spawn %i 0\n", svs.spawncount)
+	                             : va("cmd prespawn %i %u\n", svs.spawncount, buf);
+	if (rd) {
+		ClientReliableWrite_Begin(sv_client, svc_stufftext, 2 + strlen(command));
+		ClientReliableWrite_String(sv_client, command);
 	}
 	else {
-		// need to prespawn more
-		MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
-		MSG_WriteString (&sv_client->netchan.message,
-		                 va("cmd prespawn %i %i\n", svs.spawncount, buf) );
+		MSG_WriteByte(&sv_client->netchan.message, svc_stufftext);
+		MSG_WriteString(&sv_client->netchan.message, command);
 	}
 }
 
