@@ -782,9 +782,9 @@ void PR1VM_ExecuteProgram (pr1vm_t *vm, func_t fnum)
 	g_active = vm;
 	pr_globals = vm->globals;
 
-	// Statements per call before "runaway loop". Legitimate heavy CSQC module
-	// frames exceed the classic 100k, which the server instance keeps.
-	runaway = vm->abortbuf_valid ? 100000000 : 100000;
+	// Statement budget per call. Server mods can exceed the classic 100k
+	// when iterating over all entities on large maps.
+	runaway = vm->abortbuf_valid ? 100000000 : 10000000;
 	vm->trace = false;
 
 	// make a stack frame
