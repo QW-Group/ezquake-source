@@ -43,11 +43,13 @@ typedef struct dlightinfo_s {
 	int color[3];
 } dlightinfo_t;
 
-static unsigned int blocklights[MAX_LIGHTMAP_SIZE * 3];
+static unsigned int* blocklights;       // large enough for the largest surface of the map
+static int blocklights_samples;
 
 lightmap_data_t* lightmaps;
 static unsigned int last_lightmap_updated;
 unsigned int lightmap_array_size;
+int lightmap_size = LIGHTMAP_SIZE_MIN;  // width & height of every lightmap
 
 static qbool gl_invlightmaps = true;
 
@@ -343,9 +345,14 @@ void R_UploadLightMap(int textureUnit, int lightmapnum)
 	if (lm->modified) {
 		R_TraceEnterFunctionRegion;
 		lm->modified = false;
+		if (lightmap_size == LIGHTMAP_SIZE_MIN) {
+			// Whole rows are cheaper to upload than a few columns of them when the rows are this short
+			lm->change_area.l = 0;
+			lm->change_area.w = lightmap_size;
+		}
 		renderer.UploadLightmap(textureUnit, lightmapnum);
-		lm->change_area.l = LIGHTMAP_WIDTH;
-		lm->change_area.t = LIGHTMAP_HEIGHT;
+		lm->change_area.l = lightmap_size;
+		lm->change_area.t = lightmap_size;
 		lm->change_area.h = 0;
 		lm->change_area.w = 0;
 		++frameStats.lightmap_updates;
@@ -415,8 +422,8 @@ void R_RenderDynamicLightmaps(msurface_t *fa, qbool world)
 	if (theRect->h + theRect->t < fa->light_t + tmax) {
 		theRect->h = fa->light_t - theRect->t + tmax;
 	}
-	base = lm->rawdata + (fa->light_t * LIGHTMAP_WIDTH + fa->light_s) * 4;
-	R_BuildLightMap(fa, base, LIGHTMAP_WIDTH * 4, world ? cl.worldmodel->flags : 0, true);
+	base = lm->rawdata + (fa->light_t * lightmap_size + fa->light_s) * 4;
+	R_BuildLightMap(fa, base, lightmap_size * 4, world ? cl.worldmodel->flags : 0, true);
 }
 
 void R_LightmapFrameInit(void)
@@ -486,7 +493,7 @@ void R_UploadChangedLightmaps(void)
 
 			for (i = frameStats.lightmap_min_changed; i <= frameStats.lightmap_max_changed; ++i) {
 				if (lightmaps[i].modified) {
-					memset(lightmaps[i].rawdata, 255, sizeof(lightmaps[i].rawdata));
+					memset(lightmaps[i].rawdata, 255, 4 * lightmap_size * lightmap_size);
 					R_UploadLightMap(0, i);
 				}
 			}
@@ -552,6 +559,25 @@ void R_RenderAllDynamicLightmaps(model_t *model)
 	R_TraceLeaveFunctionRegion;
 }
 
+// Adds empty lightmaps, fewer at a time the larger they are
+static void R_AddLightmaps(void)
+{
+	unsigned int i, new_size = lightmap_array_size + max(1, 4 * LIGHTMAP_SIZE_MIN / lightmap_size);
+
+	lightmaps = Q_realloc(lightmaps, sizeof(lightmaps[0]) * new_size);
+	memset(lightmaps + lightmap_array_size, 0, sizeof(lightmaps[0]) * (new_size - lightmap_array_size));
+	for (i = lightmap_array_size; i < new_size; ++i) {
+		lightmaps[i].rawdata = Q_malloc(4 * lightmap_size * lightmap_size);
+		lightmaps[i].allocated = Q_malloc(lightmap_size * sizeof(lightmaps[i].allocated[0]));
+	}
+	lightmap_array_size = new_size;
+
+	// Memory pointers might now be invalid afer realloc()
+	for (i = 0; i < new_size; ++i) {
+		lightmaps[i].drawflat_chain_tail = &lightmaps[i].drawflat_chain;
+	}
+}
+
 // Returns the lightmap given a block of w by h samples, which
 // R_LightmapCreateForSurface keeps within the size of a lightmap, and puts
 // the position of the block in it in x and y. A block may lie up to the
@@ -562,14 +588,14 @@ static int LightmapAllocBlock(int w, int h, int *x, int *y)
 	int i, j, best, best2;
 	int texnum;
 
-	if (w < 1 || w > LIGHTMAP_WIDTH || h < 1 || h > LIGHTMAP_HEIGHT) {
+	if (w < 1 || w > lightmap_size || h < 1 || h > lightmap_size) {
 		Sys_Error("AllocBlock: Bad dimensions (w: %d, h: %d)", w, h);
 	}
 
 	for (texnum = last_lightmap_updated; texnum < lightmap_array_size; texnum++, last_lightmap_updated++) {
-		best = LIGHTMAP_HEIGHT + 1;
+		best = lightmap_size + 1;
 
-		for (i = 0; i <= LIGHTMAP_WIDTH - w; i++) {
+		for (i = 0; i <= lightmap_size - w; i++) {
 			best2 = 0;
 
 			for (j = i; j < i + w; j++) {
@@ -588,7 +614,7 @@ static int LightmapAllocBlock(int w, int h, int *x, int *y)
 			}
 		}
 
-		if (best + h > LIGHTMAP_HEIGHT) {
+		if (best + h > lightmap_size) {
 			continue;
 		}
 
@@ -600,21 +626,7 @@ static int LightmapAllocBlock(int w, int h, int *x, int *y)
 	}
 
 	// Dynamically increase array
-	{
-		unsigned int new_size = lightmap_array_size + LIGHTMAP_ARRAY_GROWTH;
-		lightmaps = Q_realloc(lightmaps, sizeof(lightmaps[0]) * new_size);
-		if (!lightmaps) {
-			Sys_Error("AllocBlock: full");
-			return 0;
-		}
-		memset(lightmaps + lightmap_array_size, 0, sizeof(lightmaps[0]) * LIGHTMAP_ARRAY_GROWTH);
-		lightmap_array_size = new_size;
-
-		// Memory pointers might now be invalid afer realloc()
-		for (i = 0; i < new_size; ++i) {
-			lightmaps[i].drawflat_chain_tail = &lightmaps[i].drawflat_chain;
-		}
-	}
+	R_AddLightmaps();
 	return LightmapAllocBlock(w, h, x, y);
 }
 
@@ -735,13 +747,13 @@ static void R_BuildSurfaceDisplayList(model_t* currentmodel, msurface_t *fa)
 			s -= fa->texturemins[0];
 			s += fa->light_s * (1 << fa->lmshift);
 			s += (1 << fa->lmshift) * 0.5;
-			s /= LIGHTMAP_WIDTH * (1 << fa->lmshift);
+			s /= lightmap_size * (1 << fa->lmshift);
 
 			t = DotProduct(vec, fa->lmvecs[1]) + fa->lmvecs[1][3];
 			t -= fa->texturemins[1];
 			t += fa->light_t * (1 << fa->lmshift);
 			t += (1 << fa->lmshift) * 0.5;
-			t /= LIGHTMAP_HEIGHT * (1 << fa->lmshift);
+			t /= lightmap_size * (1 << fa->lmshift);
 
 			poly->verts[i][5] = s;
 			poly->verts[i][6] = t;
@@ -788,7 +800,7 @@ static void R_BuildLightmapData(compute_lightmap_t* lm, const msurface_t* surf, 
 	}
 
 	for (t = 0; t < tmax; ++t) {
-		size_t offset = ((surf->light_t + t) * LIGHTMAP_WIDTH + surf->light_s) * 4;
+		size_t offset = ((surf->light_t + t) * lightmap_size + surf->light_s) * 4;
 		int* data = &lm->computeData[offset];
 		unsigned int* source = &lm->sourcedata[offset];
 
@@ -833,7 +845,8 @@ void R_BuildComputeLightmap(int i, compute_lightmap_t* lm)
 {
 	int j;
 
-	memset(lm, 0, sizeof(*lm));
+	memset(lm->computeData, 0, 4 * lightmap_size * lightmap_size * sizeof(lm->computeData[0]));
+	memset(lm->sourcedata, 0, 4 * lightmap_size * lightmap_size * sizeof(lm->sourcedata[0]));
 	for (j = 0; j < lightmaps[i].num_surfaces; ++j) {
 		const lightmap_surface_t* item = &lightmaps[i].surfaces[j];
 
@@ -854,14 +867,9 @@ static void R_LightmapCreateForSurface(msurface_t *surf, int surfnum, uint32_t f
 	smax = (surf->extents[0] >> surf->lmshift) + 1;
 	tmax = (surf->extents[1] >> surf->lmshift) + 1;
 
-	if (smax > LIGHTMAP_WIDTH) {
-		Host_Error("%s: smax = %d > BLOCK_WIDTH", __func__, smax);
-	}
-	if (tmax > LIGHTMAP_HEIGHT) {
-		Host_Error("%s: tmax = %d > BLOCK_HEIGHT", __func__, tmax);
-	}
-	if (smax * tmax > MAX_LIGHTMAP_SIZE) {
-		Host_Error("%s: smax * tmax = %d > MAX_LIGHTMAP_SIZE", __func__, smax * tmax);
+	// R_PrepareLightmapSize made room for every surface, unless the limit was reached
+	if (smax > lightmap_size || tmax > lightmap_size) {
+		Host_Error("%s: surface %d needs a %dx%d lightmap, max is %dx%d", __func__, surf->surfacenum, smax, tmax, lightmap_size, lightmap_size);
 	}
 
 	surf->lightmaptexturenum = LightmapAllocBlock(smax, tmax, &surf->light_s, &surf->light_t);
@@ -879,11 +887,11 @@ static void R_LightmapCreateForSurface(msurface_t *surf, int surfnum, uint32_t f
 		++lm->num_surfaces;
 	}
 
-	base = lm->rawdata + (surf->light_t * LIGHTMAP_WIDTH + surf->light_s) * 4;
+	base = lm->rawdata + (surf->light_t * lightmap_size + surf->light_s) * 4;
 	numdlights = 0;
 	// External BSPs keep their initial lightmaps. Don't freeze the world's
 	// current lightstyle phase into them on late precache or video restart.
-	R_BuildLightMap(surf, base, LIGHTMAP_WIDTH * 4, flags, surfnum >= 0);
+	R_BuildLightMap(surf, base, lightmap_size * 4, flags, surfnum >= 0);
 }
 
 static int R_LightmapSurfaceSortFunction(const void* lhs_, const void* rhs_)
@@ -916,6 +924,92 @@ static int R_LightmapSurfaceSortFunction(const void* lhs_, const void* rhs_)
 	}
 }
 
+static void R_FreeLightmaps(void)
+{
+	int i;
+
+	for (i = 0; i < lightmap_array_size; ++i) {
+		Q_free(lightmaps[i].rawdata);
+		Q_free(lightmaps[i].allocated);
+		Q_free(lightmaps[i].surfaces);
+	}
+	Q_free(lightmaps);
+	lightmap_array_size = 0;
+
+	Q_free(blocklights);
+	blocklights_samples = 0;
+}
+
+// Decoupled lightmaps aren't limited by the subdivision of surfaces, so finds the size needed to
+// fit the largest one. Most maps get by with the smallest size, which is cheaper to update.
+static int R_LightmapSizeForModels(model_t **models, int count, int *samples)
+{
+	int i, j, size, limit, largest = 0;
+
+	*samples = 0;
+	for (j = 0; j < count; j++) {
+		const model_t *m = models[j];
+
+		if (m->name[0] == '*') {
+			continue;
+		}
+
+		for (i = 0; i < m->numsurfaces; i++) {
+			const msurface_t* surf = &m->surfaces[i];
+			int smax = (surf->extents[0] >> surf->lmshift) + 1;
+			int tmax = (surf->extents[1] >> surf->lmshift) + 1;
+
+			if ((surf->flags & SURF_DRAWSKY) || (surf->texinfo->flags & TEX_SPECIAL)) {
+				continue;	// no lightmap
+			}
+
+			largest = max(largest, max(smax, tmax));
+			*samples = max(*samples, smax * tmax);
+		}
+	}
+
+	limit = min(LIGHTMAP_SIZE_MAX, glConfig.gl_max_size_default);
+	for (size = LIGHTMAP_SIZE_MIN; size < largest && size * 2 <= limit; size *= 2) {
+	}
+	return size;
+}
+
+// True if late models can be appended, false if they need larger lightmaps than the map has.
+qbool R_LightmapsFit(model_t **models, int count)
+{
+	int samples;
+
+	return R_LightmapSizeForModels(models, count, &samples) <= lightmap_size;
+}
+
+static void R_PrepareLightmapSize(model_t **models, int count, qbool append)
+{
+	int i, samples;
+	int size = R_LightmapSizeForModels(models, count, &samples);
+
+	if (append) {
+		size = lightmap_size;
+	}
+	else if (size != lightmap_size) {
+		// The arrays are recreated by CreateLightmapTextures()
+		if (R_UseImmediateOpenGL()) {
+			for (i = 0; i < lightmap_array_size; ++i) {
+				R_DeleteTexture(&lightmaps[i].gl_texref);
+			}
+		}
+		R_FreeLightmaps();
+		lightmap_size = size;
+	}
+
+	// Surfaces too large for the lightmap are refused before they're lit
+	samples = min(samples, size * size);
+	if (samples > blocklights_samples) {
+		Q_free(blocklights);
+		blocklights = Q_malloc(samples * 3 * sizeof(blocklights[0]));
+		blocklights_samples = samples;
+	}
+}
+
 static void R_ResetLightmaps(void)
 {
 	int i;
@@ -925,21 +1019,15 @@ static void R_ResetLightmaps(void)
 			lightmaps[i].num_surfaces = 0;
 			lightmaps[i].drawflat_chain = NULL;
 			lightmaps[i].drawflat_chain_tail = &lightmaps[i].drawflat_chain;
-			memset(lightmaps[i].allocated, 0, sizeof(lightmaps[i].allocated));
+			memset(lightmaps[i].allocated, 0, lightmap_size * sizeof(lightmaps[i].allocated[0]));
 		}
 	}
 	else {
-		lightmaps = Q_malloc(sizeof(*lightmaps) * LIGHTMAP_ARRAY_GROWTH);
-		lightmap_array_size = LIGHTMAP_ARRAY_GROWTH;
-		for (i = 0; i < lightmap_array_size; ++i) {
-			lightmaps[i].drawflat_chain_tail = &lightmaps[i].drawflat_chain;
-		}
+		R_AddLightmaps();
 	}
 	last_lightmap_updated = 0;
 
 	gl_invlightmaps = R_UseImmediateOpenGL();
-
-	r_framecount = 1;		// no dlightcache
 }
 
 // Late models use the remaining atlas space without moving the world's lightmaps.
@@ -949,6 +1037,7 @@ void R_BuildLightmaps(model_t **models, int count, qbool append)
 	unsigned int first = append ? last_lightmap_updated : 0;
 	unsigned int old_size = lightmap_array_size;
 
+	R_PrepareLightmapSize(models, count, append);
 	if (!append) {
 		R_ResetLightmaps();
 	}
@@ -1052,23 +1141,12 @@ void R_BuildLightmaps(model_t **models, int count, qbool append)
 			break;		// not used anymore
 		}
 		lightmaps[i].modified = false;
-		lightmaps[i].change_area.l = LIGHTMAP_WIDTH;
-		lightmaps[i].change_area.t = LIGHTMAP_HEIGHT;
+		lightmaps[i].change_area.l = lightmap_size;
+		lightmaps[i].change_area.t = lightmap_size;
 		lightmaps[i].change_area.w = 0;
 		lightmaps[i].change_area.h = 0;
 		renderer.BuildLightmap(i);
 	}
-}
-
-static void R_FreeLightmaps(void)
-{
-	int i;
-
-	for (i = 0; i < lightmap_array_size; ++i) {
-		Q_free(lightmaps[i].surfaces);
-	}
-	Q_free(lightmaps);
-	lightmap_array_size = 0;
 }
 
 void R_InvalidateLightmapTextures(void)

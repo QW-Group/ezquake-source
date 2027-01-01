@@ -40,7 +40,9 @@ static texture_ref lightmap_texture_array;
 static texture_ref lightmap_data_array;
 static texture_ref lightmap_source_array;
 static unsigned int lightmap_depth;
+static int lightmap_texture_size;
 static unsigned int lightmap_compute_depth;
+static int lightmap_compute_size;
 static qbool lightmap_compute_arrays_current; // source & data arrays hold the current lightmaps
 static unsigned int* surfaceTodoData;
 static int surfaceTodoLength;
@@ -69,25 +71,19 @@ static void GLM_UploadComputeLightmap(int i, const compute_lightmap_t* lm)
 {
 	GL_TexSubImage3D(
 		0, lightmap_source_array, 0, 0, 0, i,
-		LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
+		lightmap_size, lightmap_size, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
 		lm->sourcedata
 	);
 
 	GL_TexSubImage3D(
 		0, lightmap_data_array, 0, 0, 0, i,
-		LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, 1, GL_RGBA_INTEGER, GL_INT,
+		lightmap_size, lightmap_size, 1, GL_RGBA_INTEGER, GL_INT,
 		lm->computeData
 	);
 }
 
-// The source & data arrays are only read by the lighting compute shader, so they're only
-// created when hardware lighting is used, and must be filled if it was enabled later on.
-static void GLM_CreateComputeLightmapArrays(void)
+static void GLM_DeleteComputeLightmapArrays(void)
 {
-	if (R_TextureReferenceIsValid(lightmap_source_array) && lightmap_compute_depth >= lightmap_array_size) {
-		return;
-	}
-
 	if (R_TextureReferenceIsValid(lightmap_data_array)) {
 		R_DeleteTextureArray(&lightmap_data_array);
 	}
@@ -96,35 +92,64 @@ static void GLM_CreateComputeLightmapArrays(void)
 		R_DeleteTextureArray(&lightmap_source_array);
 	}
 
+	lightmap_compute_depth = 0;
+	lightmap_compute_size = 0;
+}
+
+// The source & data arrays are only read by the lighting compute shader, so they're only
+// created when hardware lighting is used, and must be filled if it was enabled later on.
+static void GLM_CreateComputeLightmapArrays(void)
+{
+	GLenum error;
+
+	if (R_TextureReferenceIsValid(lightmap_source_array) && lightmap_compute_depth >= lightmap_array_size && lightmap_compute_size == lightmap_size) {
+		return;
+	}
+
+	GLM_DeleteComputeLightmapArrays();
+
+	GL_ConsumeErrors();
 	GL_CreateTexturesWithIdentifier(texture_type_2d_array, 1, &lightmap_source_array, "lightmap_source_array");
-	GL_TexStorage3D(GL_TEXTURE0, lightmap_source_array, 1, GL_RGBA32UI, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, lightmap_array_size, false);
-	R_SetTextureArraySize(lightmap_source_array, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, lightmap_array_size, 16);
+	error = GL_TexStorage3D(GL_TEXTURE0, lightmap_source_array, 1, GL_RGBA32UI, lightmap_size, lightmap_size, lightmap_array_size, false);
+	if (error != GL_NO_ERROR) {
+		Sys_Error("Unable to create lightmap source array: error %u\n", error);
+		return;
+	}
+	R_SetTextureArraySize(lightmap_source_array, lightmap_size, lightmap_size, lightmap_array_size, 16);
 #ifdef DEBUG_MEMORY_ALLOCATIONS
-	Sys_Printf("\nopengl-texture,alloc,%u,%d,%d,%d,%s\n", lightmap_source_array.index, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT * lightmap_array_size * 16, "lightmap_source_array");
+	Sys_Printf("\nopengl-texture,alloc,%u,%d,%d,%d,%s\n", lightmap_source_array.index, lightmap_size, lightmap_size, lightmap_size * lightmap_size * lightmap_array_size * 16, "lightmap_source_array");
 #endif
 
+	GL_ConsumeErrors();
 	GL_CreateTexturesWithIdentifier(texture_type_2d_array, 1, &lightmap_data_array, "lightmap_data_array");
-	GL_TexStorage3D(GL_TEXTURE0, lightmap_data_array, 1, GL_RGBA32I, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, lightmap_array_size, false);
-	R_SetTextureArraySize(lightmap_data_array, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, lightmap_array_size, 16);
+	error = GL_TexStorage3D(GL_TEXTURE0, lightmap_data_array, 1, GL_RGBA32I, lightmap_size, lightmap_size, lightmap_array_size, false);
+	if (error != GL_NO_ERROR) {
+		Sys_Error("Unable to create lightmap data array: error %u\n", error);
+		return;
+	}
+	R_SetTextureArraySize(lightmap_data_array, lightmap_size, lightmap_size, lightmap_array_size, 16);
 #ifdef DEBUG_MEMORY_ALLOCATIONS
-	Sys_Printf("\nopengl-texture,alloc,%u,%d,%d,%d,%s\n", lightmap_data_array.index, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT * lightmap_array_size * 16, "lightmap_data_array");
+	Sys_Printf("\nopengl-texture,alloc,%u,%d,%d,%d,%s\n", lightmap_data_array.index, lightmap_size, lightmap_size, lightmap_size * lightmap_size * lightmap_array_size * 16, "lightmap_data_array");
 #endif
 	lightmap_compute_depth = lightmap_array_size;
+	lightmap_compute_size = lightmap_size;
 }
 
 // Reuse one pair of compute inputs across all layers.
 static void GLM_PrepareComputeLightmaps(void)
 {
-	compute_lightmap_t* lm;
+	compute_lightmap_t lm;
 	int i;
 
 	GLM_CreateComputeLightmapArrays();
-	lm = Q_malloc(sizeof(*lm));
+	lm.computeData = Q_malloc(4 * lightmap_size * lightmap_size * sizeof(lm.computeData[0]));
+	lm.sourcedata = Q_malloc(4 * lightmap_size * lightmap_size * sizeof(lm.sourcedata[0]));
 	for (i = 0; i < lightmap_array_size && lightmaps[i].allocated[0]; ++i) {
-		R_BuildComputeLightmap(i, lm);
-		GLM_UploadComputeLightmap(i, lm);
+		R_BuildComputeLightmap(i, &lm);
+		GLM_UploadComputeLightmap(i, &lm);
 	}
-	Q_free(lm);
+	Q_free(lm.computeData);
+	Q_free(lm.sourcedata);
 	lightmap_compute_arrays_current = true;
 }
 
@@ -164,7 +189,7 @@ void GLM_ComputeLightmaps(void)
 		}
 		else if (start >= 0) {
 			R_ProgramUniform1i(r_program_uniform_lighting_firstLightmap, start);
-			R_ProgramComputeDispatch(r_program_lightmap_compute, LIGHTMAP_WIDTH / HW_LIGHTING_BLOCK_SIZE, LIGHTMAP_HEIGHT / HW_LIGHTING_BLOCK_SIZE, i - start);
+			R_ProgramComputeDispatch(r_program_lightmap_compute, lightmap_size / HW_LIGHTING_BLOCK_SIZE, lightmap_size / HW_LIGHTING_BLOCK_SIZE, i - start);
 
 			start = -1;
 		}
@@ -172,7 +197,7 @@ void GLM_ComputeLightmaps(void)
 
 	if (start >= 0) {
 		R_ProgramUniform1i(r_program_uniform_lighting_firstLightmap, start);
-		R_ProgramComputeDispatch(r_program_lightmap_compute, LIGHTMAP_WIDTH / HW_LIGHTING_BLOCK_SIZE, LIGHTMAP_HEIGHT / HW_LIGHTING_BLOCK_SIZE, lightmap_array_size - start);
+		R_ProgramComputeDispatch(r_program_lightmap_compute, lightmap_size / HW_LIGHTING_BLOCK_SIZE, lightmap_size / HW_LIGHTING_BLOCK_SIZE, lightmap_array_size - start);
 	}
 	R_ProgramMemoryBarrier(r_program_lightmap_compute);
 }
@@ -180,6 +205,7 @@ void GLM_ComputeLightmaps(void)
 void GLM_CreateLightmapTextures(void)
 {
 	int i, j;
+	GLenum error;
 
 	maximumSurfaceNumber = 0;
 	for (j = 1; j < MAX_MODELS; j++) {
@@ -210,8 +236,11 @@ void GLM_CreateLightmapTextures(void)
 	if (R_HardwareLighting()) {
 		GLM_PrepareComputeLightmaps();
 	}
+	else {
+		GLM_DeleteComputeLightmapArrays();
+	}
 
-	if (R_TextureReferenceIsValid(lightmap_texture_array) && lightmap_depth >= lightmap_array_size) {
+	if (R_TextureReferenceIsValid(lightmap_texture_array) && lightmap_depth >= lightmap_array_size && lightmap_texture_size == lightmap_size) {
 		return;
 	}
 
@@ -219,15 +248,21 @@ void GLM_CreateLightmapTextures(void)
 		R_DeleteTextureArray(&lightmap_texture_array);
 	}
 
+	GL_ConsumeErrors();
 	GL_CreateTexturesWithIdentifier(texture_type_2d_array, 1, &lightmap_texture_array, "lightmap_texture_array");
-	GL_TexStorage3D(GL_TEXTURE0, lightmap_texture_array, 1, GL_RGBA8, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, lightmap_array_size, true);
-	R_SetTextureArraySize(lightmap_texture_array, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, lightmap_array_size, 4);
+	error = GL_TexStorage3D(GL_TEXTURE0, lightmap_texture_array, 1, GL_RGBA8, lightmap_size, lightmap_size, lightmap_array_size, true);
+	if (error != GL_NO_ERROR) {
+		Sys_Error("Unable to create lightmap texture array: error %u\n", error);
+		return;
+	}
+	R_SetTextureArraySize(lightmap_texture_array, lightmap_size, lightmap_size, lightmap_array_size, 4);
 #ifdef DEBUG_MEMORY_ALLOCATIONS
-	Sys_Printf("\nopengl-texture,alloc,%u,%d,%d,%d,%s\n", lightmap_texture_array.index, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, LIGHTMAP_WIDTH * LIGHTMAP_HEIGHT * lightmap_array_size * 4, "lightmap_texture_array");
+	Sys_Printf("\nopengl-texture,alloc,%u,%d,%d,%d,%s\n", lightmap_texture_array.index, lightmap_size, lightmap_size, lightmap_size * lightmap_size * lightmap_array_size * 4, "lightmap_texture_array");
 #endif
 	renderer.TextureSetFiltering(lightmap_texture_array, texture_minification_linear, texture_magnification_linear);
 	renderer.TextureWrapModeClamp(lightmap_texture_array);
 	lightmap_depth = lightmap_array_size;
+	lightmap_texture_size = lightmap_size;
 	for (i = 0; i < lightmap_array_size; ++i) {
 		lightmaps[i].gl_texref = lightmap_texture_array;
 	}
@@ -272,7 +307,7 @@ void GLM_BuildLightmap(int i)
 	GLenum type = GL_UNSIGNED_INT_8_8_8_8_REV;
 
 	GL_TexSubImage3D(
-		0, lightmap_texture_array, 0, 0, 0, i, LIGHTMAP_WIDTH, LIGHTMAP_HEIGHT, 1, format, type,
+		0, lightmap_texture_array, 0, 0, 0, i, lightmap_size, lightmap_size, 1, format, type,
 		lightmaps[i].rawdata
 	);
 }
@@ -280,11 +315,13 @@ void GLM_BuildLightmap(int i)
 void GLM_UploadLightmap(int textureUnit, int lightmapnum)
 {
 	const lightmap_data_t* lm = &lightmaps[lightmapnum];
-	const void* data_source = lm->rawdata + (lm->change_area.t) * LIGHTMAP_WIDTH * 4;
+	const void* data_source = lm->rawdata + (lm->change_area.t * lightmap_size + lm->change_area.l) * 4;
 	GLenum format = GL_Supported(R_SUPPORT_BGRA_LIGHTMAPS) ? GL_BGRA : GL_RGBA;
 	GLenum type = GL_Supported(R_SUPPORT_INT8888R_LIGHTMAPS) ? GL_UNSIGNED_INT_8_8_8_8_REV : GL_UNSIGNED_BYTE;
 
-	GL_TexSubImage3D(textureUnit, lightmap_texture_array, 0, 0, lm->change_area.t, lightmapnum, LIGHTMAP_WIDTH, lm->change_area.h, 1, format, type, data_source);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, lightmap_size);
+	GL_TexSubImage3D(textureUnit, lightmap_texture_array, 0, lm->change_area.l, lm->change_area.t, lightmapnum, lm->change_area.w, lm->change_area.h, 1, format, type, data_source);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
 #endif // #ifdef RENDERER_OPTION_MODERN_OPENGL
