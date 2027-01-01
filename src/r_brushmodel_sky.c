@@ -54,8 +54,8 @@ static void Skywind_Clear(void);
 // Builds the sky layers from the first mip level of a sky texture: the solid
 // layer is its right half, the cloud layer its left half, masked where the
 // pixels are 0. A sky is 256x128 in id's maps, but the halves are taken from
-// the texture's own size, which the loader keeps to multiples of 16. A sky
-// without pixels is drawn with the texture that stands in for missing ones.
+// the texture's own size. A sky without pixels is drawn with the texture
+// that stands in for missing ones.
 void R_InitSky (texture_t *mt) {
 	int i, j, p, width, height, halfwidth;
 	long long r, g, b;

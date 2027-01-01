@@ -586,6 +586,7 @@ static void Mod_LoadSubmodels(model_t* loadmodel, lump_t* l, byte* mod_base)
 
 static void Mod_LoadTextures(model_t* mod, lump_t *l, byte* mod_base)
 {
+	const unsigned alignment = mod->bspversion == HL_BSPVERSION ? 16 : 8;
 	int i, j, num, max, altmax, pixels, room;
 	miptex_t *mt;
 	texture_t *tx, *tx2, *anims[10], *altanims[10];
@@ -633,8 +634,9 @@ static void Mod_LoadTextures(model_t* mod, lump_t *l, byte* mod_base)
 		}
 
 		// a name that fills its 16 bytes has no NUL, so print at most those
-		if ((mt->width & 15) || (mt->height & 15)) {
-			Host_Error("Texture %.*s is not 16 aligned", (int)sizeof(mt->name), mt->name);
+		if (mt->width % alignment || mt->height % alignment) {
+			Host_Error("Texture %.*s (%ux%u) dimensions must be multiples of %u",
+				(int)sizeof(mt->name), mt->name, mt->width, mt->height, alignment);
 		}
 		if (mt->width < 0 || mt->height < 0) {
 			Host_Error("Texture %.*s negative dimensions: %dx%d", (int)sizeof(mt->name), mt->name, mt->width, mt->height);
@@ -647,7 +649,8 @@ static void Mod_LoadTextures(model_t* mod, lump_t *l, byte* mod_base)
 		// allocated, as a size the file can't hold would exhaust the hunk
 		pixels = 0;
 		if (mt->width && mt->height && mt->offsets[0]) {
-			pixels = mt->width * mt->height / 64 * 85; // some magic numbers?
+			// Each 8x8 block contributes 64 + 16 + 4 + 1 pixels across the four mip levels.
+			pixels = mt->width * mt->height / 64 * 85;
 			if (mod->bspversion == HL_BSPVERSION) {
 				pixels += 2 + 256 * 3; /* palette and unknown two bytes */
 				// the pixels immediately follow the structures, then the
