@@ -122,12 +122,14 @@ void R_BrushModelCreateVBO(void)
 	}
 
 	indexes += max_entity_indexes * MAX_STANDARD_ENTITIES;
+
+	// The brush VAO is rebuilt even when the existing index buffer fits.
+	R_BindVertexArray(vao_none);
 	if (!R_BufferReferenceIsValid(r_buffer_brushmodel_index_data) || indexes > buffers.Size(r_buffer_brushmodel_index_data) / sizeof(modelIndexes[0])) {
 		Q_free(modelIndexes);
 		modelIndexMaximum = indexes;
 		modelIndexes = Q_malloc(sizeof(*modelIndexes) * modelIndexMaximum);
 
-		R_BindVertexArray(vao_none);
 		if (R_BufferReferenceIsValid(r_buffer_brushmodel_index_data)) {
 			buffers.Resize(r_buffer_brushmodel_index_data, modelIndexMaximum * sizeof(modelIndexes[0]), NULL);
 		}
