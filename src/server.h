@@ -486,6 +486,7 @@ typedef struct client_s
 
 	//===== NETWORK ============
 	qbool           process_pext;             // true if we wait for reply from client on "cmd pext" command.
+	qbool           qtv_userlist_ready;       // ready for QTV events after the first game packet
 	int             chokecount;
 	int             delta_sequence;           // -1 = no compression
 	netchan_t       netchan;

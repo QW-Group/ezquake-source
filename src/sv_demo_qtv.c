@@ -1793,7 +1793,8 @@ static void QTVsv_EventToClients(qtvuser_t *user, qtvuserlist_t event)
 
 	for (i = 0, client = svs.clients; i < MAX_CLIENTS; i++, client++)
 	{
-		if (client->state < cs_preconnected)
+		// The initial list will already include changes made during signon.
+		if (client->state < cs_preconnected || !client->qtv_userlist_ready)
 		{
 			continue;
 		}
