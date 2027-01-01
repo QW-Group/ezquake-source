@@ -151,11 +151,11 @@ static void GLC_HudDrawPolygonsImmediate(texture_ref texture, int start, int end
 	for (i = start; i <= end; ++i) {
 		glm_image_t* img = &imageData.images[polygonData.polygonImageIndexes[i]];
 
-		R_CustomColor4ubv(img[0].colour);
 		glTexCoord2f(img[0].tex[0], img[0].tex[1]);
 
 		GLC_Begin(GL_TRIANGLE_STRIP);
 		for (j = 0; j < polygonData.polygonVerts[i]; j++) {
+			R_CustomColor4ubv(img[j].colour);
 			GLC_Vertex2fv(img[j].pos);
 		}
 		GLC_End();

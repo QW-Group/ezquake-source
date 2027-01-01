@@ -58,6 +58,7 @@ qbool Rulesets_IsConservative(void);
 qbool Rulesets_AllowAssetReplacement(const char *path);
 const char* Rulesets_Ruleset(void);
 qbool Rulesets_AllowTimerefresh(void);
+qbool Rulesets_AllowHealthVignette(void);
 float Rulesets_MaxFPS(void);
 qbool Rulesets_RestrictTriggers(void);
 qbool Rulesets_RestrictPacket(void);

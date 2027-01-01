@@ -21524,6 +21524,12 @@
       "group-id": "39",
       "type": "float"
     },
+    "v_deathcshift": {
+      "default": "0",
+      "desc": "Red screen tint while dead. Set to 0 to disable or 1 for full red.",
+      "group-id": "39",
+      "type": "float"
+    },
     "v_dlightcolor": {
       "default": "1",
       "desc": "Controls if the color of a light affects your view\nRequires gl_polyblend & gl_flashblend set",
@@ -21560,6 +21566,30 @@
       "default": "0",
       "desc": "Kickback effect when the weapon is fired.",
       "group-id": "53",
+      "type": "float"
+    },
+    "v_healthvignette": {
+      "default": "0",
+      "desc": "Show a red border below 50 effective health. Armor reduces the warning, but raw health below 35 increases it regardless of armor, reaching maximum at 10 HP. Requires the default ruleset when playing. Available under any ruleset when tracking a player, watching QTV or playing a demo. Hidden in free camera and split views.",
+      "group-id": "39",
+      "type": "boolean"
+    },
+    "v_healthvignette_alpha": {
+      "default": "0.5",
+      "desc": "Maximum opacity of the red border, from 0 (invisible) to 1 (opaque).",
+      "group-id": "39",
+      "type": "float"
+    },
+    "v_healthvignette_pulse": {
+      "default": "1",
+      "desc": "Pulse the red border like a heartbeat below 20 HP.",
+      "group-id": "39",
+      "type": "boolean"
+    },
+    "v_healthvignette_width": {
+      "default": "5",
+      "desc": "Top and bottom border thickness as a percentage of view height (0 to 5), capped at 50 pixels. The sides use three quarters of that percentage of view width. The default reaches the 50-pixel cap at 1080p.",
+      "group-id": "39",
       "type": "float"
     },
     "v_idlescale": {

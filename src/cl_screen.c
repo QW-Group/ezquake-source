@@ -1036,6 +1036,7 @@ void SCR_UpdateScreenHudOnly(void)
 {
 	if (r_drawhud.integer) {
 		R_TraceEnterNamedRegion("HUD");
+		V_DrawHealthVignette();
 		if (scr_newHud.value != 1) {
 			SCR_DrawNewHudElements();
 		}
