@@ -1800,8 +1800,8 @@ static void QTVsv_EventToClients(qtvuser_t *user, qtvuserlist_t event)
 
 		if ((qul = Info_Get(&client->_userinfo_ctx_, "qul")) && *qul == '1')
 		{
-			MSG_WriteByte(&client->netchan.message, svc_stufftext);
-			MSG_WriteString(&client->netchan.message, buff);
+			ClientReliableWrite_Begin(client, svc_stufftext, 2 + strlen(buff));
+			ClientReliableWrite_String(client, buff);
 		}
 	}
 }
@@ -2312,8 +2312,8 @@ void QTV_Client_UserList (client_t *client)
 		for (user = dst->qtvuserlist; user; user = user->next)
 		{
 			snprintf(buff, sizeof(buff), "//qul %d %d \"%s\"\n", QUL_INIT, user->id, user->name);
-			MSG_WriteByte(&client->netchan.message, svc_stufftext);
-			MSG_WriteString(&client->netchan.message, buff);
+			ClientReliableWrite_Begin(client, svc_stufftext, 2 + strlen(buff));
+			ClientReliableWrite_String(client, buff);
 		}
 	}
 }
