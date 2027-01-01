@@ -1222,11 +1222,16 @@ void SV_MVDStop_f (void);
 qbool SV_MVDWritePackets (int num);
 void SV_MVD_SendInitialGamestate(mvddest_t *dest);
 qbool SV_MVD_Record (mvddest_t *dest, qbool mapchange);
-qbool SV_MVD_UsesRD(void);
 void SV_MVD_ConfigureMap(void);
 void SV_MVD_FinishMap(void);
 void SV_MVD_FlushCurrentFrame(void);
 qbool SV_MVD_WriteRDMessage(sizebuf_t *msg, qbool initial);
+
+/* Buffered output uses the format declared by its current recording epoch. */
+static inline qbool SV_MVD_UsesRD(void)
+{
+	return SV_UsesRD(&demo.recorder);
+}
 
 qbool		DestClose (mvddest_t *d, qbool destroyfiles);
 const char *SV_GetAdvertisedGamedir(void);
