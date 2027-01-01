@@ -466,6 +466,7 @@ void MenuQC_Load(void)
 void MenuQC_Shutdown(void)
 {
 	MenuQC_Unload();
+	MenuQC_AuthShutdown();
 }
 
 void MenuQC_CvarChanged(const cvar_t *var)
@@ -1091,6 +1092,7 @@ void MenuQC_Init(void)
 	Cvar_Register(&pr_enable_uriget);
 	Cvar_ResetCurrentGroup();
 
+	MenuQC_AuthInit();
 	Cmd_AddCommand("menu_restart", MenuQC_Restart_f);
 	Cmd_AddCommand("menu_cmd", MenuQC_Cmd_f);
 }

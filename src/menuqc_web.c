@@ -129,11 +129,12 @@ void MenuQC_CancelRequests(void)
 }
 
 /*
- float(string url, float id, optional string content_type, optional string data, optional float strbuf) uri_get = #513
+ float(string url, float id, optional string content_type, optional string data, optional float strbuf, optional float keyid) uri_get = #513
  float(...) uri_post = #513
  1 when the request is on its way; URI_Get_Callback gets the reply. A content
  type makes it a POST of data, or of the strings in the buffer strbuf with data
- between them.
+ between them. A keyid from uri_auth_new or uri_auth_get selects a bearer token.
+ Omit it or use -1 for an unauthenticated request.
 */
 static void MenuQC_Uri_Get(void)
 {
@@ -167,6 +168,11 @@ static void MenuQC_Uri_Get(void)
 		Con_Printf("MenuQC: uri_get(\"%s\", %g): too many requests on their way\n", url, id);
 		return;
 	}
+	memset(&q, 0, sizeof(q));
+	q.url = url;
+	if (vm->argc > 5 && !MenuQC_Authenticate(&q, vm->globals[OFS_PARM5])) {
+		return;
+	}
 	if (*type && vm->argc > 4 && (buf = Q_ftoi(vm->globals[OFS_PARM4]))) {
 		if (!(joined = CSQC_Client_BufImplode(vm, buf, data))) {
 			Con_DPrintf("MenuQC: uri_post: no such string buffer\n");
@@ -178,8 +184,6 @@ static void MenuQC_Uri_Get(void)
 	r = (menuqc_request_t *)Q_malloc(sizeof(*r));
 	r->id = id;
 	r->self = self >= 0 ? *(int *)&vm->globals[self] : 0;
-	memset(&q, 0, sizeof(q));
-	q.url = url;
 	if (*type) {
 		q.content_type = type;
 		q.body = data;
@@ -203,5 +207,6 @@ static void MenuQC_Uri_Get(void)
 
 void MenuQC_RegisterWebBuiltins(pr1vm_t *vm)
 {
-	PR1VM_RegisterBuiltin(vm, 513, (builtin_t)MenuQC_Uri_Get); // #513 float(string url, float id, optional string content_type, optional string data, optional float strbuf) uri_get
+	MenuQC_RegisterAuthBuiltins(vm);
+	PR1VM_RegisterBuiltin(vm, 513, (builtin_t)MenuQC_Uri_Get); // #513 float(string url, float id, optional string content_type, optional string data, optional float strbuf, optional float keyid) uri_get
 }
