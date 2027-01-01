@@ -21,6 +21,7 @@ typedef struct {
 	uint64_t id;
 	sb_route_job_t *job;
 	sb_route_result_t *result;
+	struct sb_route_history_s *history; // Immutable measurements shared with the worker for live routes.
 } sb_route_table_t;
 
 qbool SB_RouteWorkerInit(void);
@@ -36,6 +37,7 @@ void SB_RouteWorkerPrintProxyQuery(void);
 sb_route_table_t SB_RouteWorkerTake(void);
 qbool SB_RouteWorkerTakeStartup(sb_route_table_t *table);
 const sb_route_target_t *SB_RouteFindTarget(const sb_route_job_t *job, const netadr_t *address);
+uint32_t SB_RouteLegPing(const sb_route_table_t *table, size_t from, size_t to);
 void SB_RouteTableFree(sb_route_table_t *table);
 
 #endif

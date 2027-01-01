@@ -17729,6 +17729,7 @@
       "default": "0",
       "desc": "Find the lowest-latency path to each server through available proxies. In Servers or Players, Space calculates routes if none are available. Ctrl+Space refreshes the list and rebuilds routes.",
       "group-id": "42",
+      "remarks": "After a full refresh, open a server's Proxies tab and press Enter or click a hop to toggle it. Each server keeps its own selection until routes are rebuilt. Clearing all hops selects a direct connection.",
       "type": "boolean"
     },
     "sb_hidedead": {

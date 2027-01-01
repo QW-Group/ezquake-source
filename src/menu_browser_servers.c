@@ -158,10 +158,10 @@ static struct {
 
 typedef enum {
 	SB_CLICK_NONE, SB_CLICK_SERVER, SB_CLICK_PLAYER, SB_CLICK_COLUMN,
-	SB_CLICK_CARD_TAB, SB_CLICK_CARD_SOURCE, SB_CLICK_CARD_SORT
+	SB_CLICK_CARD_TAB, SB_CLICK_CARD_SOURCE, SB_CLICK_CARD_SORT, SB_CLICK_CARD_PROXY
 } sb_click_kind_t;
 
-typedef enum { SB_CARD_PLAYERS, SB_CARD_INFO, SB_CARD_SOURCES, SB_CARD_TAB_COUNT } sb_card_tab_t;
+typedef enum { SB_CARD_PLAYERS, SB_CARD_INFO, SB_CARD_SOURCES, SB_CARD_PROXIES, SB_CARD_TAB_COUNT } sb_card_tab_t;
 typedef enum {
 	SB_CARD_SORT_NONE, SB_CARD_SORT_FRAGS_DESC, SB_CARD_SORT_FRAGS_ASC, SB_CARD_SORT_TEAM_DESC, SB_CARD_SORT_TEAM_ASC
 } sb_card_player_sort_t;
@@ -174,8 +174,6 @@ typedef struct {
 	const sb_card_score_t *score;
 	const sb_card_team_t *team;
 } sb_card_player_row_t;
-
-static const char *card_tab_names[] = { "players", "serverinfo", "sources" };
 
 #define SB_CARD_MAX_SOURCE_ROWS 11
 #define SB_CARD_FRAG_COLUMN 7
@@ -190,6 +188,8 @@ static struct {
 	int left, right, y, column;
 	uint64_t card_id;
 	sb_source_id_t source_id;
+	uint64_t route_id;
+	size_t hop;
 } browser_click;
 
 // Menu state is owned by the main thread.
@@ -226,6 +226,8 @@ static struct {
 	sb_card_player_sort_t player_sort, sorted_by;
 	size_t first;
 	sb_source_id_t source;
+	uint64_t route_id;
+	size_t hop;
 	qbool source_error;
 } server_card;
 #define SB_ICMP_SAMPLES 32
@@ -243,12 +245,14 @@ static struct {
 	uint64_t id;
 	netadr_t address;
 	sb_card_tab_t tab;
-	int left, right, top, bottom, tabs_y, sources_y;
+	int left, right, top, bottom, tabs_y, rows_y;
 	int tab_left[SB_CARD_TAB_COUNT], tab_right[SB_CARD_TAB_COUNT];
 	int players_header_y, frag_width;
 	qbool team_column;
 	size_t visible, count, source_count;
 	sb_source_id_t sources[SB_CARD_MAX_SOURCE_ROWS], selected_source;
+	uint64_t route_id;
+	size_t first_hop, hop_count;
 } drawn_card;
 
 static struct {
@@ -565,6 +569,7 @@ static void Browser_OpenCard(int page, netadr_t address)
 	server_card.page = page;
 	server_card.address = address;
 	server_card.first = 0;
+	server_card.route_id = 0;
 	server_card.source = 0;
 	server_card.source_error = false;
 	drawn_card.address.type = NA_INVALID;
@@ -811,6 +816,7 @@ static void Browser_CardSelectTab(sb_card_tab_t tab)
 	if (server_card.tab == tab)
 		return;
 	server_card.tab = tab;
+	server_card.route_id = 0;
 	server_card.first = 0;
 	server_card.source_error = false;
 	drawn_card.address.type = NA_INVALID;
@@ -1177,13 +1183,100 @@ static qbool Browser_CardRoute(char *path, size_t capacity, uint32_t *rtt)
 	return true;
 }
 
+static const char *Browser_RoutePingText(uint32_t rtt)
+{
+	return rtt == SB_ROUTE_RTT_UNKNOWN ? "-" : va("%" PRIu32 " ms", rtt);
+}
+
+static void Browser_ApplyCardProxies(void)
+{
+	char path[MAX_INFO_STRING];
+
+	if (SB_BackendPublishedRoute(&server_card.address, path, sizeof(path), NULL) && strcmp(cl_proxyaddr.string, path))
+		Cvar_Set(&cl_proxyaddr, path);
+}
+
+static void Browser_ToggleCardHop(uint64_t id, size_t hop)
+{
+	if (SB_BackendToggleHop(&server_card.address, id, hop)) {
+		server_card.hop = hop;
+		Browser_ApplyCardProxies();
+	}
+}
+
+static void Browser_DrawCardProxies(int x, int y, int columns)
+{
+	const sb_proxy_route_t *route;
+	int ping_x = x + (columns - 7) * 8;
+	size_t total_rows = min(2, drawn_card.visible - 1);
+	size_t i;
+
+	if (!SB_BackendRoutesEnabled()) {
+		UI_Print(x, y, "you got to enable sb_findroutes", false);
+		return;
+	}
+	if (SB_BackendRoutePending()) {
+		UI_Print(x, y, "Calculating routes...", false);
+		return;
+	}
+	route = SB_BackendProxyRoute(&server_card.address);
+	if (!route || !route->id) {
+		if (sb_inforetries.integer <= 0) {
+			UI_Print(x, y, "Set sb_inforetries above 0", false);
+			UI_Print(x, y + 8, "and refresh the servers.", false);
+		} else if (columns >= 38) {
+			UI_Print(x, y, "update the servers to use this feature", false);
+		} else {
+			UI_Print(x, y, "update the servers to use this", false);
+			UI_Print(x, y + 8, "feature", false);
+		}
+		return;
+	}
+	if (server_card.route_id != route->id) {
+		server_card.route_id = route->id;
+		server_card.hop = server_card.first = 0;
+		Browser_ApplyCardProxies();
+	}
+	if (!route->count) {
+		UI_Print(x, y, va("Direct connection, %s", Browser_RoutePingText(route->rtt)), false);
+		return;
+	}
+	drawn_card.route_id = route->id;
+	drawn_card.count = route->count;
+	// Keep one hop visible and leave a blank row above the total when space allows.
+	drawn_card.visible -= total_rows;
+	server_card.first = min(server_card.first, server_card.hop);
+	if (server_card.hop - server_card.first >= drawn_card.visible)
+		server_card.first = server_card.hop - drawn_card.visible + 1;
+	drawn_card.first_hop = server_card.first;
+	UI_Print(x, y, " Hop Hostname", true);
+	UI_Print(ping_x, y, "Ping", true);
+	for (i = server_card.first; i < route->count && drawn_card.hop_count < drawn_card.visible; ++i) {
+		const sb_proxy_hop_t *hop = &route->hops[i];
+		const sb_browser_row_t *row = &browser_view->rows[hop->node - 1];
+		const char *name = row->info.hostname[0] ? row->info.hostname : NET_AdrToString(row->address);
+		int row_y = y + 8 + Browser_RowOffset(drawn_card.hop_count);
+
+		++drawn_card.hop_count;
+		Browser_TableRow(x, row_y, columns * 8, i, i == server_card.hop, 0);
+		UI_Print(x + 8, row_y, va("%3zu %.*s", i + 1, columns - 13, name), hop->enabled);
+		UI_Print(ping_x, row_y, Browser_RoutePingText(hop->rtt), hop->enabled);
+	}
+	if (total_rows) {
+		int total_y = y + Browser_RowOffset(drawn_card.hop_count + total_rows);
+
+		UI_Print(x, total_y, "Calculated ping", true);
+		UI_Print(ping_x, total_y, Browser_RoutePingText(route->rtt), true);
+	}
+}
+
 static void Browser_PrintCardRoute(void)
 {
 	char path[MAX_INFO_STRING];
 	uint32_t rtt;
 
 	if (Browser_CardRoute(path, sizeof(path), &rtt))
-		Com_Printf("Route to %s: %s (%" PRIu32 " ms)\n", NET_AdrToString(server_card.address), path[0] ? path : "Direct", rtt);
+		Com_Printf("Route to %s: %s (%s)\n", NET_AdrToString(server_card.address), path[0] ? path : "Direct", Browser_RoutePingText(rtt));
 	else
 		Com_Printf("No route to %s\n", NET_AdrToString(server_card.address));
 }
@@ -1205,10 +1298,10 @@ static void Browser_DrawCardInfo(int x, int y, int columns)
 
 			for (hop = path; *hop; ++hop)
 				hops += *hop == '@';
-			snprintf(summary, sizeof(summary), "%u via proxy, %" PRIu32 " ms", hops, rtt);
+			snprintf(summary, sizeof(summary), "%u via proxy, %s", hops, Browser_RoutePingText(rtt));
 			show_direct = server_card.add_rtt >= 0;
 		} else {
-			snprintf(summary, sizeof(summary), "Direct, %" PRIu32 " ms", rtt);
+			snprintf(summary, sizeof(summary), "Direct, %s", Browser_RoutePingText(rtt));
 		}
 	}
 	fixed = show_direct ? 2 : 1;
@@ -1228,7 +1321,7 @@ static void Browser_DrawCardInfo(int x, int y, int columns)
 static void Browser_DrawCardIcmp(int x, int y, int columns)
 {
 	sb_udp_card_result_t result;
-	int height = min(24, drawn_card.bottom - drawn_card.sources_y - 26);
+	int height = min(24, drawn_card.bottom - drawn_card.rows_y - 26);
 	size_t count, i;
 
 	if (card_icmp.request && SB_UDPReadSingle(SB_UDP_ICMP, card_icmp.request, &result)) {
@@ -1277,6 +1370,11 @@ static int Browser_DrawCard(int x, int y, int w, int *list_bottom)
 		SB_HELP_KEY("C") " Copy " SB_HELP_KEY("Ctrl+C") " Address " SB_HELP_KEY("N") " Direct",
 		SB_HELP_KEY("V") " Chat " SB_HELP_KEY("Ctrl+V") " Team " SB_HELP_KEY("I") " Route",
 	};
+	static const char *const route_shortcuts[] = {
+		SB_HELP_KEY("Enter") " Toggle  " SB_HELP_KEY("J") " Join  " SB_HELP_KEY("O") " Observe",
+		SB_HELP_KEY("Up/Down") " Select hop  " SB_HELP_KEY("N") " Direct",
+		SB_HELP_KEY("Ctrl+Up/Down") " Change server",
+	};
 	static const char *const source_shortcuts[] = { SB_HELP_KEY("Enter") " Toggle", SB_SERVER_EDIT_HINT };
 	enum { shortcut_rows = sizeof(shortcuts) / sizeof(shortcuts[0]), compact_rows = sizeof(compact) / sizeof(compact[0]) };
 	sb_udp_card_result_t *result = &server_card.result;
@@ -1287,6 +1385,7 @@ static int Browser_DrawCard(int x, int y, int w, int *list_bottom)
 	int page_height = *list_bottom - y;
 	int width = min((w - 16) / 8 * 8, 320), columns = width / 8 - 2;
 	int left = (w - width) / 2, tab_x = left + width / 2, i, card_x;
+	const char *const tabs[SB_CARD_TAB_COUNT] = { "players", columns < 37 ? "info" : "serverinfo", "sources", "proxies" };
 	qbool sources = server_card.tab == SB_CARD_SOURCES && !card_icmp.active;
 	qbool proxy;
 	const int title_y = 4, address_y = title_y + 8, tabs_y = address_y + 16, gap = 2;
@@ -1306,7 +1405,7 @@ static int Browser_DrawCard(int x, int y, int w, int *list_bottom)
 	drawn_card.top = title_y - 2;
 	// Reserve two address lines and keep the footer height independent of the current tab.
 	drawn_card.tabs_y = tabs_y;
-	drawn_card.sources_y = sources && !server_card.source_error ? body_y : rows_y;
+	drawn_card.rows_y = sources && !server_card.source_error ? body_y : rows_y;
 	body_space = page_height - rows_y - SB_CARD_MIN_TABLE_SPACE - gap;
 	if (body_space >= 11 * 8 + Browser_HelpHeight(shortcut_rows))
 		help_rows = shortcut_rows;
@@ -1347,6 +1446,9 @@ static int Browser_DrawCard(int x, int y, int w, int *list_bottom)
 		} else {
 			action = SB_HELP_KEY("Tab") " Next tab";
 		}
+	} else if (server_card.tab == SB_CARD_PROXIES && !card_icmp.active) {
+		help = route_shortcuts;
+		help_count = sizeof(route_shortcuts) / sizeof(route_shortcuts[0]);
 	} else if (proxy && !card_icmp.active) {
 		proxy_shortcuts[0] = Servers_ProxyToken(cl_proxyaddr.string, address) ?
 		                     SB_HELP_KEY("Enter/X") " Remove proxy" : SB_HELP_KEY("Enter/X") " Add proxy";
@@ -1365,18 +1467,20 @@ static int Browser_DrawCard(int x, int y, int w, int *list_bottom)
 	UI_Print_Center(x + left, y + address_y, width, va("%.*s", (int)address_first, address), false);
 	if (address[address_first])
 		UI_Print_Center(x + left, y + address_y + 8, width, va("%.*s", columns, address + address_first), false);
+	// One space between tabs and brackets around the active label.
+	tab_x -= (SB_CARD_TAB_COUNT - 1 + 2) * 4;
 	for (i = 0; i < SB_CARD_TAB_COUNT; ++i)
-		tab_x -= (strlen(card_tab_names[i]) + 2) * 4;
+		tab_x -= strlen(tabs[i]) * 4;
 	for (i = 0; i < SB_CARD_TAB_COUNT; ++i) {
-		int tab_width = (strlen(card_tab_names[i]) + 2) * 8;
+		const char *label = tabs[i];
 		qbool active = i == server_card.tab;
+		int tab_width = ((int)strlen(label) + (active ? 2 : 0)) * 8;
 
 		drawn_card.tab_left[i] = tab_x;
 		drawn_card.tab_right[i] = tab_x + tab_width;
-		UI_Print(x + tab_x, y + drawn_card.tabs_y,
-		         va(active ? SB_HELP_KEY("%s") : " %s ", card_tab_names[i]),
+		UI_Print(x + tab_x, y + drawn_card.tabs_y, active ? va(SB_HELP_KEY("%s"), label) : label,
 		         active || Browser_CardTabContains(i, scr_pointer_state.x - x, scr_pointer_state.y - y));
-		tab_x += tab_width;
+		tab_x += tab_width + 8;
 	}
 	UI_DrawColoredAlphaBox(x + left + 8, y + drawn_card.tabs_y + 8, width - 16, 1, RGBA_TO_COLOR(115, 93, 65, 255));
 	card_x = x + left + 8;
@@ -1384,7 +1488,9 @@ static int Browser_DrawCard(int x, int y, int w, int *list_bottom)
 		Browser_DrawCardIcmp(card_x, y + body_y, columns);
 		action = SB_HELP_KEY("T") " Close connection test";
 	} else if (server_card.tab == SB_CARD_SOURCES) {
-		Browser_DrawCardSources(card_x, y + drawn_card.sources_y, columns, source_index);
+		Browser_DrawCardSources(card_x, y + drawn_card.rows_y, columns, source_index);
+	} else if (server_card.tab == SB_CARD_PROXIES) {
+		Browser_DrawCardProxies(card_x, y + body_y, columns);
 	} else if (result->reply != SB_REPLIED) {
 		UI_Print(card_x, y + body_y, notes[result->reply], false);
 	} else if (server_card.tab == SB_CARD_INFO) {
@@ -1715,6 +1821,7 @@ static void Browser_MoveCard(int key)
 static qbool Browser_CardKey(int key)
 {
 	qbool enter = key == K_ENTER || key == 'x';
+	qbool proxies = server_card.tab == SB_CARD_PROXIES && !card_icmp.active;
 	qbool direct = key == 'n';
 	qbool action = enter || direct || key == 'j' || key == 'p' || key == 'o' || key == 's';
 	qbool add = key == K_INS || (keydown[K_CTRL] && key == 'n');
@@ -1736,7 +1843,15 @@ static qbool Browser_CardKey(int key)
 	Browser_TakeView();
 	if (!Browser_CardMatchesDraw())
 		return true;
-	if (!keydown[K_CTRL] &&
+	if (proxies && !keydown[K_CTRL]) {
+		if (Browser_MoveCursor(key, drawn_card.count, &server_card.hop, true))
+			return true;
+		if (enter) {
+			Browser_ToggleCardHop(drawn_card.route_id, server_card.hop);
+			return true;
+		}
+	}
+	if ((!keydown[K_CTRL] || proxies) &&
 	    (key == K_UPARROW || key == K_DOWNARROW || key == K_PGUP || key == K_PGDN ||
 	     key == K_MWHEELUP || key == K_MWHEELDOWN)) {
 		Browser_MoveCard(key);
@@ -1800,7 +1915,7 @@ static qbool Browser_CardKey(int key)
 		Browser_TakeCardStatus();
 		if (direct && (keydown[K_CTRL] || keydown[K_ALT]) && !Browser_CardIsProxy())
 			return true;
-		if (enter && Browser_CardIsProxy()) {
+		if (enter && !proxies && Browser_CardIsProxy()) {
 			Servers_ToggleProxy(&drawn_card.address);
 			Menu_BrowserServers_CloseCard();
 			S_LocalSound("misc/menu1.wav");
@@ -1811,7 +1926,7 @@ static qbool Browser_CardKey(int key)
 
 			Browser_JoinServer(drawn_card.address, observe, direct, gamedir);
 		}
-	} else if (server_card.tab != SB_CARD_SOURCES) {
+	} else if (server_card.tab != SB_CARD_SOURCES && !proxies) {
 		size_t positions = drawn_card.count - min(drawn_card.visible, drawn_card.count) + 1;
 
 		Browser_MoveCursor(key, positions, &server_card.first, false);
@@ -2262,7 +2377,7 @@ static int Players_Key(int key, wchar unichar, CTab_t *tab, CTabPage_t *page)
 static qbool Browser_CardMouseEvent(const mouse_state_t *ms)
 {
 	qbool captured = browser_click.kind == SB_CLICK_CARD_TAB || browser_click.kind == SB_CLICK_CARD_SOURCE ||
-	                 browser_click.kind == SB_CLICK_CARD_SORT;
+	                 browser_click.kind == SB_CLICK_CARD_SORT || browser_click.kind == SB_CLICK_CARD_PROXY;
 	qbool inside = Browser_CardMatchesDraw() && ms->x >= drawn_card.left && ms->x < drawn_card.right &&
 	               ms->y >= drawn_card.top && ms->y < drawn_card.bottom;
 
@@ -2293,16 +2408,28 @@ static qbool Browser_CardMouseEvent(const mouse_state_t *ms)
 			browser_click.y = drawn_card.tabs_y;
 			return true;
 		}
-		if (drawn_card.tab == SB_CARD_SOURCES && ms->y >= drawn_card.sources_y &&
-		    ms->y < drawn_card.sources_y + drawn_card.source_count * 8) {
-			int row = (ms->y - drawn_card.sources_y) / 8;
+		if (drawn_card.tab == SB_CARD_PROXIES && ms->y >= drawn_card.rows_y &&
+		    ms->y < drawn_card.rows_y + drawn_card.hop_count * 8) {
+			int row = (ms->y - drawn_card.rows_y) / 8;
+
+			browser_click.kind = SB_CLICK_CARD_PROXY;
+			browser_click.card_id = drawn_card.id;
+			browser_click.route_id = drawn_card.route_id;
+			browser_click.hop = drawn_card.first_hop + row;
+			browser_click.left = drawn_card.left;
+			browser_click.right = drawn_card.right;
+			browser_click.y = drawn_card.rows_y + row * 8;
+		}
+		if (drawn_card.tab == SB_CARD_SOURCES && ms->y >= drawn_card.rows_y &&
+		    ms->y < drawn_card.rows_y + drawn_card.source_count * 8) {
+			int row = (ms->y - drawn_card.rows_y) / 8;
 
 			browser_click.kind = SB_CLICK_CARD_SOURCE;
 			browser_click.card_id = drawn_card.id;
 			browser_click.source_id = drawn_card.sources[row];
 			browser_click.left = drawn_card.left;
 			browser_click.right = drawn_card.right;
-			browser_click.y = drawn_card.sources_y + row * 8;
+			browser_click.y = drawn_card.rows_y + row * 8;
 		}
 	}
 	if (ms->button_up == 1 && captured && inside && browser_click.card_id == drawn_card.id &&
@@ -2310,6 +2437,12 @@ static qbool Browser_CardMouseEvent(const mouse_state_t *ms)
 	    ms->y >= browser_click.y && ms->y < browser_click.y + 8) {
 		if (browser_click.kind == SB_CLICK_CARD_TAB) {
 			Browser_CardSelectTab(browser_click.column);
+		} else if (browser_click.kind == SB_CLICK_CARD_PROXY) {
+			Browser_TakeView();
+			if (Browser_CardMatchesDraw() && drawn_card.route_id == browser_click.route_id &&
+			    browser_click.y >= drawn_card.rows_y && browser_click.y < drawn_card.rows_y + drawn_card.hop_count * 8 &&
+			    browser_click.hop == drawn_card.first_hop + (browser_click.y - drawn_card.rows_y) / 8)
+				Browser_ToggleCardHop(browser_click.route_id, browser_click.hop);
 		} else if (browser_click.kind == SB_CLICK_CARD_SORT) {
 			if (Browser_CardSortAt(ms->x, ms->y) == browser_click.column) {
 				sb_card_player_sort_t sort = Browser_CardPlayerSort();

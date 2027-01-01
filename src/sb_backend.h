@@ -152,7 +152,24 @@ const sb_browser_view_t *SB_BackendUpdateMenu(void);
 qbool SB_BackendRoutesEnabled(void);
 qbool SB_BackendRoutePending(void);
 uint32_t SB_BackendRoutePing(size_t row);
-// Returns an empty proxy chain when the best route is direct.
+
+typedef struct {
+	size_t node; // Live node N corresponds to browser row N - 1.
+	uint32_t rtt;
+	qbool enabled;
+} sb_proxy_hop_t;
+
+typedef struct {
+	uint64_t id;
+	size_t destination, count;
+	uint32_t rtt;
+	sb_proxy_hop_t hops[];
+} sb_proxy_route_t;
+
+// Borrowed until the route table changes. A zero ID marks the startup cache.
+const sb_proxy_route_t *SB_BackendProxyRoute(const netadr_t *address);
+qbool SB_BackendToggleHop(const netadr_t *address, uint64_t id, size_t hop);
+// Returns an empty proxy chain when the selected route is direct.
 qbool SB_BackendRoute(const netadr_t *address, char *path, size_t capacity);
 qbool SB_BackendPublishedRoute(const netadr_t *address, char *path, size_t capacity, uint32_t *rtt);
 
