@@ -537,7 +537,7 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 #endif
 		if (extended_sound && !legacy->cursize
 		    && !(client->fteprotocolextensions & FTE_PEXT_SOUNDDBL)
-		    && !(client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS))
+		    && !SV_UsesRD(client))
 			continue; // The legacy sound format cannot represent this ID.
 
 		if (!mask)
@@ -581,7 +581,7 @@ static void SV_MulticastExFiltered(vec3_t origin, int to, const char *cl_reliabl
 		}
 
 inrange:
-		message = rd && ((client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+		message = rd && (SV_UsesRD(client)
 		    || (extended_sound && (client->fteprotocolextensions & FTE_PEXT_SOUNDDBL)))
 		    ? rd : legacy;
 		{
@@ -624,8 +624,8 @@ inrange:
 
 	if (sv.mvdrecording && (!extended_sound || legacy->cursize
 	    || (demo.recorder.fteprotocolextensions & FTE_PEXT_SOUNDDBL)
-	    || (demo.recorder.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS))) {
-		message = rd && ((demo.recorder.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+	    || SV_MVD_UsesRD())) {
+		message = rd && (SV_MVD_UsesRD()
 		    || (extended_sound && (demo.recorder.fteprotocolextensions & FTE_PEXT_SOUNDDBL)))
 		    ? rd : legacy;
 		if (mvd_only) {
@@ -1483,8 +1483,7 @@ void SV_UpdateClientStats (client_t *client)
 	statsi[STAT_ITEMS] = SV_ItemsStat(ent);
 
 	/* RD has no legacy PF_DEAD/PF_GIB viewheight override. */
-	if (ent->v->health > 0 || client->spectator
-	    || (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS))
+	if (ent->v->health > 0 || client->spectator || SV_UsesRD(client))
 		statsi[STAT_VIEWHEIGHT] = ent->v->view_ofs[2];
 #ifdef SV_HAS_CSQC
 	// clientstat/pointerstat registered stats (32..255), only for CSQC clients.

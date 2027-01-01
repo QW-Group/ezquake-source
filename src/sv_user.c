@@ -313,7 +313,7 @@ qbool SV_CheckClientMapSupport(client_t *client)
 		return true;
 	}
 #endif
-	if (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
+	if (SV_UsesRD(client)) {
 		if (client->fteprotocolextensions & FTE_PEXT_TE_BULLET) {
 			return true;
 		}
@@ -598,7 +598,7 @@ static void Cmd_New_f (void)
 
 #if defined(FTE_PEXT_TE_BULLET) && defined(FTE_PEXT2_REPLACEMENTDELTAS)
 		/* Retain client capabilities, but announce the legacy profile without TE. */
-		if (!(sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
+		if (!SV_UsesRD(sv_client)) {
 			ext &= ~FTE_PEXT_TE_BULLET;
 		}
 #elif defined(FTE_PEXT_TE_BULLET)
@@ -847,6 +847,83 @@ static void Cmd_Modellist_f (void)
 	MSG_WriteByte (&sv_client->netchan.message, n);
 }
 
+/* Leave room for UDP and netchan headers on common MTUs. */
+#define MAX_RD_PRESPAWN_PAGE 1400
+
+/* Keep RD pages and the following signon blocks behind earlier reliable traffic. */
+static qbool SV_QueueRDPrespawnBlock(client_t *client, byte *data, int size)
+{
+	if (!size)
+		return true;
+
+	/* A backbuffer must fit in an empty reliable message with one byte to spare. */
+	if (size >= client->netchan.message.maxsize) {
+		/* SV_DropClient writes the disconnect ahead of any queued prints. */
+		Netchan_OutOfBandPrint(NS_SERVER, client->netchan.remote_address,
+		                       "%cSignon block too large for client MTU (%d bytes, maximum %d)\n",
+		                       A2C_PRINT, size, client->netchan.message.maxsize - 1);
+		SV_DropClient(client);
+		return false;
+	}
+
+	ClientReliableCheckBlock(client, size);
+	if (client->netchan.message.overflowed)
+		return false;
+	ClientReliableWrite_SZ(client, data, size);
+	return true;
+}
+
+static void SV_SendRDPrespawnPage(client_t *client, unsigned int cursor, unsigned int prespawn_end)
+{
+	byte page_data[MAX_RD_PRESPAWN_PAGE];
+	byte record_data[256];
+	sizebuf_t page, record;
+	char command[64];
+	/* Keep one byte spare and fit the empty svc_print (3 bytes) from SV_EndRedirect
+	 * in the same reliable message, otherwise it costs a separate round trip. */
+	int page_size = min(client->netchan.message.maxsize - 1 - 3, (int)sizeof(page_data));
+	qbool numbered = cursor >= sv.static_entity_count;
+	qbool floatcoords = (client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0;
+	unsigned int end = sv.static_entity_count + (numbered ? sv.num_baseline_edicts : 0);
+
+	/* Reserve the longest continuation for this map, including opcode and NUL. */
+	snprintf(command, sizeof(command), "cmd prespawn %i %u\n", svs.spawncount, prespawn_end);
+	SZ_Init(&page, page_data, page_size - (2 + (int)strlen(command)));
+	SZ_Init(&record, record_data, sizeof(record_data));
+
+	for (; cursor < end; ++cursor) {
+		const entity_state_t *state;
+		rd_entity_state_t rd;
+
+		if (numbered) {
+			state = &EDICT_NUM(cursor - sv.static_entity_count)->e.baseline;
+			if (!state->number || !state->modelindex)
+				continue;
+		}
+		else {
+			state = &sv.static_entities[cursor];
+		}
+
+		SV_RD_FromLegacy(&rd, state);
+		SZ_Clear(&record);
+		MSG_WriteByte(&record, numbered ? svc_fte_spawnbaseline2 : svc_fte_spawnstatic2);
+		if (!MSG_RD_WriteBaseline(&record, &rd, numbered, floatcoords)) {
+			SV_ClientPrintf(client, PRINT_HIGH, "Invalid RD %s\n", numbered ? "baseline" : "static entity");
+			SV_DropClient(client);
+			return;
+		}
+		if (record.cursize > page.maxsize - page.cursize)
+			break;
+		SZ_Write(&page, record.data, record.cursize);
+	}
+
+	page.maxsize = page_size;
+	MSG_WriteByte(&page, svc_stufftext);
+	MSG_WriteString(&page, va("cmd prespawn %i %u\n", svs.spawncount, cursor));
+
+	SV_QueueRDPrespawnBlock(client, page.data, page.cursize);
+}
+
 /*
 ==================
 Cmd_PreSpawn_f
@@ -858,6 +935,8 @@ static void Cmd_PreSpawn_f (void)
 	unsigned int check;
 	unsigned int signon_end = sv.num_signon_buffers + sv.static_entity_count + sv.num_baseline_edicts;
 	unsigned int prespawn_end = signon_end;
+	qbool rd = SV_UsesRD(sv_client);
+	char *command;
 	int i, j;
 
 #ifdef SV_HAS_CSQC
@@ -911,9 +990,13 @@ static void Cmd_PreSpawn_f (void)
 		return;
 	}
 
-	//NOTE:  This doesn't go through ClientReliableWrite since it's before the user
-	//spawns.  These functions are written to not overflow
-	if (sv_client->num_backbuf)
+	if (rd && buf < sv.static_entity_count + sv.num_baseline_edicts) {
+		SV_SendRDPrespawnPage(sv_client, buf, prespawn_end);
+		return;
+	}
+
+	// Only the legacy path writes directly to the netchan message.
+	if (!rd && sv_client->num_backbuf)
 	{
 		Con_Printf("WARNING %s: [SV_PreSpawn] Back buffered (%d0), clearing\n", sv_client->name, sv_client->netchan.message.cursize);
 		sv_client->num_backbuf = 0;
@@ -929,22 +1012,12 @@ static void Cmd_PreSpawn_f (void)
 			}
 
 			// Older clients stop with "Too many static entities".
-			if (buf >= MAX_LEGACY_STATIC_ENTITIES && !(sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
+			if (buf >= MAX_LEGACY_STATIC_ENTITIES) {
 				++buf;
 				continue;
 			}
 
-			if (sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
-				rd_entity_state_t rd;
-				SV_RD_FromLegacy(&rd, s);
-				MSG_WriteByte(&sv_client->netchan.message, svc_fte_spawnstatic2);
-				if (!MSG_RD_WriteBaseline(&sv_client->netchan.message, &rd, false, (sv_client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0)) {
-					SV_ClientPrintf(sv_client, PRINT_HIGH, "Invalid RD static entity\n");
-					SV_DropClient(sv_client);
-					return;
-				}
-			}
-			else if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
+			if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
 				SV_WriteSpawnDelta(sv_client, &sv_client->netchan.message, svc_fte_spawnstatic2, s);
 			}
 			else if (s->modelindex < 256) {
@@ -978,17 +1051,7 @@ static void Cmd_PreSpawn_f (void)
 				continue;
 			}
 
-			if (sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
-				rd_entity_state_t rd;
-				SV_RD_FromLegacy(&rd, s);
-				MSG_WriteByte(&sv_client->netchan.message, svc_fte_spawnbaseline2);
-				if (!MSG_RD_WriteBaseline(&sv_client->netchan.message, &rd, true, (sv_client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0)) {
-					SV_ClientPrintf(sv_client, PRINT_HIGH, "Invalid RD baseline\n");
-					SV_DropClient(sv_client);
-					return;
-				}
-			}
-			else if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
+			if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
 				SV_WriteSpawnDelta(sv_client, &sv_client->netchan.message, svc_fte_spawnbaseline2, s);
 			}
 			else if (i < MAX_EDICTS_SAFE && s->modelindex < 256) {
@@ -1007,40 +1070,48 @@ static void Cmd_PreSpawn_f (void)
 		}
 	}
 	else if (buf < signon_end) {
-		SZ_Write(
-			&sv_client->netchan.message,
-			sv.signon_buffers[buf - sv.static_entity_count - sv.num_baseline_edicts],
-			sv.signon_buffer_size[buf - sv.static_entity_count - sv.num_baseline_edicts]
-		);
+		unsigned int index = buf - sv.static_entity_count - sv.num_baseline_edicts;
+		if (rd) {
+			if (!SV_QueueRDPrespawnBlock(sv_client, sv.signon_buffers[index], sv.signon_buffer_size[index]))
+				return;
+		}
+		else {
+			SZ_Write(&sv_client->netchan.message, sv.signon_buffers[index], sv.signon_buffer_size[index]);
+		}
 		++buf;
 	}
 #ifdef SV_HAS_CSQC
 	else {
+		// In RD the writer can rotate buffers, so count this page independently.
+		int bytes = rd ? 0 : sv_client->netchan.message.cursize;
+
 		// As in FTE, only clients that negotiated FTE_PEXT_CSQC can parse
 		// svc_fte_precache; the others skip the names in one step.
 		if (!(sv_client->fteprotocolextensions & FTE_PEXT_CSQC)) {
 			buf = prespawn_end;
 		}
-		while (buf < prespawn_end && sv_client->netchan.message.cursize < sv_client->netchan.message.maxsize / 2) {
+		while (buf < prespawn_end && bytes < sv_client->netchan.message.maxsize / 2) {
+			int size;
 			i = buf - signon_end + 1;
-			MSG_WriteByte(&sv_client->netchan.message, svc_fte_precache);
-			MSG_WriteShort(&sv_client->netchan.message, i | FTEPC_PARTICLE);
-			MSG_WriteString(&sv_client->netchan.message, sv.particle_precache[i]);
+			size = 4 + strlen(sv.particle_precache[i]);
+			ClientReliableWrite_Begin(sv_client, svc_fte_precache, size);
+			ClientReliableWrite_Short(sv_client, i | FTEPC_PARTICLE);
+			ClientReliableWrite_String(sv_client, sv.particle_precache[i]);
+			bytes += size;
 			++buf;
 		}
 	}
 #endif
 
-	if (buf == prespawn_end) {
-		// all done prespawning
-		MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
-		MSG_WriteString (&sv_client->netchan.message, va("cmd spawn %i 0\n", svs.spawncount) );
+	command = buf == prespawn_end ? va("cmd spawn %i 0\n", svs.spawncount)
+	                             : va("cmd prespawn %i %u\n", svs.spawncount, buf);
+	if (rd) {
+		ClientReliableWrite_Begin(sv_client, svc_stufftext, 2 + strlen(command));
+		ClientReliableWrite_String(sv_client, command);
 	}
 	else {
-		// need to prespawn more
-		MSG_WriteByte (&sv_client->netchan.message, svc_stufftext);
-		MSG_WriteString (&sv_client->netchan.message,
-		                 va("cmd prespawn %i %i\n", svs.spawncount, buf) );
+		MSG_WriteByte(&sv_client->netchan.message, svc_stufftext);
+		MSG_WriteString(&sv_client->netchan.message, command);
 	}
 }
 
@@ -2767,13 +2838,18 @@ static void Cmd_SetInfo_f (void)
 		{
 			// allow differences in case, redtext
 			if (Q_namecmp(sv_client->login, Cmd_Argv(2))) {
+				char *command;
+
 				SV_ClientPrintf(sv_client, PRINT_CHAT, "You can't change your name while logged in on this server.\n");
 				Info_Set(&sv_client->_userinfo_ctx_, "name", sv_client->login);
 				strlcpy(sv_client->name, sv_client->login, CLIENT_NAME_LEN);
-				MSG_WriteByte(&sv_client->netchan.message, svc_stufftext);
-				MSG_WriteString(&sv_client->netchan.message, va("name %s\n", sv_client->login));
-				MSG_WriteByte(&sv_client->netchan.message, svc_stufftext);
-				MSG_WriteString(&sv_client->netchan.message, va("setinfo name %s\n", sv_client->login));
+
+				command = va("name %s\n", sv_client->login);
+				ClientReliableWrite_Begin(sv_client, svc_stufftext, 2 + strlen(command));
+				ClientReliableWrite_String(sv_client, command);
+				command = va("setinfo name %s\n", sv_client->login);
+				ClientReliableWrite_Begin(sv_client, svc_stufftext, 2 + strlen(command));
+				ClientReliableWrite_String(sv_client, command);
 				return;
 			}
 		}
@@ -3580,16 +3656,12 @@ void Cmd_Login_f(void)
 void Cmd_ChallengeResponse_f(void)
 {
 	if (Cmd_Argc() != 2) {
-		MSG_WriteByte(&sv_client->netchan.message, svc_print);
-		MSG_WriteByte(&sv_client->netchan.message, PRINT_HIGH);
-		MSG_WriteString(&sv_client->netchan.message, "Usage: challenge-response <response>\n");
+		SV_ClientPrintf2(sv_client, PRINT_HIGH, "Usage: challenge-response <response>\n");
 		return;
 	}
 
 	if (!sv_client->login_challenge[0]) {
-		MSG_WriteByte(&sv_client->netchan.message, svc_print);
-		MSG_WriteByte(&sv_client->netchan.message, PRINT_HIGH);
-		MSG_WriteString(&sv_client->netchan.message, "Please wait and try again\n");
+		SV_ClientPrintf2(sv_client, PRINT_HIGH, "Please wait and try again\n");
 		return;
 	}
 

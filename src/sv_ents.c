@@ -1469,7 +1469,7 @@ static qbool SV_CSQC_EmitRemove (client_t *client, sizebuf_t *msg, int svcnumber
                                  qbool *writtenheader, client_frame_t *logframe, int e)
 {
 	uint64_t bits;
-	qbool extended_indices = (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) != 0;
+	qbool extended_indices = SV_UsesRD(client);
 	/* Opcode (1) + largest index (2 legacy / 3 RD) + zero terminator (2).
 	 * Keep the opcode allowance even after the first record. */
 	int reserve = extended_indices ? 6 : 5;
@@ -1522,7 +1522,7 @@ static void SV_EmitCSQCUpdate (client_t *client, sizebuf_t *msg, int svcnumber, 
 	qbool writtenheader = false;
 	uint64_t bits;
 	client_frame_t *logframe;
-	qbool extended_indices = (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) != 0;
+	qbool extended_indices = SV_UsesRD(client);
 	/* Worst case: opcode (1), index (2 legacy / 3 RD), zero terminator (2).
 	 * Sized updates add a 2-byte payload length; removes carry no length. */
 	int remove_reserve = extended_indices ? 6 : 5;
@@ -2240,7 +2240,7 @@ svc_playerinfo messages
 
 void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg, qbool recorder)
 {
-	qbool replacement = !recorder && (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS);
+	qbool replacement = !recorder && SV_UsesRD(client);
 	const qbool classic = SV_UsesClassicLimits(client);
 	qbool disable_updates; // disables sending entities to the client
 	int e, i, max_packet_entities;
