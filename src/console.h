@@ -63,6 +63,7 @@ void Con_CheckResize (void);
 void Con_Init (void);
 void Con_Shutdown (void);
 void Con_DrawConsole (int lines);
+int Con_VisibleRows(int lines);
 void Con_SafePrintf (char *fmt, ...);
 void Con_PrintW (wchar *txt);
 void Con_Clear_f (void);
