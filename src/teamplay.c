@@ -2292,16 +2292,23 @@ Notice this list takes into account ctf/tf as well. Dm players don't worry about
 #define default_pointflags ((unsigned int) (it_powerups|it_players|it_armor|it_weapons|it_mh|it_pack| \
 				it_rockets|it_cells|it_sentry|it_disp|it_flag|it_runes))
 
+// items that tp_took and tp_pickup leave out
+#define point_only_flags ((unsigned int) (it_sentry|it_disp|it_players))
+
 unsigned int pkflags = default_pkflags;
 unsigned int tookflags = default_tookflags;
 unsigned int pointflags = default_pointflags;
 byte tookpriorities[NUM_ITEMFLAGS];
 byte pointpriorities[NUM_ITEMFLAGS];
+static byte pkpriorities[NUM_ITEMFLAGS]; // tp_pickup only filters, its order decides nothing
 
-static void DumpFlagCommand(FILE *f, char *name, unsigned int flags, unsigned int default_flags)
+static void DumpFlagCommand(FILE *f, char *name, unsigned int flags, unsigned int all_flags, unsigned int default_flags, const byte *priorities)
 {
-	int i;
-	unsigned int all_flags = UINT_MAX;
+	const struct { const char *name; unsigned int flags; } groups[] = {
+		{ "all", all_flags }, { "default", default_flags }, { "powerups", it_powerups }, { "weapons", it_weapons },
+		{ "armor", it_armor }, { "ammo", it_ammo }, { "players", it_players }, { "runes", it_runes }
+	};
+	int i, priority;
 
 	fprintf(f, "%s ", name);
 
@@ -2309,50 +2316,43 @@ static void DumpFlagCommand(FILE *f, char *name, unsigned int flags, unsigned in
 		fprintf(f, "none\n");
 		return;
 	}
-	if (flags == all_flags) {
-		fprintf(f, "all\n");
-		return;
-	} else if (flags == default_flags) {
-		fprintf(f, "default\n");
-		return;
-	}
 
-	if ((flags & it_powerups) == it_powerups) {
-		fprintf(f, "powerups ");
-		flags &= ~it_powerups;
-	}
-	if ((flags & it_weapons) == it_weapons) {
-		fprintf(f, "weapons ");
-		flags &= ~it_weapons;
-	}
-	if ((flags & it_armor) == it_armor) {
-		fprintf(f, "armor ");
-		flags &= ~it_armor;
-	}
-	if ((flags & it_ammo) == it_ammo) {
-		fprintf(f, "ammo ");
-		flags &= ~it_ammo;
-	}
-	if ((flags & it_players) == it_players) {
-		fprintf(f, "players ");
-		flags &= ~it_players;
-	}
-	if ((flags & it_runes) == it_runes) {
-		fprintf(f, "runes ");
-		flags &= ~it_runes;
-	}
-	for (i = 0; i < NUM_ITEMFLAGS; i++) {
-		if (flags & (1u << i))
-			fprintf (f, "%s ", pknames[i]);
+	for (priority = 0; priority <= UCHAR_MAX; priority++) {
+		unsigned int same = 0, later = 0;
+
+		for (i = 0; i < NUM_ITEMFLAGS; i++) {
+			if (!(flags & (1u << i)))
+				continue;
+			if (priorities[i] == priority)
+				same |= 1u << i;
+			else if (priorities[i] > priority)
+				later |= 1u << i;
+		}
+
+		// Items with the same priority mostly came from one name, and need that name to share it again.
+		// The name may cover later items too: they are written after it and get their own priority then.
+		for (i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
+			unsigned int part = same & groups[i].flags;
+			qbool several = (part & (part - 1)) != 0;
+
+			if (several && part == (groups[i].flags & ~later)) {
+				fprintf(f, "%s ", groups[i].name);
+				same &= ~part;
+			}
+		}
+		for (i = 0; i < NUM_ITEMFLAGS; i++) {
+			if (same & (1u << i))
+				fprintf(f, "%s ", pknames[i]);
+		}
 	}
 	fprintf(f, "\n");
 }
 
 void DumpFlagCommands(FILE *f)
 {
-	DumpFlagCommand(f, "tp_pickup   ", pkflags, default_pkflags);
-	DumpFlagCommand(f, "tp_took     ", tookflags, default_tookflags);
-	DumpFlagCommand(f, "tp_point    ", pointflags, default_pointflags);
+	DumpFlagCommand(f, "tp_pickup   ", pkflags, ~point_only_flags, default_pkflags, pkpriorities);
+	DumpFlagCommand(f, "tp_took     ", tookflags, ~point_only_flags, default_tookflags, tookpriorities);
+	DumpFlagCommand(f, "tp_point    ", pointflags, UINT_MAX, default_pointflags, pointpriorities);
 }
 
 static void FlagCommand(unsigned int* flags, unsigned int defaultflags)
@@ -2361,8 +2361,17 @@ static void FlagCommand(unsigned int* flags, unsigned int defaultflags)
 	unsigned int flag;
 	char* p, str[255] = { 0 };
 	qbool removeflag = false;
-	byte *priorities = (flags == &tookflags) ? tookpriorities : pointpriorities;
-	qbool use_priorities = (flags == &tookflags) ? tp_tookpriorities.integer : tp_pointpriorities.integer;
+	byte *priorities = pkpriorities;
+	qbool use_priorities = false;
+
+	if (flags == &tookflags) {
+		priorities = tookpriorities;
+		use_priorities = tp_tookpriorities.integer;
+	}
+	else if (flags == &pointflags) {
+		priorities = pointpriorities;
+		use_priorities = tp_pointpriorities.integer;
+	}
 
 	c = Cmd_Argc();
 	if (c == 1) {
@@ -2457,7 +2466,7 @@ static void FlagCommand(unsigned int* flags, unsigned int defaultflags)
 		}
 
 		if (flags != &pointflags) {
-			flag &= ~(it_sentry | it_disp | it_players);
+			flag &= ~point_only_flags;
 		}
 
 		if (removeflag) {
@@ -2760,18 +2769,16 @@ static qbool CheckTrigger (void)
 	return count;
 }
 
-static int TP_TookPriority(unsigned int flag)
+// the best (lowest) priority among the given items, 0 if none has any
+static int TP_FlagPriority(const byte *priorities, unsigned int flag)
 {
 	int i, priority = 0;
 	unsigned int item_flag;
 	int item_priority;
 
-	if (!tp_tookpriorities.integer)
-		return 0;
-
 	for (i = 0; i < NUM_ITEMFLAGS; i++) {
 		item_flag = (unsigned int)1 << i;
-		item_priority = tookpriorities[i];
+		item_priority = priorities[i];
 
 		if (!(flag & item_flag) || !item_priority)
 			continue;
@@ -2781,6 +2788,11 @@ static int TP_TookPriority(unsigned int flag)
 	}
 
 	return priority;
+}
+
+static int TP_TookPriority(unsigned int flag)
+{
+	return tp_tookpriorities.integer ? TP_FlagPriority(tookpriorities, flag) : 0;
 }
 
 static qbool TP_TookPriorityCanReplace(unsigned int flag)
@@ -3032,7 +3044,7 @@ void TP_FindPoint (void)
 	entity_state_t rd_ent, best_entity;
 	qbool replacement = CL_RD_Valid();
 	entity_state_t *ent;
-	int	i, j, tempflags, entity_count;
+	int	i, j, entity_count;
 	unsigned int pointflags_dmm;
 	float best = -1, rank;
 	entity_state_t *bestent = NULL;
@@ -3065,6 +3077,8 @@ void TP_FindPoint (void)
 	pak = &cl.frames[cl.validsequence & UPDATE_MASK].packet_entities;
 	entity_count = replacement ? CL_RD_SlotLimit() : pak->num_entities;
 	for (i = 0; i < entity_count; i++) {
+		unsigned int flag;
+
 		if (replacement) {
 			const rd_client_entity_t *entity = CL_RD_Entity(i, false);
 			if (!entity)
@@ -3078,13 +3092,16 @@ void TP_FindPoint (void)
 		item = model2item[ent->modelindex];
 		if (!item || !(item->itemflag & pointflags_dmm))
 			continue;
+		flag = item->itemflag;
 		// special check for armors
-		if (item->itemflag == (it_ra|it_ya|it_ga)) {
+		if (flag == (it_ra|it_ya|it_ga)) {
 			switch (ent->skinnum) {
-					case 0: if (!(pointflags_dmm & it_ga)) continue; break;
-					case 1: if (!(pointflags_dmm & it_ya)) continue; break;
-					case 2: if (!(pointflags_dmm & it_ra)) continue; break;
+					case 0: flag = it_ga; break;
+					case 1: flag = it_ya; break;
+					case 2: flag = it_ra; break;
 			}
+			if (!(pointflags_dmm & flag))
+				continue;
 		}
 
 		VectorAdd (ent->origin, item->offset, visitem.entorg);
@@ -3095,23 +3112,8 @@ void TP_FindPoint (void)
 		if ((rank = TP_RankPoint(&visitem)) < 0)
 			continue;
 
-		if (tp_pointpriorities.value && rank != -1) {
-			tempflags = item->itemflag;
-			for (j = 1; j < NUM_ITEMFLAGS; j++)
-				if (!(tempflags & 1))
-					tempflags >>= 1;
-				else
-					break;
-
-			/* FIXME: Added to prevent potential array out of bounds.
-			 * Look into if its practically possible ... Anyway it wont
-			 * crash now in case the loop above runs out
-			 */
-			if (j == NUM_ITEMFLAGS) {
-				j--;
-			}
-			rank = pointpriorities[j];
-		}
+		if (tp_pointpriorities.value)
+			rank = TP_FlagPriority(pointpriorities, flag);
 
 		// check if we can actually see the object
 		if ((rank < best || best < 0) && TP_IsItemVisible(&visitem)) {
@@ -3125,6 +3127,9 @@ void TP_FindPoint (void)
 	state = cl.frames[cl.parsecount & UPDATE_MASK].playerstate;
 	info = cl.players;
 	for (j = 0; j < MAX_CLIENTS; j++, info++, state++) {
+		unsigned int flag;
+		qbool teammate, eyes;
+
 		if (state->messagenum != cl.parsecount || j == cl.playernum || info->spectator)
 			continue;
 
@@ -3143,20 +3148,17 @@ void TP_FindPoint (void)
 		if ((rank = TP_RankPoint(&visitem)) < 0)
 			continue;
 
+		eyes = state->modelindex && cl.model_precache[state->modelindex] && cl.model_precache[state->modelindex]->modhint == MOD_EYES;
+		teammate = !!(cl.teamplay && !strcmp(info->team, TP_PlayerTeam()));
+		flag = eyes ? it_eyes : teammate ? it_teammate : it_enemy;
+		if (!(pointflags_dmm & flag))
+			continue;
+
+		if (tp_pointpriorities.value)
+			rank = TP_FlagPriority(pointpriorities, flag);
+
 		// check if we can actually see the object
 		if ((rank < best || best < 0) && TP_IsItemVisible(&visitem)) {
-			qbool teammate, eyes = false;
-
-			eyes = state->modelindex && cl.model_precache[state->modelindex] && cl.model_precache[state->modelindex]->modhint == MOD_EYES;
-			teammate = !!(cl.teamplay && !strcmp(info->team, TP_PlayerTeam()));
-
-			if (eyes && !(pointflags_dmm & it_eyes))
-				continue;
-			else if (teammate && !(pointflags_dmm & it_teammate))
-				continue;
-			else if (!(pointflags_dmm & it_enemy))
-				continue;
-
 			best = rank;
 			bestinfo = info;
 			beststate = state;
