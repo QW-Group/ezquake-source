@@ -3656,16 +3656,12 @@ void Cmd_Login_f(void)
 void Cmd_ChallengeResponse_f(void)
 {
 	if (Cmd_Argc() != 2) {
-		MSG_WriteByte(&sv_client->netchan.message, svc_print);
-		MSG_WriteByte(&sv_client->netchan.message, PRINT_HIGH);
-		MSG_WriteString(&sv_client->netchan.message, "Usage: challenge-response <response>\n");
+		SV_ClientPrintf2(sv_client, PRINT_HIGH, "Usage: challenge-response <response>\n");
 		return;
 	}
 
 	if (!sv_client->login_challenge[0]) {
-		MSG_WriteByte(&sv_client->netchan.message, svc_print);
-		MSG_WriteByte(&sv_client->netchan.message, PRINT_HIGH);
-		MSG_WriteString(&sv_client->netchan.message, "Please wait and try again\n");
+		SV_ClientPrintf2(sv_client, PRINT_HIGH, "Please wait and try again\n");
 		return;
 	}
 
