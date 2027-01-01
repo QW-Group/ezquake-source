@@ -847,6 +847,60 @@ static void Cmd_Modellist_f (void)
 	MSG_WriteByte (&sv_client->netchan.message, n);
 }
 
+/* Leave room for UDP and netchan headers on common MTUs. */
+#define MAX_RD_PRESPAWN_PAGE 1400
+
+static void SV_SendRDPrespawnPage(client_t *client, unsigned int cursor, unsigned int prespawn_end)
+{
+	byte page_data[MAX_RD_PRESPAWN_PAGE];
+	byte record_data[256];
+	sizebuf_t page, record;
+	char command[64];
+	int page_size = min(client->netchan.message.maxsize - 1, (int)sizeof(page_data));
+	qbool numbered = cursor >= sv.static_entity_count;
+	qbool floatcoords = (client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0;
+	unsigned int end = sv.static_entity_count + (numbered ? sv.num_baseline_edicts : 0);
+
+	/* Reserve the longest continuation for this map, including opcode and NUL. */
+	snprintf(command, sizeof(command), "cmd prespawn %i %u\n", svs.spawncount, prespawn_end);
+	SZ_Init(&page, page_data, page_size - (2 + (int)strlen(command)));
+	SZ_Init(&record, record_data, sizeof(record_data));
+
+	for (; cursor < end; ++cursor) {
+		const entity_state_t *state;
+		rd_entity_state_t rd;
+
+		if (numbered) {
+			state = &EDICT_NUM(cursor - sv.static_entity_count)->e.baseline;
+			if (!state->number || !state->modelindex)
+				continue;
+		}
+		else {
+			state = &sv.static_entities[cursor];
+		}
+
+		SV_RD_FromLegacy(&rd, state);
+		SZ_Clear(&record);
+		MSG_WriteByte(&record, numbered ? svc_fte_spawnbaseline2 : svc_fte_spawnstatic2);
+		if (!MSG_RD_WriteBaseline(&record, &rd, numbered, floatcoords)) {
+			SV_ClientPrintf(client, PRINT_HIGH, "Invalid RD %s\n", numbered ? "baseline" : "static entity");
+			SV_DropClient(client);
+			return;
+		}
+		if (record.cursize > page.maxsize - page.cursize)
+			break;
+		SZ_Write(&page, record.data, record.cursize);
+	}
+
+	page.maxsize = page_size;
+	MSG_WriteByte(&page, svc_stufftext);
+	MSG_WriteString(&page, va("cmd prespawn %i %u\n", svs.spawncount, cursor));
+
+	/* Queue the whole page behind any preceding reliable traffic. */
+	ClientReliableCheckBlock(client, page.cursize);
+	ClientReliableWrite_SZ(client, page.data, page.cursize);
+}
+
 /*
 ==================
 Cmd_PreSpawn_f
@@ -911,6 +965,12 @@ static void Cmd_PreSpawn_f (void)
 		return;
 	}
 
+	if ((sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+	    && buf < sv.static_entity_count + sv.num_baseline_edicts) {
+		SV_SendRDPrespawnPage(sv_client, buf, prespawn_end);
+		return;
+	}
+
 	//NOTE:  This doesn't go through ClientReliableWrite since it's before the user
 	//spawns.  These functions are written to not overflow
 	if (sv_client->num_backbuf)
@@ -929,22 +989,12 @@ static void Cmd_PreSpawn_f (void)
 			}
 
 			// Older clients stop with "Too many static entities".
-			if (buf >= MAX_LEGACY_STATIC_ENTITIES && !(sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
+			if (buf >= MAX_LEGACY_STATIC_ENTITIES) {
 				++buf;
 				continue;
 			}
 
-			if (sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
-				rd_entity_state_t rd;
-				SV_RD_FromLegacy(&rd, s);
-				MSG_WriteByte(&sv_client->netchan.message, svc_fte_spawnstatic2);
-				if (!MSG_RD_WriteBaseline(&sv_client->netchan.message, &rd, false, (sv_client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0)) {
-					SV_ClientPrintf(sv_client, PRINT_HIGH, "Invalid RD static entity\n");
-					SV_DropClient(sv_client);
-					return;
-				}
-			}
-			else if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
+			if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
 				SV_WriteSpawnDelta(sv_client, &sv_client->netchan.message, svc_fte_spawnstatic2, s);
 			}
 			else if (s->modelindex < 256) {
@@ -978,17 +1028,7 @@ static void Cmd_PreSpawn_f (void)
 				continue;
 			}
 
-			if (sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
-				rd_entity_state_t rd;
-				SV_RD_FromLegacy(&rd, s);
-				MSG_WriteByte(&sv_client->netchan.message, svc_fte_spawnbaseline2);
-				if (!MSG_RD_WriteBaseline(&sv_client->netchan.message, &rd, true, (sv_client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0)) {
-					SV_ClientPrintf(sv_client, PRINT_HIGH, "Invalid RD baseline\n");
-					SV_DropClient(sv_client);
-					return;
-				}
-			}
-			else if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
+			if (sv_client->fteprotocolextensions & FTE_PEXT_SPAWNSTATIC2) {
 				SV_WriteSpawnDelta(sv_client, &sv_client->netchan.message, svc_fte_spawnbaseline2, s);
 			}
 			else if (i < MAX_EDICTS_SAFE && s->modelindex < 256) {
