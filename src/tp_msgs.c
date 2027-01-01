@@ -365,7 +365,10 @@ GLOBAL void TP_Msg_Took_f (void)
 		TP_GetNeed();
 		
 		if (DEAD())	{
-			TP_Msg_QuadDead_f();
+			if (TOOK(quad))
+				TP_Msg_QuadDead_f();
+			else // pent or ring: "quad dead/over" would be wrong
+				TP_Msg_Lost_f();
 			return;
 		}
 		
@@ -373,9 +376,9 @@ GLOBAL void TP_Msg_Took_f (void)
 		// So a case could arise where you took quad then died less than 15 seconds later, and you'd be reporting "team need %u" (because $tp_powerups would be empty)
 		else if ((NEED(health) || NEED(armor) || NEED_WEAPON() || NEED(rockets) || NEED(cells)) && HAVE_POWERUP())
 			took = "{&c0b0team&cfff} $tp_powerups need %u";
-		else if (HAVE_QUAD() || HAVE_RING()) // notice we can't send this check to tp_msgenemypwr, because if enemy with powerup is in your view, tp_enemypwr reports enemypwr first, but in this function you want to report TEAM powerup.
+		else if (HAVE_POWERUP()) // notice we can't send this check to tp_msgenemypwr, because if enemy with powerup is in your view, tp_enemypwr reports enemypwr first, but in this function you want to report TEAM powerup.
 			took = "{&c0b0team&cfff} $tp_powerups";
-		else { // In this case, you took quad or ring and died before 15 secs later. So just report what you need, nothing about powerups.
+		else { // In this case, you took a powerup and died before 15 secs later. So just report what you need, nothing about powerups.
 			took = "need %u"; //notice we don't say quad over, because it could be that you held ring. No way to distinguish
 		}
 	}
