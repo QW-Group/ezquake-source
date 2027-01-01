@@ -156,8 +156,8 @@ qbool SV_RunThink (edict_t *ent)
 
 		if (ent->e.free)
 			return false;
-		// Non-advancing schedules must wait for the next physics frame.
-		if (ent->v->nextthink <= thinktime)
+		// NetQuake runs think once per pass. QuakeWorld can repeat if time advances.
+		if (pr_nqprogs || ent->v->nextthink <= thinktime)
 			return true;
 	} while (1);
 
