@@ -21889,6 +21889,32 @@
       "remarks": "Setting vid_framebuffer_scale overrides custom FBO width/height.",
       "type": "integer"
     },
+    "vid_framebuffer_hud_contrast": {
+      "default": "1",
+      "desc": "Change contrast of the HUD, the console and the menus. gl_contrast only changes the 3D view then.",
+      "group-id": "52",
+      "remarks": "Only used when vid_framebuffer is 2 and vid_software_palette is 1.",
+      "type": "float",
+      "values": [
+        {
+          "description": "Range 1 to 3.",
+          "name": "*"
+        }
+      ]
+    },
+    "vid_framebuffer_hud_gamma": {
+      "default": "1",
+      "desc": "Change gamma of the HUD, the console and the menus. gl_gamma only changes the 3D view then.",
+      "group-id": "52",
+      "remarks": "Only used when vid_framebuffer is 2 and vid_software_palette is 1.",
+      "type": "float",
+      "values": [
+        {
+          "description": "Range 0.3 to 3.",
+          "name": "*"
+        }
+      ]
+    },
     "vid_framebuffer_multisample": {
       "default": "0",
       "desc": "The number of samples used around each pixel for anti-aliasing when using custom FBOs.",

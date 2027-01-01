@@ -65,6 +65,7 @@ void GLM_PreRenderView(void)
 	extern cvar_t gl_alphafont, gl_max_size;
 	extern cvar_t r_telecolor, r_lavacolor, r_slimecolor, r_watercolor, r_fastturb, r_skycolor;
 	extern cvar_t gl_textureless;
+	extern cvar_t vid_framebuffer_hud_gamma, vid_framebuffer_hud_contrast;
 	int i, active_lights = 0;
 	float blend_alpha;
 
@@ -79,6 +80,8 @@ void GLM_PreRenderView(void)
 		frameConstants.gamma /= vid_gamma;
 		frameConstants.contrast = pow(frameConstants.contrast, vid_gamma);
 	}
+	frameConstants.hud_gamma = bound(0.3, vid_framebuffer_hud_gamma.value, 3);
+	frameConstants.hud_contrast = bound(1, vid_framebuffer_hud_contrast.value, 3);
 	frameConstants.r_alphatestfont = gl_alphafont.integer ? 0 : 1;
 	blend_alpha = R_PostProcessViewBlend() ? v_blend[3] : 0;
 	frameConstants.v_blend[0] = v_blend[0] * blend_alpha;
