@@ -10140,6 +10140,91 @@
       "group-id": "19",
       "type": "string"
     },
+    "hud_net_drop_align_x": {
+      "desc": "Horizontal alignment of the dropped packet counter.",
+      "group-id": "19",
+      "type": "string"
+    },
+    "hud_net_drop_align_y": {
+      "desc": "Vertical alignment of the dropped packet counter.",
+      "group-id": "19",
+      "type": "string"
+    },
+    "hud_net_drop_frame": {
+      "desc": "Frame opacity or style for the dropped packet counter.",
+      "group-id": "19",
+      "type": "float"
+    },
+    "hud_net_drop_frame_color": {
+      "desc": "Background color of the dropped packet counter frame.",
+      "group-id": "19",
+      "type": "string"
+    },
+    "hud_net_drop_item_opacity": {
+      "desc": "Opacity of the dropped packet counter.",
+      "group-id": "19",
+      "type": "float"
+    },
+    "hud_net_drop_order": {
+      "desc": "Draw order of the dropped packet counter.",
+      "group-id": "19",
+      "type": "integer"
+    },
+    "hud_net_drop_period": {
+      "default": "5",
+      "desc": "Number of completed seconds to sum, from 1 to 60. The display updates once per second.",
+      "group-id": "19",
+      "type": "integer"
+    },
+    "hud_net_drop_place": {
+      "desc": "Anchor for the dropped packet counter.",
+      "group-id": "19",
+      "type": "string"
+    },
+    "hud_net_drop_pos_x": {
+      "desc": "Horizontal offset of the dropped packet counter.",
+      "group-id": "19",
+      "type": "float"
+    },
+    "hud_net_drop_pos_y": {
+      "desc": "Vertical offset of the dropped packet counter.",
+      "group-id": "19",
+      "type": "float"
+    },
+    "hud_net_drop_proportional": {
+      "default": "0",
+      "desc": "Use proportional text for the dropped packet counter.",
+      "group-id": "19",
+      "type": "boolean"
+    },
+    "hud_net_drop_scale": {
+      "default": "1",
+      "desc": "Text scale of the dropped packet counter.",
+      "group-id": "19",
+      "type": "float"
+    },
+    "hud_net_drop_show": {
+      "default": "0",
+      "desc": "Show the number of missing incoming packets while playing. The counter disappears at zero and works independently of showdrop.",
+      "group-id": "19",
+      "type": "boolean"
+    },
+    "hud_net_drop_style": {
+      "default": "0",
+      "desc": "Choose how to display the dropped packet count.",
+      "group-id": "19",
+      "type": "enum",
+      "values": [
+        {
+          "description": "Label and count, for example DROP 3.",
+          "name": "0"
+        },
+        {
+          "description": "Count only, for example 3.",
+          "name": "1"
+        }
+      ]
+    },
     "hud_net_frame": {
       "desc": "Sets frame visibility and style for net statistics.",
       "group-id": "19",
