@@ -146,7 +146,6 @@ void CSQC_Client_DeltaListen(const char *model, int func, int flags);
 // MASK_DELTA: a delta callback returning !=0 means the engine does not draw the
 // entity (the module draws it via #301); getters for cl_ents.c.
 qbool CSQC_Client_DeltaPlayerOwned(int pnum);
-void CSQC_Client_SetSolidEntities(void);
 qbool CSQC_Client_DeltaEntityOwned(int number);
 qbool CSQC_Client_DeltaEntitySlot(int slot); // arena slot the entity bridge maps to a packet entity
 qbool CSQC_Client_DeltaSlot(int slot); // arena slot either bridge (players or packet entities) maps
@@ -236,6 +235,7 @@ int CSQC_Client_RotateMoves(float *anglechange, int seat);
 // forward/up -> angles (up determines roll). meshpitch: true for #51, false for #638.
 void CSQC_VectorAngles(const float *forward, const float *up, float *result, qbool meshpitch);
 void CSQC_Client_RunPlayerPhysics(int entnum);   // #347 runstandardplayerphysics
+void CSQC_Client_SetSolidEntities(void);
 // #1 makevectors: writes the module's v_forward/v_right/v_up from vector angles.
 void CSQC_Client_MakeVectors(float *ang);
 // #432 vectorvectors: writes the module's normalized v_forward and orthogonal
