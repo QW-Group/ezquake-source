@@ -135,6 +135,56 @@ void SV_SetModelIndex(edict_t *ent, int index)
 	SV_LinkEdict(ent, false);
 }
 
+void SV_MakeStatic(edict_t *ent)
+{
+	entity_state_t *s;
+	int modelindex;
+
+	if (sv.static_entity_count >= MAX_STATIC_ENTITIES) {
+		static int warned_spawncount = -1;
+
+		if (warned_spawncount != svs.spawncount) {
+			Con_Printf("makestatic: more than %d static entities, dropping the rest\n", MAX_STATIC_ENTITIES);
+			warned_spawncount = svs.spawncount;
+		}
+		ED_Free(ent);
+		return;
+	}
+
+	modelindex = SV_ModelIndex(PR_GetEntityString(ent->v->model));
+	if (!modelindex) {
+		ED_Free(ent);
+		return;
+	}
+
+	if (sv.static_entity_count == sv.static_entity_capacity) {
+		int capacity = sv.static_entity_capacity ? 2 * sv.static_entity_capacity : 256;
+
+		capacity = min(capacity, MAX_STATIC_ENTITIES);
+		sv.static_entities = Q_realloc(sv.static_entities, capacity * sizeof(*sv.static_entities));
+		sv.static_entity_capacity = capacity;
+	}
+
+	s = &sv.static_entities[sv.static_entity_count];
+	memset(s, 0, sizeof(*s));
+	s->number = sv.static_entity_count + 1;
+	s->modelindex = modelindex;
+	s->frame = ent->v->frame;
+	s->colormap = ent->v->colormap;
+	s->skinnum = ent->v->skin;
+	VectorCopy(ent->v->origin, s->origin);
+	VectorCopy(ent->v->angles, s->angles);
+#ifdef FTE_PEXT_TRANS
+	s->trans = SV_EdictTrans(ent);
+#endif
+#ifdef FTE_PEXT_COLOURMOD
+	SV_EdictColourMod(ent, s->colourmod);
+#endif
+	++sv.static_entity_count;
+
+	ED_Free(ent);
+}
+
 /*
 ================
 SV_FlushSignon
@@ -410,6 +460,10 @@ void SV_ShutdownGame(void)
 	}
 	PR_UnLoadProgs();
 	PR_ClearNamedGlobals();
+
+	Q_free(sv.static_entities);
+	sv.static_entity_count = 0;
+	sv.static_entity_capacity = 0;
 
 	if (sv.edicts)
 	{
