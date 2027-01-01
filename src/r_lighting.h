@@ -33,6 +33,7 @@ void R_AnimateLight(void);
 void R_RenderDlights(void);
 void R_LightEntity(entity_t* ent);
 
+#define LIGHTSTYLE_NORMAL 264  // 'm' at 22 units per step
 extern unsigned int d_lightstylevalue[256];	// 8.8 fraction of base light value
 static const float rgb9e5tab[32] = {
 	//multipliers for the 9-bit mantissa, according to the biased mantissa

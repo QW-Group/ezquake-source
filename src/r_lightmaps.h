@@ -20,7 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef EZQUAKE_R_LIGHTMAPS_HEADER
 #define EZQUAKE_R_LIGHTMAPS_HEADER
 
-void R_BuildLightmaps(void);
+void R_BuildLightmaps(struct model_s **models, int count, qbool append);
 qbool R_FullBrightAllowed(void);
 void R_CheckReloadLightmaps(void);
 void R_RenderAllDynamicLightmaps(struct model_s* model);

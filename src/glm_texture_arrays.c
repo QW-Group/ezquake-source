@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "vx_stuff.h"
 #include "vx_tracker.h"
 #include "gl_model.h"
+#include "r_brushmodel.h"
 #include "gl_local.h"
 #include "rulesets.h"
 #ifndef  __APPLE__
@@ -109,25 +110,14 @@ static int SortTexturesByArrayReference(const void* lhs_, const void* rhs_)
 	return 0;
 }
 
-static void GL_DeleteExistingTextureArrays(qbool delete_textures)
+// The flags are scratch space for one batch. Retain the arrays themselves
+// until the next map, including arrays added after signon.
+static texture_ref model_arrays[MAX_GLTEXTURES];
+static int model_array_count;
+
+static void GL_ResetTextureFlags(void)
 {
 	int i;
-
-	if (delete_textures) {
-		int j;
-
-		for (i = 0; i < MAX_GLTEXTURES; ++i) {
-			if (!memcmp(zero_array_ref, texture_flags[i].array_ref, sizeof(zero_array_ref))) {
-				break;
-			}
-
-			for (j = 0; j < TEXTURETYPES_COUNT; ++j) {
-				if (R_TextureReferenceIsValid(texture_flags[i].array_ref[j].ref)) {
-					R_DeleteTextureArray(&texture_flags[i].array_ref[j].ref);
-				}
-			}
-		}
-	}
 
 	memset(texture_flags, 0, sizeof(texture_flags));
 	for (i = 0; i < MAX_GLTEXTURES; ++i) {
@@ -207,6 +197,10 @@ void GL_AddTextureToArray(texture_ref arrayTexture, int index, texture_ref tex2d
 static void GL_FlagTexturesForModel(model_t* mod)
 {
 	int j;
+
+	if (mod->isworldmodel && mod != cl.worldmodel) {
+		return; // inline models share the world's textures
+	}
 
 	switch (mod->type) {
 	case mod_alias:
@@ -399,15 +393,19 @@ static void GL_ImportTexturesForModel(model_t* mod)
 {
 	int j;
 
+	// A simple texture can disappear on vid_restart. Brushes outside the
+	// server precache may still hold an array slot from the previous context.
 	for (j = 0; j < MAX_SIMPLE_TEXTURES; ++j) {
-		if (R_TextureReferenceIsValid(mod->simpletexture[j])) {
-			texture_array_ref_t* array_ref = &texture_flags[mod->simpletexture[j].index].array_ref[TEXTURETYPES_SPRITES];
+		const texture_array_ref_t* array_ref = &zero_array_ref[TEXTURETYPES_SPRITES];
 
-			mod->simpletexture_array[j] = array_ref->ref;
-			mod->simpletexture_indexes[j] = array_ref->index;
-			mod->simpletexture_scalingS[j] = array_ref->scale_s;
-			mod->simpletexture_scalingT[j] = array_ref->scale_t;
+		if (R_TextureReferenceIsValid(mod->simpletexture[j])) {
+			array_ref = &texture_flags[mod->simpletexture[j].index].array_ref[TEXTURETYPES_SPRITES];
 		}
+
+		mod->simpletexture_array[j] = array_ref->ref;
+		mod->simpletexture_indexes[j] = array_ref->index;
+		mod->simpletexture_scalingS[j] = array_ref->scale_s;
+		mod->simpletexture_scalingT[j] = array_ref->scale_t;
 	}
 
 	if (mod->type == mod_sprite) {
@@ -557,10 +555,12 @@ static int GLM_CreateArrayFromPotentialSizes(int i, int* potential_sizes, int si
 
 		R_TextureReferenceInvalidate(array_ref);
 		depth = potential_sizes[size_attempt];
-		snprintf(name, sizeof(name), "%s_%d[%dx%dx%d]", textureTypeNames[flagged_type], i, width, height, depth);
+		snprintf(name, sizeof(name), "%s_%d[%dx%dx%d]", textureTypeNames[flagged_type], model_array_count, width, height, depth);
 
 		array_ref = R_CreateTextureArray(name, width, height, depth, TEX_MIPMAP | TEX_ALPHA);
 		if (R_TextureReferenceIsValid(array_ref)) {
+			// Each successful allocation owns one of the MAX_GLTEXTURES slots.
+			model_arrays[model_array_count++] = array_ref;
 			GLM_CopyTexturesToArray(array_ref, flagged_type, i, i + size_attempt, width, height);
 			return size_attempt;
 		}
@@ -572,51 +572,10 @@ static int GLM_CreateArrayFromPotentialSizes(int i, int* potential_sizes, int si
 	return -1;
 }
 
-// Called from R_NewMap
-void GLM_BuildCommonTextureArrays(qbool vid_restart)
+static void GLM_PackTextureArrays(void)
 {
 	int i;
 	int potential_sizes[MAX_GLTEXTURES];
-
-	GL_DeleteExistingTextureArrays(!vid_restart);
-	R_ClearModelTextureData();
-
-	if (cls.state == ca_disconnected) {
-		return;
-	}
-
-	for (i = 1; i < MAX_MODELS; ++i) {
-		model_t* mod = cl.model_precache[i];
-
-		if (mod && (mod == cl.worldmodel || !mod->isworldmodel)) {
-			GL_FlagTexturesForModel(mod);
-		}
-	}
-
-	for (i = 0; i < MAX_VWEP_MODELS; i++) {
-		model_t* mod = cl.vw_model_precache[i];
-
-		if (mod) {
-			GL_FlagTexturesForModel(mod);
-		}
-	}
-
-	// custom models are explicitly loaded by client, not notified by server
-	for (i = 0; i < custom_model_count; ++i) {
-		model_t* mod = Mod_CustomModel(i, false);
-
-		if (mod) {
-			GL_FlagTexturesForModel(mod);
-		}
-	}
-
-	// Add non-model textures we need (generally sprites)
-	{
-		QMB_FlagTexturesForArray(texture_flags);
-		R_FlagChatIconTexturesForArray(texture_flags);
-		VX_FlagTexturesForArray(texture_flags);
-		Part_FlagTexturesForArray(texture_flags);
-	}
 
 	for (flagged_type = 0; flagged_type < TEXTURETYPES_COUNT; ++flagged_type) {
 		qsort(texture_flags, MAX_GLTEXTURES, sizeof(texture_flags[0]), SortFlaggedTextures);
@@ -642,39 +601,11 @@ void GLM_BuildCommonTextureArrays(qbool vid_restart)
 	}
 
 	qsort(texture_flags, MAX_GLTEXTURES, sizeof(texture_flags[0]), SortTexturesByReference);
+}
 
-	{
-		QMB_ImportTextureArrayReferences(texture_flags);
-		R_ImportChatIconTextureArrayReferences(texture_flags);
-		VX_ImportTextureArrayReferences(texture_flags);
-		Part_ImportTexturesForArrayReferences(texture_flags);
-
-		// Go back through all models, importing textures into arrays and creating new VBO
-		for (i = 1; i < MAX_MODELS; ++i) {
-			model_t* mod = cl.model_precache[i];
-
-			if (mod) {
-				GL_ImportTexturesForModel(mod);
-			}
-		}
-
-		for (i = 0; i < MAX_VWEP_MODELS; i++) {
-			model_t* mod = cl.vw_model_precache[i];
-
-			if (mod) {
-				GL_ImportTexturesForModel(mod);
-			}
-		}
-
-		// custom models are explicitly loaded by client, not notified by server
-		for (i = 0; i < custom_model_count; ++i) {
-			model_t* mod = Mod_CustomModel(i, false);
-
-			if (mod) {
-				GL_ImportTexturesForModel(mod);
-			}
-		}
-	}
+static void GLM_FinishTextureArrays(void)
+{
+	int i;
 
 	// 2nd pass through the models should have filled the arrays, so can create mipmaps now
 	qsort(texture_flags, MAX_GLTEXTURES, sizeof(texture_flags[0]), SortTexturesByArrayReference);
@@ -702,6 +633,93 @@ void GLM_BuildCommonTextureArrays(qbool vid_restart)
 	Q_free(tempTextureBuffer);
 	Q_free(emptyTextureBuffer);
 	emptyTextureBufferSize = tempTextureBufferSize = 0;
+}
+
+void GLM_BuildLateTextureArrays(model_t **models, int count)
+{
+	int i;
+
+	GL_ResetTextureFlags();
+	for (i = 0; i < count; ++i) {
+		GL_FlagTexturesForModel(models[i]);
+	}
+	GLM_PackTextureArrays();
+	for (i = 0; i < count; ++i) {
+		GL_ImportTexturesForModel(models[i]);
+	}
+	GLM_FinishTextureArrays();
+}
+
+// Use the same models for both passes. Brush models stay available after slot
+// replacement, and inline models import their arrays from the world.
+static void GLM_ForEachModel(void (*process)(model_t *))
+{
+	int i;
+	model_t *mod;
+
+	for (i = 0; (mod = R_BrushModelAt(i)); ++i) {
+		process(mod);
+	}
+	for (i = 1; i < MAX_MODELS; ++i) {
+		mod = cl.model_precache[i];
+		if (mod && mod->type != mod_brush) {
+			process(mod);
+		}
+	}
+	for (i = 0; i < MAX_VWEP_MODELS; ++i) {
+		mod = cl.vw_model_precache[i];
+		if (mod && mod->type != mod_brush) {
+			process(mod);
+		}
+	}
+	for (i = 0; i < custom_model_count; ++i) {
+		mod = Mod_CustomModel(i, false);
+		if (mod) {
+			process(mod);
+		}
+	}
+}
+
+// Called from R_NewMap
+void GLM_BuildCommonTextureArrays(qbool vid_restart)
+{
+	int i;
+
+	if (!vid_restart) {
+		for (i = 0; i < model_array_count; ++i) {
+			R_DeleteTextureArray(&model_arrays[i]);
+		}
+	}
+	model_array_count = 0;
+	GL_ResetTextureFlags();
+	R_ClearModelTextureData();
+
+	if (cls.state == ca_disconnected) {
+		return;
+	}
+
+	GLM_ForEachModel(GL_FlagTexturesForModel);
+
+	// Add non-model textures we need (generally sprites)
+	{
+		QMB_FlagTexturesForArray(texture_flags);
+		R_FlagChatIconTexturesForArray(texture_flags);
+		VX_FlagTexturesForArray(texture_flags);
+		Part_FlagTexturesForArray(texture_flags);
+	}
+
+	GLM_PackTextureArrays();
+
+	{
+		QMB_ImportTextureArrayReferences(texture_flags);
+		R_ImportChatIconTextureArrayReferences(texture_flags);
+		VX_ImportTextureArrayReferences(texture_flags);
+		Part_ImportTexturesForArrayReferences(texture_flags);
+
+		GLM_ForEachModel(GL_ImportTexturesForModel);
+	}
+
+	GLM_FinishTextureArrays();
 }
 
 #endif // #ifdef RENDERER_OPTION_MODERN_OPENGL

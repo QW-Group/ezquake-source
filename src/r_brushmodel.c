@@ -31,6 +31,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_lightmaps.h"
 #include "r_lighting.h"
 #include "glc_state.h"
+#ifdef RENDERER_OPTION_MODERN_OPENGL
+#include "glm_local.h"
+#include "glm_brushmodel.h"
+#endif
 
 unsigned int* modelIndexes;
 unsigned int modelIndexMaximum;
@@ -81,53 +85,140 @@ static int R_BrushModelMeasureIndexSize(model_t* m)
 	return (total_surf_verts)+(total_surfaces - 1);
 }
 
+// Keep each model once for the lifetime of the map, even if a server slot
+// is reused. Its polygons, atlas space and texture arrays all live that long.
+static model_t *brush_models[MAX_MODELS];
+static int brush_model_count;
+static int prepared_count;
+
+static void R_ListBrushModel(model_t *mod)
+{
+	int i;
+
+	if (!mod || mod->type != mod_brush || mod->needload) {
+		return;
+	}
+	for (i = 0; i < brush_model_count; ++i) {
+		if (brush_models[i] == mod) {
+			return;
+		}
+	}
+	if (brush_model_count >= MAX_MODELS) {
+		Host_Error("Too many brush models");
+	}
+	// CSQC can draw a reused model before the next frame imports its textures.
+	// Don't let a sprite array from the previous map bypass the pending BSP.
+	memset(mod->simpletexture_array, 0, sizeof(mod->simpletexture_array));
+	brush_models[brush_model_count++] = mod;
+}
+
+void R_ClearBrushModels(void)
+{
+	brush_model_count = prepared_count = 0;
+}
+
+model_t *R_BrushModelAt(int index)
+{
+	return index >= 0 && index < brush_model_count ? brush_models[index] : NULL;
+}
+
+void R_BrushModelNewMap(qbool vid_restart)
+{
+	int i;
+
+	if (!vid_restart) {
+		R_ClearBrushModels();
+	}
+	if (!cl.worldmodel) {
+		return;
+	}
+	for (i = 1; i < MAX_MODELS; ++i) {
+		R_ListBrushModel(cl.model_precache[i]);
+	}
+	for (i = 0; i < MAX_VWEP_MODELS; ++i) {
+		R_ListBrushModel(cl.vw_model_precache[i]);
+	}
+	R_BuildLightmaps(brush_models, brush_model_count, false);
+	prepared_count = brush_model_count;
+}
+
+void R_BrushModelListedLate(model_t *mod)
+{
+	if (mod && !mod->isworldmodel && mod->name[0] != '*') {
+		R_ListBrushModel(mod);
+	}
+}
+
+// Batch all arrivals before the first draw. Only the shared vertex buffer
+// needs the old geometry again, the atlas and material arrays can grow.
+void R_BrushModelBuffersFrame(void)
+{
+	model_t **models = brush_models + prepared_count;
+	int count = brush_model_count - prepared_count;
+
+	if (!count || !prepared_count || !cl.worldmodel || cl.worldmodel->needload || cls.state < ca_onserver) {
+		return;
+	}
+	R_BuildLightmaps(models, count, true);
+#ifdef RENDERER_OPTION_MODERN_OPENGL
+	if (R_UseModernOpenGL()) {
+		GLM_BuildLateTextureArrays(models, count);
+	}
+#endif
+	if (buffers.supported) {
+		R_BrushModelCreateVBO();
+#ifdef RENDERER_OPTION_MODERN_OPENGL
+		if (R_UseModernOpenGL()) {
+			GLM_BindBrushModelBuffers();
+		}
+#endif
+	}
+	prepared_count = brush_model_count;
+}
+
 void R_BrushModelCreateVBO(void)
 {
 	int i;
-	int size = 0;
+	size_t size = 0;
 	int position = 0;
-	int indexes = 0;
+	size_t indexes = 0;
 	int max_entity_indexes = 0;
 	void* buffer = NULL;
-	unsigned int buffer_size;
+	size_t vertex_size = R_UseModernOpenGL() ? sizeof(vbo_world_vert_t) : sizeof(glc_vbo_world_vert_t);
+	int buffer_size;
 
-	for (i = 1; i < MAX_MODELS; ++i) {
-		model_t* mod = cl.model_precache[i];
-		if (mod && mod->type == mod_brush) {
-			int index_count = R_BrushModelMeasureIndexSize(mod);
+	for (i = 0; i < brush_model_count; ++i) {
+		model_t *mod = brush_models[i];
+		int index_count;
 
-			size += R_BrushModelMeasureVBOSize(mod);
-			if (mod->isworldmodel) {
-				indexes += index_count;
-			}
-			else {
-				max_entity_indexes = max(max_entity_indexes, index_count);
-			}
+		// A BSP without a texture table has no materials to put in the VBO.
+		if (!mod->numtextures) {
+			continue;
+		}
+		index_count = R_BrushModelMeasureIndexSize(mod);
+		size += R_BrushModelMeasureVBOSize(mod);
+		if (mod->isworldmodel) {
+			indexes += index_count;
+		}
+		else {
+			max_entity_indexes = max(max_entity_indexes, index_count);
 		}
 	}
 
-	for (i = 0; i < MAX_VWEP_MODELS; i++) {
-		model_t* mod = cl.vw_model_precache[i];
-		if (mod && mod->type == mod_brush) {
-			int index_count = R_BrushModelMeasureIndexSize(mod);
-
-			size += R_BrushModelMeasureVBOSize(mod);
-			if (mod->isworldmodel) {
-				indexes += index_count;
-			}
-			else {
-				max_entity_indexes = max(max_entity_indexes, index_count);
-			}
-		}
+	// One large external BSP need not reserve space for thousands of copies.
+	// GLM grows the buffer on submission and GLC flushes full batches.
+	indexes += max_entity_indexes;
+	if (indexes > INT_MAX / sizeof(modelIndexes[0])) {
+		Host_Error("Brush model index buffer is too large");
 	}
 
-	indexes += max_entity_indexes * MAX_STANDARD_ENTITIES;
+	// The brush VAO is rebuilt even when the existing index buffer fits.
+	R_BindVertexArray(vao_none);
 	if (!R_BufferReferenceIsValid(r_buffer_brushmodel_index_data) || indexes > buffers.Size(r_buffer_brushmodel_index_data) / sizeof(modelIndexes[0])) {
 		Q_free(modelIndexes);
-		modelIndexMaximum = indexes;
+		modelIndexMaximum = (unsigned int)indexes;
 		modelIndexes = Q_malloc(sizeof(*modelIndexes) * modelIndexMaximum);
 
-		R_BindVertexArray(vao_none);
 		if (R_BufferReferenceIsValid(r_buffer_brushmodel_index_data)) {
 			buffers.Resize(r_buffer_brushmodel_index_data, modelIndexMaximum * sizeof(modelIndexes[0]), NULL);
 		}
@@ -137,21 +228,15 @@ void R_BrushModelCreateVBO(void)
 	}
 
 	// Create vbo buffer
-	buffer_size = size * (R_UseModernOpenGL() ? sizeof(vbo_world_vert_t) : sizeof(glc_vbo_world_vert_t));
+	if (size > INT_MAX / vertex_size) {
+		Host_Error("Brush model vertex buffer is too large");
+	}
+	buffer_size = (int)(size * vertex_size);
 	buffer = Q_malloc(buffer_size);
 
-	// Copy data into buffer
-	for (i = 1; i < MAX_MODELS; ++i) {
-		model_t* mod = cl.model_precache[i];
-		if (mod && mod->type == mod_brush) {
-			position = R_BrushModelPopulateVBO(mod, buffer, position);
-		}
-	}
-
-	for (i = 0; i < MAX_VWEP_MODELS; i++) {
-		model_t* mod = cl.vw_model_precache[i];
-		if (mod && mod->type == mod_brush) {
-			position = R_BrushModelPopulateVBO(mod, buffer, position);
+	for (i = 0; i < brush_model_count; ++i) {
+		if (brush_models[i]->numtextures) {
+			position = R_BrushModelPopulateVBO(brush_models[i], buffer, position);
 		}
 	}
 
@@ -279,8 +364,15 @@ void R_BrushModelDrawEntity(entity_t *e)
 	qbool polygonOffset = gl_brush_polygonoffset.value > 0 && Ruleset_AllowPolygonOffset(e);
 
 	clmodel = e->model;
-	if (!clmodel->nummodelsurfaces) {
+	if (!clmodel->nummodelsurfaces || !clmodel->numtextures) {
 		return;
+	}
+
+	// CSQC can register a model during rendering, after the frame's upload.
+	for (k = prepared_count; k < brush_model_count; ++k) {
+		if (brush_models[k] == clmodel) {
+			return;
+		}
 	}
 
 	model_scale = R_EntityScale(e);

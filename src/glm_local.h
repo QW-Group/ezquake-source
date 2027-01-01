@@ -3,6 +3,7 @@
 #define EZQUAKE_GLM_LOCAL_HEADER
 
 void GLM_BuildCommonTextureArrays(qbool vid_restart);
+void GLM_BuildLateTextureArrays(struct model_s **models, int count);
 void GLM_Shutdown(r_shutdown_mode_t mode);
 
 // Reference cvars for 3D views...

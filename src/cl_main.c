@@ -3053,6 +3053,7 @@ void CL_Frame(double time)
 
 	VID_ReloadCheck();
 
+	R_BrushModelBuffersFrame();
 	R_AliasModelBuffersFrame();
 
 	R_ParticleFrame();

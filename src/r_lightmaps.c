@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "r_local.h"
 #include "r_texture.h"
 #include "r_lightmaps.h"
+#include "r_brushmodel.h"
 #include "r_lighting.h"
 #include "r_buffers.h"
 #include "r_framestats.h"
@@ -210,7 +211,7 @@ static void R_AddDynamicLights(msurface_t *surf)
 }
 
 //Combine and scale multiple lightmaps into the 8.8 format in blocklights
-static void R_BuildLightMap(msurface_t *surf, byte *dest, int stride, uint32_t flags)
+static void R_BuildLightMap(msurface_t *surf, byte *dest, int stride, uint32_t flags, qbool use_world_styles)
 {
 	int smax, tmax, i, j, size, blocksize, maps;
 	unsigned scale, *bl;
@@ -242,7 +243,7 @@ static void R_BuildLightMap(msurface_t *surf, byte *dest, int stride, uint32_t f
 	if (flags & MOD_HDRLIGHTING) {
 		uint32_t *lightmap = (uint32_t *)surf->samples;
 		for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++) {
-			scale = d_lightstylevalue[surf->styles[maps]];
+			scale = use_world_styles ? d_lightstylevalue[surf->styles[maps]] : LIGHTSTYLE_NORMAL;
 			surf->cached_light[maps] = scale;	// 8.8 fraction
 			// a face with styles can have light offset -1, and so no samples
 			if (!lightmap) {
@@ -264,7 +265,7 @@ static void R_BuildLightMap(msurface_t *surf, byte *dest, int stride, uint32_t f
 	} else {
 		byte *lightmap = surf->samples;
 		for (maps = 0; maps < MAXLIGHTMAPS && surf->styles[maps] != 255; maps++) {
-			scale = d_lightstylevalue[surf->styles[maps]];
+			scale = use_world_styles ? d_lightstylevalue[surf->styles[maps]] : LIGHTSTYLE_NORMAL;
 			surf->cached_light[maps] = scale;	// 8.8 fraction
 
 			if (!fullbright && lightmap) {
@@ -415,7 +416,7 @@ void R_RenderDynamicLightmaps(msurface_t *fa, qbool world)
 		theRect->h = fa->light_t - theRect->t + tmax;
 	}
 	base = lm->rawdata + (fa->light_t * LIGHTMAP_WIDTH + fa->light_s) * 4;
-	R_BuildLightMap (fa, base, LIGHTMAP_WIDTH * 4, world ? cl.worldmodel->flags : 0);
+	R_BuildLightMap(fa, base, LIGHTMAP_WIDTH * 4, world ? cl.worldmodel->flags : 0, true);
 }
 
 void R_LightmapFrameInit(void)
@@ -880,7 +881,9 @@ static void R_LightmapCreateForSurface(msurface_t *surf, int surfnum, uint32_t f
 
 	base = lm->rawdata + (surf->light_t * LIGHTMAP_WIDTH + surf->light_s) * 4;
 	numdlights = 0;
-	R_BuildLightMap(surf, base, LIGHTMAP_WIDTH * 4, flags);
+	// External BSPs keep their initial lightmaps. Don't freeze the world's
+	// current lightstyle phase into them on late precache or video restart.
+	R_BuildLightMap(surf, base, LIGHTMAP_WIDTH * 4, flags, surfnum >= 0);
 }
 
 static int R_LightmapSurfaceSortFunction(const void* lhs_, const void* rhs_)
@@ -913,12 +916,9 @@ static int R_LightmapSurfaceSortFunction(const void* lhs_, const void* rhs_)
 	}
 }
 
-//Builds the lightmap texture with all the surfaces from all brush models
-//Only called when map is initially loaded
-void R_BuildLightmaps(void)
+static void R_ResetLightmaps(void)
 {
-	int i, j, t;
-	model_t	*m;
+	int i;
 
 	if (lightmaps) {
 		for (i = 0; i < lightmap_array_size; ++i) {
@@ -940,10 +940,21 @@ void R_BuildLightmaps(void)
 	gl_invlightmaps = R_UseImmediateOpenGL();
 
 	r_framecount = 1;		// no dlightcache
-	for (j = 1; j < MAX_MODELS; j++) {
-		if (!(m = cl.model_precache[j])) {
-			break;
-		}
+}
+
+// Late models use the remaining atlas space without moving the world's lightmaps.
+void R_BuildLightmaps(model_t **models, int count, qbool append)
+{
+	int i, j, t;
+	unsigned int first = append ? last_lightmap_updated : 0;
+	unsigned int old_size = lightmap_array_size;
+
+	if (!append) {
+		R_ResetLightmaps();
+	}
+	for (j = 0; j < count; j++) {
+		model_t *m = models[j];
+
 		if (m->name[0] == '*') {
 			continue;
 		}
@@ -1027,10 +1038,16 @@ void R_BuildLightmaps(void)
 		}
 	}
 
-	// upload all lightmaps that were filled
-	renderer.CreateLightmapTextures();
-
-	for (i = 0; i < lightmap_array_size; i++) {
+	// Growing a texture array replaces its storage, including the old layers.
+	if (!append || old_size != lightmap_array_size) {
+		renderer.CreateLightmapTextures();
+		first = 0;
+	}
+	else if (R_UseModernOpenGL() && GL_Supported(R_SUPPORT_COMPUTE_SHADERS)) {
+		// Refresh compute inputs even if the new surfaces fit in existing layers.
+		renderer.CreateLightmapTextures();
+	}
+	for (i = first; i < lightmap_array_size; i++) {
 		if (!lightmaps[i].allocated[0]) {
 			break;		// not used anymore
 		}
@@ -1087,11 +1104,7 @@ void R_ForceReloadLightMaps(void)
 
 	Com_DPrintf("forcing of reloading all light maps!\n");
 
-	for (j = 1; j < MAX_MODELS; j++) {
-		if (!(m = cl.model_precache[j])) {
-			break;
-		}
-
+	for (j = 0; (m = R_BrushModelAt(j)); ++j) {
 		if (m->name[0] == '*') {
 			continue;
 		}
