@@ -879,7 +879,9 @@ static void SV_SendRDPrespawnPage(client_t *client, unsigned int cursor, unsigne
 	byte record_data[256];
 	sizebuf_t page, record;
 	char command[64];
-	int page_size = min(client->netchan.message.maxsize - 1, (int)sizeof(page_data));
+	/* Keep one byte spare and fit the empty svc_print (3 bytes) from SV_EndRedirect
+	 * in the same reliable message, otherwise it costs a separate round trip. */
+	int page_size = min(client->netchan.message.maxsize - 1 - 3, (int)sizeof(page_data));
 	qbool numbered = cursor >= sv.static_entity_count;
 	qbool floatcoords = (client->mvdprotocolextensions1 & MVD_PEXT1_FLOATCOORDS) != 0;
 	unsigned int end = sv.static_entity_count + (numbered ? sv.num_baseline_edicts : 0);
