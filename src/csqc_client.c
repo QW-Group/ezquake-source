@@ -9187,6 +9187,10 @@ void CSQC_Client_Disconnect(void)
 {
 	int i;
 
+	// An aborted scene skips the screen's restore. Do this before deferred
+	// teardown can return, while the prediction still belongs to this map.
+	V_RestorePlayer();
+
 	// #69 module statics hold model pointers that die with this map/module
 	// (CL_ClearState -> Host_ClearMemory frees the models right after this
 	// returns), so they are cleared even on the deferred-teardown path below.
