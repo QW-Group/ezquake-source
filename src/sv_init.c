@@ -697,8 +697,6 @@ void SV_SpawnServer(char *mapname, qbool devmap, char* entityfile, qbool loading
 			SV_Error ("CM_LoadMap: bad map");
 	}
 
-	sv.max_edicts = min(sv.max_edicts, SV_MapEdictCapacity(true));
-
 	SV_MVD_ConfigureMap();
 
 	sv.checkpvs = (byte *)Hunk_AllocName(CM_PVSRowBytes(), "checkpvs");

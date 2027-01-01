@@ -689,7 +689,8 @@ void PR2_InitProg(void)
 	pr_globals = (float *)pr_global_struct;
 	LoadFields();
 
-	sv.max_edicts = min(MAX_EDICTS, gamedata.maxentities);
+	// The mod owns the edict array and may provide fewer slots.
+	sv.max_edicts = min((int)sv_maxedicts.value, gamedata.maxentities);
 }
 
 #endif /* USE_PR2 */
