@@ -68,6 +68,7 @@ struct pr1vm_s {
 	int localstack_used;
 	dfunction_t *xfunction;
 	int xstatement;
+	qbool abort_call; // A builtin requested an early return to the current host caller.
 
 	// Builtin table, indexed by -first_statement.
 	int numbuiltins;

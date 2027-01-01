@@ -242,8 +242,8 @@ void PF_error (void)
 =================
 PF_objerror
  
-Dumps out self, then an error message.  The program is aborted and self is
-removed, but the level can continue.
+Report the error and abort this QuakeC call. Remove self unless it is
+the world or a reserved client slot.
  
 objerror(value)
 =================
@@ -257,9 +257,11 @@ void PF_objerror (void)
 	Con_Printf ("======OBJECT ERROR in %s:\n%s\n", PR1_GetString(PR1VM_Active()->xfunction->s_name), s);
 	ed = PROG_TO_EDICT(pr_global_struct->self);
 	ED_Print (ed);
-	ED_Free (ed);
+	if (NUM_FOR_EDICT(ed) > MAX_CLIENTS) {
+		ED_Free (ed);
+	}
 
-	SV_Error ("Program error (PF_objerror)");
+	PR1VM_Active()->abort_call = true;
 }
 
 
