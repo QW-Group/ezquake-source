@@ -313,7 +313,7 @@ qbool SV_CheckClientMapSupport(client_t *client)
 		return true;
 	}
 #endif
-	if (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) {
+	if (SV_UsesRD(client)) {
 		if (client->fteprotocolextensions & FTE_PEXT_TE_BULLET) {
 			return true;
 		}
@@ -598,7 +598,7 @@ static void Cmd_New_f (void)
 
 #if defined(FTE_PEXT_TE_BULLET) && defined(FTE_PEXT2_REPLACEMENTDELTAS)
 		/* Retain client capabilities, but announce the legacy profile without TE. */
-		if (!(sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)) {
+		if (!SV_UsesRD(sv_client)) {
 			ext &= ~FTE_PEXT_TE_BULLET;
 		}
 #elif defined(FTE_PEXT_TE_BULLET)
@@ -935,7 +935,7 @@ static void Cmd_PreSpawn_f (void)
 	unsigned int check;
 	unsigned int signon_end = sv.num_signon_buffers + sv.static_entity_count + sv.num_baseline_edicts;
 	unsigned int prespawn_end = signon_end;
-	qbool rd = (sv_client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) != 0;
+	qbool rd = SV_UsesRD(sv_client);
 	char *command;
 	int i, j;
 

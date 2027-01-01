@@ -1259,7 +1259,7 @@ static void OnChange_demo_format(cvar_t *var, char *value, qbool *cancel)
 /* Buffered output uses the format declared by its current recording epoch. */
 qbool SV_MVD_UsesRD(void)
 {
-	return (demo.recorder.fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) != 0;
+	return SV_UsesRD(&demo.recorder);
 }
 
 /* Flush queued metadata at the current clock without replaying pause time. */

@@ -518,9 +518,14 @@ typedef struct client_s
 	} safestrafe;
 } client_t;
 
+static inline qbool SV_UsesRD(const client_t *client)
+{
+	return (client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS) != 0;
+}
+
 static inline qbool SV_UsesClassicLimits(const client_t *client)
 {
-	return !(client->fteprotocolextensions2 & FTE_PEXT2_REPLACEMENTDELTAS)
+	return !SV_UsesRD(client)
 		&& (client->fteprotocolextensions & SV_PEXT_EXTENDED_LIMITS) != SV_PEXT_EXTENDED_LIMITS;
 }
 
