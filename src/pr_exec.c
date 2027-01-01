@@ -1145,6 +1145,15 @@ void PR1VM_ExecuteProgram (pr1vm_t *vm, func_t fnum)
 					PR_RunError("Bad builtin call number %d", i);
 				}
 				vm->builtins[i] ();
+				if (vm->abort_call) {
+					// objerror can occur inside a nested call from the engine.
+					vm->abort_call = false;
+					while (vm->depth > exitdepth) {
+						vm->xstatement = PR1VM_LeaveFunction(vm);
+					}
+					memset(&vm->globals[OFS_RETURN], 0, 3 * sizeof(float));
+					goto done;
+				}
 				// A builtin can make the host drop the abort target of the
 				// VM it is running in (a disconnect that returns here instead
 				// of leaving through Host_Abort). The module is finished then:
@@ -1168,23 +1177,7 @@ void PR1VM_ExecuteProgram (pr1vm_t *vm, func_t fnum)
 
 			s = PR1VM_LeaveFunction (vm);
 			if (vm->depth == exitdepth)
-			{
-				// Detach: restore the classic pr_globals and the active instance.
-				pr_globals = saved_prglobals;
-				g_active = saved_active;
-				if (saved_context) {
-					vm->context_saved = false;
-					vm->context_prev_globals = NULL;
-					vm->context_prev_active = NULL;
-				}
-				if (owns_abort) {
-					vm->abortbuf = NULL;
-				}
-				if (exitdepth == 0 && vm->host_postcall) {
-					vm->host_postcall(vm);
-				}
-				return;
-			}
+				goto done;
 			break;
 
 		case OP_STATE:
@@ -1208,6 +1201,21 @@ void PR1VM_ExecuteProgram (pr1vm_t *vm, func_t fnum)
 		}
 	}
 
+done:
+	// Detach: restore the classic pr_globals and the active instance.
+	pr_globals = saved_prglobals;
+	g_active = saved_active;
+	if (saved_context) {
+		vm->context_saved = false;
+		vm->context_prev_globals = NULL;
+		vm->context_prev_active = NULL;
+	}
+	if (owns_abort) {
+		vm->abortbuf = NULL;
+	}
+	if (exitdepth == 0 && vm->host_postcall) {
+		vm->host_postcall(vm);
+	}
 }
 
 #ifndef CLIENTONLY
