@@ -211,7 +211,8 @@ void CL_Autotrack_f(void);
 const char* bandwidth_enum[] = { 
 	"Modem (33k)", "3800", "Modem (56k)", "5670", 
 	"ISDN (112k)", "9856", "Cable (128k)", "14336",
-	"ADSL (> 256k)", "30000" };
+	"ADSL (> 256k)", "30000",
+	"100 kB/s", "100000", "300 kB/s", "300000" };
 
 const char* cl_c2sImpulseBackup_enum[] = {
 	"Perfect", "0", "Low", "2", "Medium", "4",

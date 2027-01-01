@@ -17335,8 +17335,8 @@
       ]
     },
     "rate": {
-      "default": "25000",
-      "desc": "Sets the maximum amount of bytes per second that the server should send to the client.",
+      "default": "300000",
+      "desc": "Requests a maximum receive rate in bytes per second. The server may apply a lower limit.",
       "group-id": "37",
       "type": "float"
     },
