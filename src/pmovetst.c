@@ -115,14 +115,24 @@ qbool PM_TestPlayerPosition (vec3_t pos)
 {
 	int       i;
 	physent_t *pe;
-	vec3_t    mins, maxs, offset, test;
+	vec3_t    mins, maxs, offset, test, tracemins, tracemaxs;
 	hull_t    *hull;
+
+	PM_TraceBounds(pos, pos, tracemins, tracemaxs);
 
 	for (i = 0; i < pmove.numphysent; i++) {
 		pe = &pmove.physents[i];
 		// get the clipping hull
 		if (pe->model) {
 			hull = CM_ModelHullForSize(pe->model, player_mins, player_maxs);
+
+			// a hull can be solid outside its model's bounds, so skip what PM_PlayerTrace skips
+			VectorSubtract(hull->clip_maxs, hull->clip_mins, maxs);
+			VectorAdd(player_mins, maxs, maxs);
+			if (i > 0 && PM_CullTraceBox(tracemins, tracemaxs, pe->origin, pe->model->mins, pe->model->maxs, player_mins, maxs)) {
+				continue;
+			}
+
 			VectorSubtract(hull->clip_mins, player_mins, offset);
 			VectorAdd(offset, pe->origin, offset);
 		}
