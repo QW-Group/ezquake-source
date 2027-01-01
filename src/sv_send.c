@@ -1656,6 +1656,14 @@ void SV_SendClientDatagram (client_t *client, int client_num)
 		SV_CSQC_DroppedPacket(client, sequence);
 #endif
 	}
+	else if (!client->qtv_userlist_ready) {
+		// A large reliable viewer list can crowd out svc_setangle on the first frame.
+		// Queue it for the next packet. The client keeps the list across map changes.
+		client->qtv_userlist_ready = true;
+		if (*Info_Get(&client->_userinfo_ctx_, "qul") == '1') {
+			QTV_Client_UserList(client);
+		}
+	}
 }
 
 /*
