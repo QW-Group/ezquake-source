@@ -972,6 +972,7 @@ void NQD_SetSpectatorFlags (void);
 // cl_demo.c
 #define MAX_PLAYDEMO_PATH (MAX_OSPATH - 4) // Leave room for alternate extensions.
 qbool CL_GetDemoMessage (void);
+qbool CL_DemoHasNextMap(void);
 void CL_WriteSetDemoMessage (void);
 void CL_WriteDemoCmd (usercmd_t *pcmd);
 void CL_WriteDemoMessage (sizebuf_t *msg);

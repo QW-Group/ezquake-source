@@ -1262,6 +1262,7 @@ void CL_FinishDownload(void)
 void CL_ParseDownload (void)
 {
 	int size, percent;
+	qbool qtv_download = cls.mvdplayback == QTV_PLAYBACK && (cls.qtv_ezquake_ext & QTV_EZQUAKE_EXT_DOWNLOAD);
 
 	double current = Sys_DoubleTime();
 	static double time = 0;
@@ -1275,12 +1276,17 @@ void CL_ParseDownload (void)
 	}
 	#endif // PFTE_PEXT_CHUNKEDDOWNLOADS
 
-	if (cls.downloadmethod != DL_QW)
-		Host_Error("cls.downloadmethod != DL_QW\n");
-
-	// Read the data
 	size = MSG_ReadShort ();
 	percent = MSG_ReadByte ();
+
+	// A QTV recording can include download replies from the next map's signon.
+	if (cls.demoplayback && !qtv_download) {
+		MSG_ReadSkip(size);
+		return;
+	}
+
+	if (cls.downloadmethod != DL_QW)
+		Host_Error("cls.downloadmethod != DL_QW\n");
 
 	s += size;
 	if (current - time > 1) 
@@ -1288,26 +1294,6 @@ void CL_ParseDownload (void)
 		cls.downloadrate = s / (1024 * (current - time));
 		time = current;
 		s = 0;
-	}
-
-	if (cls.demoplayback) 
-	{
-		qbool skip_download = true;
-
-		// Skip download data in demo playback, except during qtving which support download.
-
-		if (cls.mvdplayback == QTV_PLAYBACK)
-		{
-			if (cls.qtv_ezquake_ext & QTV_EZQUAKE_EXT_DOWNLOAD)
-				skip_download = false;
-		}
-
-		if (skip_download)
-		{
-			if (size > 0)
-				msg_readcount += size;
-			return;
-		}
 	}
 
 	if (size == -1)	
@@ -4224,19 +4210,12 @@ void CL_ParseServerMessage (void)
 						break;
 					}
 
-					if (cls.mvdplayback == MVD_FILE_PLAYBACK) {
-						// MVD playback, but not QTV stream.
-						// We still have some data, so lets try ignore disconnect since it probably multy map MVD.
-						int ms;
-
-						if (Demo_BufferSize(&ms)) {
-							if (net_message.cursize > msg_readcount && strcmp(s = MSG_ReadString(), "EndOfDemo")) {
-								Com_Printf("WARNING: Non-standard disconnect message in MVD '%s'\n", s);
-							}
-
-							Com_DPrintf("Ignoring Server disconnect\n");
-							break;
+					if (cls.mvdplayback == MVD_FILE_PLAYBACK && CL_DemoHasNextMap()) {
+						if (net_message.cursize > msg_readcount && strcmp(s = MSG_ReadString(), "EndOfDemo")) {
+							Com_Printf("WARNING: Non-standard disconnect message in MVD '%s'\n", s);
 						}
+						Com_DPrintf("Ignoring Server disconnect\n");
+						break;
 					}
 
 					if (cls.state == ca_connected) 
