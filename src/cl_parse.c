@@ -4224,19 +4224,12 @@ void CL_ParseServerMessage (void)
 						break;
 					}
 
-					if (cls.mvdplayback == MVD_FILE_PLAYBACK) {
-						// MVD playback, but not QTV stream.
-						// We still have some data, so lets try ignore disconnect since it probably multy map MVD.
-						int ms;
-
-						if (Demo_BufferSize(&ms)) {
-							if (net_message.cursize > msg_readcount && strcmp(s = MSG_ReadString(), "EndOfDemo")) {
-								Com_Printf("WARNING: Non-standard disconnect message in MVD '%s'\n", s);
-							}
-
-							Com_DPrintf("Ignoring Server disconnect\n");
-							break;
+					if (cls.mvdplayback == MVD_FILE_PLAYBACK && CL_DemoHasNextMap()) {
+						if (net_message.cursize > msg_readcount && strcmp(s = MSG_ReadString(), "EndOfDemo")) {
+							Com_Printf("WARNING: Non-standard disconnect message in MVD '%s'\n", s);
 						}
+						Com_DPrintf("Ignoring Server disconnect\n");
+						break;
 					}
 
 					if (cls.state == ca_connected) 

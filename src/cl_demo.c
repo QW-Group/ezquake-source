@@ -1812,6 +1812,44 @@ int CL_Demo_Read(void *buf, int size, qbool peek)
 	return need;
 }
 
+// A saved QTV stream can contain EndOfDemo between maps. Look for the next
+// signon without consuming the timing records or reading an appended ZIP as MVD.
+qbool CL_DemoHasNextMap(void)
+{
+	int64_t pos = VFS_TELL(playbackfile);
+	byte header[2], cmd;
+	qbool found = false;
+
+	while (VFS_ReadExact(playbackfile, header, sizeof(header))) {
+		int type = header[1] & dem_mask;
+		int size;
+
+		if (type == dem_set) {
+			if (VFS_SEEK(playbackfile, 8, SEEK_CUR)) { // Two sequence numbers.
+				break;
+			}
+			continue;
+		}
+		if (type != dem_all && type != dem_read) {
+			break;
+		}
+		if (!VFS_ReadExact(playbackfile, &size, sizeof(size))) {
+			break;
+		}
+		size = LittleLong(size);
+		if (!size) {
+			continue; // Empty delay packet.
+		}
+		// Require a complete packet with room for svc_serverdata and its protocol number.
+		found = size >= 5 && size <= net_message.maxsize
+			&& size <= VFS_GETLEN(playbackfile) - VFS_TELL(playbackfile)
+			&& VFS_ReadExact(playbackfile, &cmd, 1) && cmd == svc_serverdata;
+		break;
+	}
+
+	return !VFS_SEEK(playbackfile, pos, SEEK_SET) && found;
+}
+
 // pb_ensure handles memory-mapped demos before reading the stream.
 static int pb_raw_read(void *buf, int size)
 {
