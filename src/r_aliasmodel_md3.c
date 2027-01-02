@@ -252,8 +252,8 @@ static const char *Mod_MD3Validate(const byte *buffer, int filesize)
 		return "is truncated";
 	}
 
-	// GLM_MakeAlias3DisplayLists stores three vertices per triangle and frame,
-	// and buffers.Create takes the size of that vertex buffer as an int
+	// Bound the worst case of three distinct vertices per triangle and frame.
+	// This also bounds the expanded scratch pose and the one set of uint32_t indices.
 	max_triangles = (int)(INT_MAX / sizeof(vbo_model_vert_t) / 3 / numframes);
 
 	ofs = LittleLong(header->ofsSurfaces);

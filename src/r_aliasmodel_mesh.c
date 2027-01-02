@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gl_model.h"
 #include "r_local.h"
 #include "r_aliasmodel.h"
+#include "r_vao.h"
 #include "glsl/constants.glsl"
 
 #ifdef RENDERER_OPTION_MODERN_OPENGL
@@ -208,30 +209,26 @@ static void R_ImportSpriteCoordsToVBO(vbo_model_vert_t* verts)
 	verts[3].flags = 3;
 }
 
-static void R_ImportModelToVBO(model_t* mod, int* position)
+static qbool R_IsAliasModel(const model_t* mod)
 {
-	if (!mod) {
+	return mod && (mod->type == mod_alias || mod->type == mod_alias3);
+}
+
+static void R_ImportModelToVBO(model_t* mod)
+{
+	if (!R_IsAliasModel(mod) || !mod->temp_vbo_buffer) {
 		return;
 	}
 
-	if (mod->type == mod_sprite || mod->type == mod_brush) {
-		mod->vbo_start = 0;
-		return;
-	}
-	if (mod->type != mod_alias && mod->type != mod_alias3) {
-		return;
-	}
-
-	if (mod->temp_vbo_buffer) {
-		if (mod->vertsInVBO > 0) {
-			buffers.UpdateSection(r_buffer_aliasmodel_vertex_data, *position * sizeof(vbo_model_vert_t),
-				mod->vertsInVBO * sizeof(vbo_model_vert_t), mod->temp_vbo_buffer);
+	if (mod->vertsInVBO > 0) {
+		buffers.UpdateSection(r_buffer_aliasmodel_vertex_data, mod->vbo_start * sizeof(vbo_model_vert_t),
+			mod->vertsInVBO * sizeof(vbo_model_vert_t), mod->temp_vbo_buffer);
+		if (mod->type == mod_alias3) {
+			buffers.UpdateSection(r_buffer_aliasmodel_index_data, mod->vbo_index_start * sizeof(uint32_t),
+				mod->indexesInVBO * sizeof(uint32_t), MD3_TempIndexes(mod));
 		}
-		mod->vbo_start = *position;
-		mod->vbo_build = alias_buffers_build;
-		Q_free(mod->temp_vbo_buffer);
 	}
-	*position += mod->vertsInVBO;
+	Q_free(mod->temp_vbo_buffer);
 }
 
 // Alias models loaded outside the map's model lists, which every build of the alias model buffers takes too.
@@ -246,12 +243,12 @@ static int kept_model_count;
 static int kept_model_size;
 static qbool alias_buffers_outdated; // the map's model lists gained an alias model since the last build
 
-// Fails only for a model that is not an alias model
+// Menu scenes only draw MDL, while CSQC may also load MD3 view models.
 qbool R_KeepAliasModel(model_t *mod, r_alias_keeper_t keeper)
 {
 	int i;
 
-	if (!mod || mod->type != mod_alias) {
+	if (!R_IsAliasModel(mod) || (keeper == r_alias_keeper_menu && mod->type != mod_alias)) {
 		return false;
 	}
 	for (i = 0; i < kept_model_count; ++i) {
@@ -300,7 +297,7 @@ model_t *R_KeptAliasModel(int i)
 // The map's model lists gained a model after the alias model buffers were built
 void R_AliasModelListedLate(model_t *mod)
 {
-	if (mod && mod->type == mod_alias) {
+	if (R_IsAliasModel(mod)) {
 		alias_buffers_outdated = true;
 	}
 }
@@ -308,11 +305,13 @@ void R_AliasModelListedLate(model_t *mod)
 // Whether the vertices of an alias model are where its draws read them from
 qbool R_AliasModelInBuffers(model_t *mod)
 {
-	if (!buffers.supported || !mod || !(mod->cached_data || Mod_ForNameTolerant(mod->name, false)) || mod->type != mod_alias) {
+	if (!buffers.supported || !mod || !(mod->cached_data || Mod_ForNameTolerant(mod->name, false)) || !R_IsAliasModel(mod)) {
 		return false;
 	}
 	if (R_GLSLAliasModelRendering()) {
-		return mod->vbo_build == alias_buffers_build && !mod->temp_vbo_buffer && R_BufferReferenceIsValid(r_buffer_aliasmodel_vertex_data);
+		return mod->vbo_build == alias_buffers_build && !mod->temp_vbo_buffer &&
+			R_BufferReferenceIsValid(r_buffer_aliasmodel_vertex_data) &&
+			(mod->type != mod_alias3 || R_BufferReferenceIsValid(r_buffer_aliasmodel_index_data));
 	}
 	// lerped from the model's own vertices into a pose buffer that grows as needed
 	return true;
@@ -331,7 +330,7 @@ void R_AliasModelBuffersFrame(void)
 	for (i = 0; i < kept_model_count && !alias_buffers_outdated; ++i) {
 		model_t *mod = R_KeptAliasModel(i);
 
-		if (mod && mod->type == mod_alias && !R_AliasModelInBuffers(mod)) {
+		if (R_IsAliasModel(mod) && mod->vertsInVBO && !R_AliasModelInBuffers(mod)) {
 			alias_buffers_outdated = true;
 		}
 	}
@@ -350,23 +349,40 @@ void R_AliasModelBuffersFrame(void)
 	Com_DPrintf("Alias model buffers built again in %.1f ms\n", (Sys_DoubleTime() - start) * 1000);
 }
 
-// Adds the vertices of an alias model to the length of the vertex buffer,
-// which must fit in the int size in bytes that buffers.Create takes
-static void R_AddAliasModelVertices(const model_t *mod, int *vbo_length)
+// Reserve each model once, even when it occurs in several precache lists.
+// Both buffer sizes must fit in the int byte count taken by buffers.Create.
+static void R_ReserveAliasModel(model_t* mod, int* vertices, int* indexes)
 {
-	if (mod && (mod->type == mod_alias || mod->type == mod_alias3)) {
-		if (mod->vertsInVBO > INT_MAX / (int)sizeof(vbo_model_vert_t) - *vbo_length) {
-			Host_Error("R_CreateAliasModelVBO: vertex buffer too large to add %s", mod->name);
+	if (!mod) {
+		return;
+	}
+	if (mod->type == mod_sprite || mod->type == mod_brush) {
+		mod->vbo_start = 0;
+		return;
+	}
+	if (!R_IsAliasModel(mod) || !mod->temp_vbo_buffer || mod->vbo_build == alias_buffers_build) {
+		return;
+	}
+	if (mod->vertsInVBO > INT_MAX / (int)sizeof(vbo_model_vert_t) - *vertices) {
+		Host_Error("R_CreateAliasModelVBO: vertex buffer too large to add %s", mod->name);
+	}
+	mod->vbo_start = *vertices;
+	mod->vbo_build = alias_buffers_build;
+	*vertices += mod->vertsInVBO;
+
+	if (mod->type == mod_alias3) {
+		if (mod->indexesInVBO > INT_MAX / (int)sizeof(uint32_t) - *indexes) {
+			Host_Error("R_CreateAliasModelVBO: index buffer too large to add %s", mod->name);
 		}
-		*vbo_length += mod->vertsInVBO;
+		mod->vbo_index_start = *indexes;
+		*indexes += mod->indexesInVBO;
 	}
 }
 
 void R_CreateAliasModelVBO(void)
 {
 	vbo_model_vert_t sprite[4] = { 0 };
-	int new_vbo_position = ARRAY_LEN(sprite);
-	int required_vbo_length = ARRAY_LEN(sprite);
+	int vertices = ARRAY_LEN(sprite), indexes = 0;
 	int i;
 
 #ifdef RENDERER_OPTION_CLASSIC_OPENGL
@@ -377,52 +393,60 @@ void R_CreateAliasModelVBO(void)
 	}
 #endif
 
+	++alias_buffers_build;
 	for (i = 1; i < MAX_MODELS; ++i) {
-		R_AddAliasModelVertices(cl.model_precache[i], &required_vbo_length);
+		R_ReserveAliasModel(cl.model_precache[i], &vertices, &indexes);
 	}
 
 	for (i = 0; i < MAX_VWEP_MODELS; i++) {
-		R_AddAliasModelVertices(cl.vw_model_precache[i], &required_vbo_length);
+		R_ReserveAliasModel(cl.vw_model_precache[i], &vertices, &indexes);
 	}
 
 	// custom models are explicitly loaded by client, not notified by server
 	for (i = 0; i < custom_model_count; ++i) {
-		R_AddAliasModelVertices(Mod_CustomModel(i, false), &required_vbo_length);
+		R_ReserveAliasModel(Mod_CustomModel(i, false), &vertices, &indexes);
 	}
 
 	for (i = 0; i < kept_model_count; ++i) {
-		R_AddAliasModelVertices(R_KeptAliasModel(i), &required_vbo_length);
+		R_ReserveAliasModel(R_KeptAliasModel(i), &vertices, &indexes);
 	}
-	++alias_buffers_build;
 	alias_buffers_outdated = false;
 
 	// Upload each model directly so we never need a second copy of all poses.
 	buffers.Create(r_buffer_aliasmodel_vertex_data, buffertype_vertex, "aliasmodel-vertex-data",
-		required_vbo_length * sizeof(vbo_model_vert_t), NULL, bufferusage_reuse_many_frames);
-	R_ImportSpriteCoordsToVBO(sprite);
-	buffers.UpdateSection(r_buffer_aliasmodel_vertex_data, 0, sizeof(sprite), sprite);
+		vertices * sizeof(vbo_model_vert_t), NULL, bufferusage_reuse_many_frames);
 
-	for (i = 1; i < MAX_MODELS; ++i) {
-		R_ImportModelToVBO(cl.model_precache[i], &new_vbo_position);
-	}
-
-	for (i = 0; i < MAX_VWEP_MODELS; i++) {
-		R_ImportModelToVBO(cl.vw_model_precache[i], &new_vbo_position);
-	}
-
-	for (i = 0; i < custom_model_count; ++i) {
-		R_ImportModelToVBO(Mod_CustomModel(i, false), &new_vbo_position);
-	}
-
-	for (i = 0; i < kept_model_count; ++i) {
-		R_ImportModelToVBO(R_KeptAliasModel(i), &new_vbo_position);
-	}
-
+	// Element buffer bindings belong to the VAO, including during upload.
+	R_BindVertexArray(vao_none);
 #ifdef RENDERER_OPTION_MODERN_OPENGL
 	if (R_UseModernOpenGL()) {
 		GLM_CreateAliasModelVAO();
 	}
 #endif
+	if (indexes) {
+		buffers.Create(r_buffer_aliasmodel_index_data, buffertype_index, "aliasmodel-index-data",
+			indexes * sizeof(uint32_t), NULL, bufferusage_reuse_many_frames);
+	}
+	R_ImportSpriteCoordsToVBO(sprite);
+	buffers.UpdateSection(r_buffer_aliasmodel_vertex_data, 0, sizeof(sprite), sprite);
+
+	for (i = 1; i < MAX_MODELS; ++i) {
+		R_ImportModelToVBO(cl.model_precache[i]);
+	}
+
+	for (i = 0; i < MAX_VWEP_MODELS; i++) {
+		R_ImportModelToVBO(cl.vw_model_precache[i]);
+	}
+
+	for (i = 0; i < custom_model_count; ++i) {
+		R_ImportModelToVBO(Mod_CustomModel(i, false));
+	}
+
+	for (i = 0; i < kept_model_count; ++i) {
+		R_ImportModelToVBO(R_KeptAliasModel(i));
+	}
+
+	R_BindVertexArray(vao_none);
 
 #ifdef RENDERER_OPTION_CLASSIC_OPENGL
 	if (R_UseImmediateOpenGL()) {

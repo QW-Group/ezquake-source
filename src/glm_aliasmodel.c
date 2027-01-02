@@ -58,12 +58,13 @@ typedef enum aliasmodel_draw_type_s {
 	aliasmodel_draw_max
 } aliasmodel_draw_type_t;
 
-typedef struct DrawArraysIndirectCommand_s {
+typedef struct aliasmodel_command_s {
 	GLuint count;
 	GLuint instanceCount;
-	GLuint first;
+	GLuint first; // First vertex for arrays, first index for elements.
+	GLint baseVertex; // Negative for arrays until the indirect upload.
 	GLuint baseInstance;
-} DrawArraysIndirectCommand_t;
+} aliasmodel_command_t;
 
 // Material bindings for one draw call, allocated only for calls actually queued.
 typedef struct aliasmodel_material_call_s {
@@ -76,7 +77,7 @@ typedef struct aliasmodel_material_call_s {
 typedef struct aliasmodel_draw_data_s {
 	// Need to split standard & alpha model draws to cope with # of texture units available
 	//   Outlines & shells are easier as they have 0 & 1 textures respectively
-	DrawArraysIndirectCommand_t indirect_buffer[MAXIMUM_ALIASMODEL_DRAWCALLS];
+	aliasmodel_command_t indirect_buffer[MAXIMUM_ALIASMODEL_DRAWCALLS];
 	aliasmodel_material_call_t* calls; // Retained sampler tables, independent of world capacity.
 	int call_capacity;
 	int total_cmds;
@@ -280,7 +281,8 @@ void GLM_CreateAliasModelVAO(void)
 	GLM_ConfigureVertexAttribPointer(vao_aliasmodel, r_buffer_aliasmodel_vertex_data, 2, 3, GL_FLOAT, GL_FALSE, sizeof(vbo_model_vert_t), VBO_FIELDOFFSET(vbo_model_vert_t, normal), 0);
 	GLM_ConfigureVertexAttribIPointer(vao_aliasmodel, r_buffer_instance_number, 3, 1, GL_UNSIGNED_INT, sizeof(GLuint), 0, 1);
 
-	R_BindVertexArray(vao_none);
+	// Leave this VAO bound for the index upload, including builds with no MD3s.
+	R_BindVertexArrayElementBuffer(r_buffer_none);
 
 	{
 		GLint max_texels = 0;
@@ -347,11 +349,11 @@ static void GLM_NextAliasModelDrawCall(aliasmodel_draw_instructions_t* instr, qb
 	}
 }
 
-static void GLM_QueueDrawCall(aliasmodel_draw_type_t type, int vbo_start, int vbo_count, int instance)
+static void GLM_QueueDrawCall(aliasmodel_draw_type_t type, int vbo_start, int count, int firstIndex, int instance)
 {
 	int pos;
 	aliasmodel_draw_instructions_t* instr = &alias_batch->instructions[type];
-	DrawArraysIndirectCommand_t* indirect;
+	aliasmodel_command_t* indirect;
 
 	if (!instr->num_calls) {
 		GLM_NextAliasModelDrawCall(instr, false);
@@ -367,12 +369,13 @@ static void GLM_QueueDrawCall(aliasmodel_draw_type_t type, int vbo_start, int vb
 	indirect = &instr->indirect_buffer[pos];
 	indirect->instanceCount = 1;
 	indirect->baseInstance = instance;
-	indirect->first = vbo_start;
-	indirect->count = vbo_count;
+	indirect->first = firstIndex < 0 ? vbo_start : firstIndex;
+	indirect->baseVertex = firstIndex < 0 ? -1 : vbo_start;
+	indirect->count = count;
 }
 
 static void GLM_QueueAliasModelDrawImpl(
-	entity_t* ent, model_t* model, float* color, int vbo_start, int vbo_count, texture_ref texture,
+	entity_t* ent, model_t* model, float* color, int vbo_start, int count, int firstIndex, texture_ref texture,
 	int effects, float lerpFraction, int poseVertIndex2, qbool outline, int render_effects
 )
 {
@@ -465,17 +468,17 @@ static void GLM_QueueAliasModelDrawImpl(
 	}
 
 	// Add to queues
-	GLM_QueueDrawCall(type, vbo_start, vbo_count, alias_batch->count);
+	GLM_QueueDrawCall(type, vbo_start, count, firstIndex, alias_batch->count);
 	if (outline) {
-		GLM_QueueDrawCall(aliasmodel_draw_outlines, vbo_start, vbo_count, alias_batch->count);
+		GLM_QueueDrawCall(aliasmodel_draw_outlines, vbo_start, count, firstIndex, alias_batch->count);
 	}
 	if (shell) {
-		GLM_QueueDrawCall(shelltype, vbo_start, vbo_count, alias_batch->count);
+		GLM_QueueDrawCall(shelltype, vbo_start, count, firstIndex, alias_batch->count);
 	}
 	if((render_effects & RF_PLAYERMODEL) && (render_effects & RF_BEHINDWALL) &&
 	   (cls.demoplayback || cls.mvdplayback) && gl_spec_xray.value)
 	{
-		GLM_QueueDrawCall(aliasmodel_draw_outlines_spec, vbo_start, vbo_count, alias_batch->count);
+		GLM_QueueDrawCall(aliasmodel_draw_outlines_spec, vbo_start, count, firstIndex, alias_batch->count);
 	}
 
 	alias_batch->count++;
@@ -483,7 +486,7 @@ static void GLM_QueueAliasModelDrawImpl(
 
 // Called for .mdl & .md3
 void GLM_DrawAliasModelFrame(
-	entity_t* ent, model_t* model, int poseVertIndex, int poseVertIndex2, int vertsPerPose,
+	entity_t* ent, model_t* model, int poseVertIndex, int poseVertIndex2, int count, int firstIndex,
 	texture_ref texture, qbool outline, int effects, int render_effects, float lerp_fraction
 )
 {
@@ -508,7 +511,7 @@ void GLM_DrawAliasModelFrame(
 	}
 
 	GLM_QueueAliasModelDrawImpl(
-		ent, model, color, poseVertIndex, vertsPerPose,
+		ent, model, color, poseVertIndex, count, firstIndex,
 		texture, effects, lerp_fraction, poseVertIndex2, outline, render_effects
 	);
 }
@@ -525,7 +528,7 @@ void GLM_DrawAliasFrame(
 	int nextVertIndex = model->vbo_start + pose2 * paliashdr->vertsPerPose;
 
 	GLM_DrawAliasModelFrame(
-		ent, model, vertIndex, nextVertIndex, paliashdr->vertsPerPose,
+		ent, model, vertIndex, nextVertIndex, paliashdr->vertsPerPose, -1,
 		texture, outline, effects, render_effects, lerpfrac
 	);
 }
@@ -600,7 +603,16 @@ void GLM_PrepareAliasModelBatches(void)
 				aliasmodel_draw_instructions_t* instr = &batch->instructions[i];
 
 				if (instr->total_cmds) {
-					memcpy(alias_indirect_upload + instr->indirect_buffer_offset, instr->indirect_buffer, sizeof(instr->indirect_buffer[0]) * instr->total_cmds);
+					aliasmodel_command_t* dst = (aliasmodel_command_t*)(alias_indirect_upload + instr->indirect_buffer_offset);
+					int j;
+
+					// DrawElementsIndirect uses all five words. DrawArraysIndirect reads baseInstance in the fourth.
+					for (j = 0; j < instr->total_cmds; ++j) {
+						dst[j] = instr->indirect_buffer[j];
+						if (dst[j].baseVertex < 0) {
+							dst[j].baseVertex = dst[j].baseInstance;
+						}
+					}
 				}
 			}
 		}
@@ -619,13 +631,14 @@ void GLM_PrepareAliasModelBatches(void)
 // attribute counting up from 0 (there's no base instance) picking each model in the run.
 static int GLM_DrawAliasModelsIndividually(aliasmodel_draw_instructions_t* instr, int cmd_start, int call_index, qbool bind_materials)
 {
-	DrawArraysIndirectCommand_t* cmds = &instr->indirect_buffer[cmd_start];
+	aliasmodel_command_t* cmds = &instr->indirect_buffer[cmd_start];
 	int num_cmds = instr->calls[call_index].num_cmds;
 	qbool sections = !GL_ShaderBindingsSupported();
 	int j, run;
 
 	for (j = 0; j < num_cmds; j += run) {
-		DrawArraysIndirectCommand_t* cmd = &cmds[j];
+		aliasmodel_command_t* cmd = &cmds[j];
+		qbool instanced = cmd->baseVertex >= 0 ? GL_DrawElementsInstancedBaseVertexAvailable() : GL_DrawArraysInstancedAvailable();
 		int model = cmd->baseInstance;
 		int section = 0;
 
@@ -637,10 +650,10 @@ static int GLM_DrawAliasModelsIndividually(aliasmodel_draw_instructions_t* instr
 			model -= section * MAX_ALIASMODEL_UNIFORM_BLOCK_MODELS;
 		}
 
-		for (run = 1; j + run < num_cmds && GL_DrawArraysInstancedAvailable(); ++run) {
-			DrawArraysIndirectCommand_t* next = &cmds[j + run];
+		for (run = 1; j + run < num_cmds && instanced; ++run) {
+			aliasmodel_command_t* next = &cmds[j + run];
 
-			if (next->first != cmd->first || next->count != cmd->count || next->baseInstance != cmd->baseInstance + run) {
+			if (next->first != cmd->first || next->baseVertex != cmd->baseVertex || next->count != cmd->count || next->baseInstance != cmd->baseInstance + run) {
 				break;
 			}
 			if (sections && next->baseInstance / MAX_ALIASMODEL_UNIFORM_BLOCK_MODELS != section) {
@@ -656,7 +669,17 @@ static int GLM_DrawAliasModelsIndividually(aliasmodel_draw_instructions_t* instr
 		}
 		R_ProgramUniform1i(r_program_uniform_aliasmodel_instanceOffset, model);
 
-		if (run > 1) {
+		if (cmd->baseVertex >= 0) {
+			void* indices = (void*)((uintptr_t)cmd->first * sizeof(uint32_t));
+
+			if (run > 1) {
+				GL_DrawElementsInstancedBaseVertex(GL_TRIANGLES, cmd->count, GL_UNSIGNED_INT, indices, run, cmd->baseVertex);
+			}
+			else {
+				GL_DrawElementsBaseVertex(GL_TRIANGLES, cmd->count, GL_UNSIGNED_INT, indices, cmd->baseVertex);
+			}
+		}
+		else if (run > 1) {
 			GL_DrawArraysInstanced(GL_TRIANGLES, cmd->first, cmd->count, run);
 		}
 		else {
@@ -670,6 +693,9 @@ static int GLM_DrawAliasModelsIndividually(aliasmodel_draw_instructions_t* instr
 // Draws the models queued in one call, returns the number of commands drawn
 static int GLM_DrawAliasModelCall(aliasmodel_draw_instructions_t* instr, int cmd_start, int call_index, uintptr_t extra_offset, qbool bind_materials)
 {
+	int limit = cmd_start + instr->calls[call_index].num_cmds;
+	int start, end;
+
 	if (GLM_AliasModelsDrawnIndividually()) {
 		return GLM_DrawAliasModelsIndividually(instr, cmd_start, call_index, bind_materials);
 	}
@@ -678,12 +704,22 @@ static int GLM_DrawAliasModelCall(aliasmodel_draw_instructions_t* instr, int cmd
 		renderer.TextureUnitMultiBind(TEXTURE_UNIT_MATERIAL, instr->calls[call_index].num_textures, instr->calls[call_index].textures);
 	}
 
-	GL_MultiDrawArraysIndirect(
-		GL_TRIANGLES,
-		(const void*)(uintptr_t)(instr->indirect_buffer_offset + extra_offset + cmd_start * sizeof(instr->indirect_buffer[0])),
-		instr->calls[call_index].num_cmds,
-		0
-	);
+	// Preserve draw order and the material table across mixed MDL and MD3 runs.
+	for (start = cmd_start; start < limit; start = end) {
+		qbool indexed = instr->indirect_buffer[start].baseVertex >= 0;
+		const void* offset = (const void*)(extra_offset + instr->indirect_buffer_offset + start * sizeof(aliasmodel_command_t));
+
+		end = start + 1;
+		while (end < limit && (instr->indirect_buffer[end].baseVertex >= 0) == indexed) {
+			++end;
+		}
+		if (indexed) {
+			GL_MultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, offset, end - start, sizeof(aliasmodel_command_t));
+		}
+		else {
+			GL_MultiDrawArraysIndirect(GL_TRIANGLES, offset, end - start, sizeof(aliasmodel_command_t));
+		}
+	}
 	return instr->calls[call_index].num_cmds;
 }
 

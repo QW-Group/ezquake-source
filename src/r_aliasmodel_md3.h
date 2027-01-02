@@ -128,6 +128,12 @@ typedef struct {
 	int numframes;
 } md3model_t;
 
+// CPU indices follow the compact poses and share their lifetime.
+static inline uint32_t* MD3_TempIndexes(const model_t* model)
+{
+	return (uint32_t*)((vbo_model_vert_t*)model->temp_vbo_buffer + model->vertsInVBO);
+}
+
 md3Surface_t* MD3_NextSurface(md3Surface_t* surf);
 md3Surface_t* MD3_FirstSurface(md3Header_t* header);
 md3St_t* MD3_SurfaceTextureCoords(md3Surface_t* surface);

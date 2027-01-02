@@ -41,11 +41,9 @@ void GLM_DrawAlias3Model(entity_t* ent, qbool outline, qbool additive_pass)
 	surfinf_t* surfaceInfo = MD3_ExtraSurfaceInfoForModel(md3Model);
 	md3Header_t* pHeader = MD3_HeaderForModel(md3Model);
 	md3Surface_t* surf;
-	int frame1, frame2, surfnum, vertsPerFrame = 0;
-
-	MD3_ForEachSurface(pHeader, surf, surfnum) {
-		vertsPerFrame += 3 * surf->numTriangles;
-	}
+	int frame1, frame2, surfnum;
+	int vertsPerFrame = mod->vertsInVBO / pHeader->numFrames;
+	int firstIndex = mod->vbo_index_start;
 
 	if (ent->skinnum >= 0 && ent->skinnum < pHeader->numSkins) {
 		surfaceInfo += ent->skinnum * pHeader->numSurfaces;
@@ -60,12 +58,14 @@ void GLM_DrawAlias3Model(entity_t* ent, qbool outline, qbool additive_pass)
 		// FIXME: hack for not reading different shader types
 		int extra_fx = ((mod->modhint & MOD_VMODEL) && surfnum >= 1 ? RF_ADDITIVEBLEND : 0);
 
+		if (!surf->numTriangles) {
+			continue;
+		}
 		GLM_DrawAliasModelFrame(
-			ent, mod, v1, v2, 3 * surf->numTriangles,
+			ent, mod, v1, v2, 3 * surf->numTriangles, firstIndex,
 			surfaceInfo[surfnum].texnum, outline, ent->effects, ent->renderfx | extra_fx, lerpfrac
 		);
-		v1 += 3 * surf->numTriangles;
-		v2 += 3 * surf->numTriangles;
+		firstIndex += 3 * surf->numTriangles;
 	}
 
 	R_PopModelviewMatrix(oldMatrix);

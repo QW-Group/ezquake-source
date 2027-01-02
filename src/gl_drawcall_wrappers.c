@@ -37,6 +37,7 @@ GL_StaticProcedureDeclaration(glMultiDrawArraysIndirect, "mode=%u, indirect=%p, 
 GL_StaticProcedureDeclaration(glMultiDrawElementsIndirect, "mode=%u, type=%u, indirect=%p, drawcount=%d, stride=%d", GLenum mode, GLenum type, const void* indirect, GLsizei drawcount, GLsizei stride)
 GL_StaticProcedureDeclaration(glDrawArraysInstancedBaseInstance, "mode=%u, first=%d, count=%d, primcount=%d, baseinstance=%u", GLenum mode, GLint first, GLsizei count, GLsizei primcount, GLuint baseinstance)
 GL_StaticProcedureDeclaration(glDrawElementsInstancedBaseInstance, "mode=%u, count=%d, type=%u, indices=%p, primcount=%d, baseinstance=%d", GLenum mode, GLsizei count, GLenum type, const void* indices, GLsizei primcount, GLuint baseinstance)
+GL_StaticProcedureDeclaration(glDrawElementsInstancedBaseVertex, "mode=%u, count=%d, type=%u, indices=%p, primcount=%d, basevertex=%d", GLenum mode, GLsizei count, GLenum type, GLvoid* indices, GLsizei primcount, GLint basevertex)
 GL_StaticProcedureDeclaration(glDrawElementsInstancedBaseVertexBaseInstance, "mode=%u, count=%d, type=%u, indices=%p, primcount=%d, basevertex=%d, baseinstance=%u", GLenum mode, GLsizei count, GLenum type, GLvoid* indices, GLsizei primcount, GLint basevertex, GLuint baseinstance)
 GL_StaticProcedureDeclaration(glDrawElementsIndirect, "mode=%u, type=%u, indirect=%p", GLenum mode, GLenum type, const void* indirect)
 GL_StaticProcedureDeclaration(glDrawArraysIndirect, "mode=%u, indirect=%p", GLenum mode, const void* indirect)
@@ -102,8 +103,10 @@ void GL_LoadDrawFunctions(void)
 
 	if (GL_VersionAtLeast(3, 2) || SDL_GL_ExtensionSupported("GL_ARB_draw_elements_base_vertex")) {
 		GL_LoadOptionalFunction(glDrawElementsBaseVertex);
+		GL_LoadOptionalFunction(glDrawElementsInstancedBaseVertex);
 	} else {
 		GL_InvalidateFunction(glDrawElementsBaseVertex);
+		GL_InvalidateFunction(glDrawElementsInstancedBaseVertex);
 	}
 
 	if (GL_VersionAtLeast(3, 1)) {
@@ -180,6 +183,18 @@ void GL_DrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, GLvoid* 
 qbool GL_DrawElementsBaseVertexAvailable(void)
 {
 	return GL_Available(glDrawElementsBaseVertex);
+}
+
+void GL_DrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum type, GLvoid* indices, GLsizei primcount, GLint basevertex)
+{
+	GL_Procedure(glDrawElementsInstancedBaseVertex, mode, count, type, indices, primcount, basevertex);
+	++frameStats.draw_calls;
+	frameStats.subdraw_calls += primcount;
+}
+
+qbool GL_DrawElementsInstancedBaseVertexAvailable(void)
+{
+	return GL_Available(glDrawElementsInstancedBaseVertex);
 }
 
 void GL_DrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei primcount)

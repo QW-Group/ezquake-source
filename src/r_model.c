@@ -178,6 +178,7 @@ void Mod_FreeAllCachedData(void)
 
 	for (i = 0, mod = mod_known; i < mod_numknown; i++, mod++) {
 		Q_free(mod->cached_data);
+		Q_free(mod->temp_vbo_buffer);
 	}
 }
 
