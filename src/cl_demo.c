@@ -1817,12 +1817,12 @@ int CL_Demo_Read(void *buf, int size, qbool peek)
 qbool CL_DemoHasNextMap(void)
 {
 	int64_t pos = VFS_TELL(playbackfile);
-	byte header[2], cmd;
+	byte header[2], packet[MSG_BUF_SIZE];
 	qbool found = false;
 
 	while (VFS_ReadExact(playbackfile, header, sizeof(header))) {
 		int type = header[1] & dem_mask;
-		int size;
+		int size, offset = 0;
 
 		if (type == dem_set) {
 			if (VFS_SEEK(playbackfile, 8, SEEK_CUR)) { // Two sequence numbers.
@@ -1837,16 +1837,28 @@ qbool CL_DemoHasNextMap(void)
 			break;
 		}
 		size = LittleLong(size);
-		if (!size) {
-			continue; // Empty delay packet.
+		if (size < 0 || size > (int)sizeof(packet) || !VFS_ReadExact(playbackfile, packet, size)) {
+			break;
 		}
-		// Require a complete packet with room for svc_serverdata and its protocol number.
-		found = size >= 5 && size <= net_message.maxsize
-			&& size <= VFS_GETLEN(playbackfile) - VFS_TELL(playbackfile)
-			&& VFS_ReadExact(playbackfile, &cmd, 1) && cmd == svc_serverdata;
-		break;
+
+		// FTE prefixes svc_serverdata with NUL-terminated metadata commands.
+		while (offset < size && packet[offset] == svc_stufftext) {
+			const byte *nul = memchr(packet + offset, 0, size - offset);
+
+			if (!nul) {
+				goto done;
+			}
+			offset = (int)(nul - packet) + 1;
+		}
+		// QTV messages and FTE's final player updates can follow EndOfDemo.
+		// Only a new serverdata command with a protocol number starts a map.
+		if (size - offset >= 5 && packet[offset] == svc_serverdata) {
+			found = true;
+			break;
+		}
 	}
 
+done:
 	return !VFS_SEEK(playbackfile, pos, SEEK_SET) && found;
 }
 
