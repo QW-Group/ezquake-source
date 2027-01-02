@@ -305,6 +305,9 @@ void CL_HTTP_Shutdown(void)
 		CL_HTTP_Free(r);
 	}
 	if (cl_http_multi) {
+#if LIBCURL_VERSION_NUM >= 0x081400
+		curl_multi_setopt(cl_http_multi, CURLMOPT_QUICK_EXIT, 1L); // from 8.20 on the resolver is the multi handle's
+#endif
 		curl_multi_cleanup(cl_http_multi);
 		cl_http_multi = NULL;
 	}
@@ -328,6 +331,11 @@ static qbool CL_HTTP_Setup(cl_http_t *r, const cl_http_request_t *q)
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
 	curl_easy_setopt(c, CURLOPT_DISALLOW_USERNAME_IN_URL, 1L);
 	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+#if LIBCURL_VERSION_NUM >= 0x075700
+	// A request that ends while its host name is being resolved does not wait for the
+	// resolver, which would stop the main thread; the resolver's thread cleans up after itself.
+	curl_easy_setopt(c, CURLOPT_QUICK_EXIT, 1L);
+#endif
 	// A gzip reply reaches the write callback decoded; nothing else is asked for.
 	curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "gzip");
 	curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, (long)CL_HTTP_CONNECT_TIMEOUT);
@@ -339,6 +347,7 @@ static qbool CL_HTTP_Setup(cl_http_t *r, const cl_http_request_t *q)
 	curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, CL_HTTP_Header);
 	curl_easy_setopt(c, CURLOPT_HEADERDATA, r);
 	curl_easy_setopt(c, CURLOPT_PRIVATE, (char *)r);
+	curl_easy_setopt(c, CURLOPT_USERAGENT, q->user_agent);
 	if (!q->content_type) {
 		return true;
 	}

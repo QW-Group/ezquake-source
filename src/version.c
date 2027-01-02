@@ -31,17 +31,15 @@
 
 #ifndef SERVERONLY
 #include <jansson.h>
-#include <SDL3/SDL.h>
-#include <curl/curl.h>
-
+#include "cl_http.h"
 
 #define VERSION_UNKNOWN "Unknown"
 #define VERSION_GITHUB_MAXLEN 32768 // ~2k @ ~2023
+#define VERSION_GITHUB_TIMEOUT 64
 #define VERSION_GITHUB_URL "https://api.github.com/repos/qw-group/ezquake-source/releases/latest"
 
 static char version_latest[VERSION_MAX_LEN] = VERSION_UNKNOWN;
-static qbool version_refreshing = false;
-static SDL_Mutex *version_mutex = NULL;
+static unsigned int version_request; // 0 when none is on its way
 
 static void VersionCheck_OnConfigChange(cvar_t *var, char *string, qbool *cancel);
 static cvar_t allow_update_check  = {"sys_update_check",  "1", CVAR_NOTFROMSERVER, VersionCheck_OnConfigChange};
@@ -149,123 +147,55 @@ char *VersionStringFull (void)
 }
 
 #ifndef SERVERONLY
-typedef struct version_context_St
+static void VersionCheck_Done(void *ctx, int status, cl_http_error_t http_error, char *data, size_t len)
 {
-	char *buffer;
-	char *ptr;
-} version_context_t;
-
-static size_t VersionReadGitHubResponse(void* chunk, size_t size, size_t nmemb, void* user_data)
-{
-	version_context_t* ctx = (version_context_t *) user_data;
-
-	size_t chunk_len = size * nmemb;
-	size_t remaining = VERSION_GITHUB_MAXLEN - (ctx->ptr - ctx->buffer) - 1;
-
-	if (chunk_len > remaining)
-	{
-		return 0;
-	}
-
-	memcpy(ctx->ptr, chunk, chunk_len);
-	ctx->ptr += chunk_len;
-	*ctx->ptr = '\0';
-
-	return chunk_len;
-}
-
-static int VersionCheck_Thread(void *args)
-{
-	char buffer[VERSION_GITHUB_MAXLEN] = { 0 };
 	json_error_t error;
 	json_t *root, *tag_name;
-	struct curl_slist *headers = NULL;
-	version_context_t ctx = {
-		.buffer = buffer,
-		.ptr = buffer,
-	};
 
-	root = tag_name = NULL;
+	version_request = 0;
 
-	CURL* curl = curl_easy_init();
-	if (!curl)
+	if (!data)
 	{
-		Com_DPrintf("Unable to create cURL client\n");
-		goto cleanup;
+		Com_DPrintf("Could not fetch latest version: HTTP status %d\n", status);
+		return;
 	}
 
-	curl_easy_setopt(curl, CURLOPT_URL, VERSION_GITHUB_URL);
-	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, VersionReadGitHubResponse);
-	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
-
-	headers = curl_slist_append(headers, "User-Agent: Shub-Niggurath Inc");
-	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-	
-	CURLcode res = curl_easy_perform(curl);
-	if (res != CURLE_OK)
-	{
-		Com_DPrintf("Could not fetch latest version: %s", curl_easy_strerror(res));
-		goto cleanup;
-	}
-
-	root = json_loads(buffer, 0, &error);
+	root = json_loads(data, 0, &error);
+	Q_free(data);
 	if (!root)
 	{
-		Com_DPrintf("JSON decode failed: %s", error.text);
-		goto cleanup;
+		Com_DPrintf("JSON decode failed: %s\n", error.text);
+		return;
 	}
-	
+
 	tag_name = json_object_get(root, "tag_name");
-	if (!json_is_string(tag_name))
+	if (json_is_string(tag_name))
 	{
-		Com_DPrintf("Version not found in GitHub response");
-		goto cleanup;
+		strlcpy(version_latest, json_string_value(tag_name), VERSION_MAX_LEN);
+	}
+	else
+	{
+		Com_DPrintf("Version not found in GitHub response\n");
 	}
 
-	const char* version_str = json_string_value(tag_name);
-
-	SDL_LockMutex(version_mutex);
-	strlcpy(version_latest, version_str, VERSION_MAX_LEN);
-	SDL_UnlockMutex(version_mutex);
-
-cleanup:
-	if (root != NULL)
-	{
-		json_decref(root);
-	}
-	if (curl != NULL)
-	{
-		curl_slist_free_all(headers);
-		curl_easy_cleanup(curl);
-	}
-
-	SDL_LockMutex(version_mutex);
-	version_refreshing = false;
-	SDL_UnlockMutex(version_mutex);
-
-	return 0;
+	json_decref(root);
 }
 
 static void VersionCheck_Refresh(void)
 {
-	SDL_LockMutex(version_mutex);
+	cl_http_request_t request = { 0 };
 
-	if (!version_refreshing)
+	if (version_request)
 	{
-		SDL_Thread *thread = SDL_CreateThread(VersionCheck_Thread, "Version fetcher", NULL);
-		if (!thread)
-		{
-			Com_DPrintf("Could not start version fetcher: %s\n", SDL_GetError());
-			version_refreshing = false;
-		}
-		else
-		{
-			SDL_DetachThread(thread);
-			version_refreshing = true;
-		}
+		return;
 	}
 
-	SDL_UnlockMutex(version_mutex);
+	request.url = VERSION_GITHUB_URL;
+	request.user_agent = "Shub-Niggurath Inc"; // GitHub refuses a request without one
+	request.max_bytes = VERSION_GITHUB_MAXLEN - 1;
+	request.timeout = VERSION_GITHUB_TIMEOUT;
+	request.done = VersionCheck_Done;
+	version_request = CL_HTTP_Start(&request);
 }
 
 static void VersionCheck_OnConfigChange(cvar_t *cfg, char *string, qbool *cancel)
@@ -281,17 +211,6 @@ static void VersionCheck_OnConfigChange(cvar_t *cfg, char *string, qbool *cancel
 void VersionCheck_Init(void)
 {
 	Cvar_Register(&allow_update_check);
-
-	version_mutex = SDL_CreateMutex();
-}
-
-void VersionCheck_Shutdown(void)
-{
-	if (version_mutex != NULL)
-	{
-		SDL_DestroyMutex(version_mutex);
-		version_mutex = NULL;
-	}
 }
 #endif
 
@@ -427,9 +346,7 @@ static qbool VersionCheck_IsOutdated(const char recent_version[VERSION_MAX_LEN])
 
 qbool VersionCheck_GetLatest(char dest[VERSION_MAX_LEN])
 {
-	SDL_LockMutex(version_mutex);
 	strlcpy(dest, version_latest, VERSION_MAX_LEN);
-	SDL_UnlockMutex(version_mutex);
 
 	return VersionCheck_IsOutdated(dest);
 }
