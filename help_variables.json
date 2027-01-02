@@ -19948,8 +19948,10 @@
       "type": "integer"
     },
     "sv_demoMaxSize": {
+      "desc": "Maximum size in KiB of a single server-side demo recording.",
       "group-id": "43",
-      "type": ""
+      "remarks": "The default is 131072 KiB (128 MiB). A value of 0 disables the limit. A demo recording that grows past the limit is stopped and its file is kept in the .recording directory, not published. QTV streams are not limited.",
+      "type": "integer"
     },
     "sv_demoPrefix": {
       "group-id": "43",
