@@ -1442,48 +1442,6 @@ void PF2_WriteEntity(int to, int data)
 //=============================================================================
 
 /*
-==================
-PF2_makestatic 
- 
-==================
-*/
-void PF2_makestatic(edict_t *ent)
-{
-	entity_state_t *s;
-
-	if (sv.static_entity_count >= sizeof(sv.static_entities) / sizeof(sv.static_entities[0])) {
-		ED_Free (ent);
-		return;
-	}
-
-	s = &sv.static_entities[sv.static_entity_count];
-	memset(s, 0, sizeof(sv.static_entities[0]));
-	s->number = sv.static_entity_count + 1;
-	s->modelindex = SV_ModelIndex(PR_GetEntityString(ent->v->model));
-	if (!s->modelindex) {
-		ED_Free (ent);
-		return;
-	}
-	s->frame = ent->v->frame;
-	s->colormap = ent->v->colormap;
-	s->skinnum = ent->v->skin;
-	VectorCopy(ent->v->origin, s->origin);
-	VectorCopy(ent->v->angles, s->angles);
-#ifdef FTE_PEXT_TRANS
-	s->trans = SV_EdictTrans(ent);
-#endif
-#ifdef FTE_PEXT_COLOURMOD
-	SV_EdictColourMod(ent, s->colourmod);
-#endif
-	++sv.static_entity_count;
-
-	// throw the entity away now
-	ED_Free(ent);
-}
-
-//=============================================================================
-
-/*
 ==============
 PF2_setspawnparms
 ==============
@@ -2894,7 +2852,7 @@ intptr_t PR2_GameSystemCalls(intptr_t *args) {
 	case G_AIM:
 		return 0;
 	case G_MAKESTATIC:
-		PF2_makestatic(VME(1));
+		SV_MakeStatic(VME(1));
 		return 0;
 	case G_SETSPAWNPARAMS:
 		PF2_setspawnparms(args[1]);

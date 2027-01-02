@@ -2282,44 +2282,7 @@ void PF_WriteEntity (void)
 
 void PF_makestatic (void)
 {
-	entity_state_t* s;
-	edict_t	*ent;
-
-	ent = G_EDICT(OFS_PARM0);
-	if (sv.static_entity_count >= sizeof(sv.static_entities) / sizeof(sv.static_entities[0])) {
-		static int warned_spawncount = -1;
-
-		if (warned_spawncount != svs.spawncount) {
-			Con_Printf("makestatic: more than %d static entities, dropping the rest\n", MAX_STATIC_ENTITIES);
-			warned_spawncount = svs.spawncount;
-		}
-		ED_Free (ent);
-		return;
-	}
-
-	s = &sv.static_entities[sv.static_entity_count];
-	memset(s, 0, sizeof(sv.static_entities[0]));
-	s->number = sv.static_entity_count + 1;
-	s->modelindex = SV_ModelIndex(PR_GetEntityString(ent->v->model));
-	if (!s->modelindex) {
-		ED_Free (ent);
-		return;
-	}
-	s->frame = ent->v->frame;
-	s->colormap = ent->v->colormap;
-	s->skinnum = ent->v->skin;
-	VectorCopy(ent->v->origin, s->origin);
-	VectorCopy(ent->v->angles, s->angles);
-#ifdef FTE_PEXT_TRANS
-	s->trans = SV_EdictTrans(ent);
-#endif
-#ifdef FTE_PEXT_COLOURMOD
-	SV_EdictColourMod(ent, s->colourmod);
-#endif
-	++sv.static_entity_count;
-
-	// throw the entity away now
-	ED_Free (ent);
+	SV_MakeStatic(G_EDICT(OFS_PARM0));
 }
 
 //=============================================================================
